@@ -1,3 +1,5 @@
+import base64
+import copy
 import hashlib
 import hmac
 import io
@@ -7,6 +9,7 @@ import re
 import shutil
 import tempfile
 import zipfile
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 from flask import Flask, jsonify, request
@@ -18,8 +21,23 @@ from jsonschema import Draft202012Validator, FormatChecker
 
 app = Flask(__name__)
 REQUEST_RE = re.compile(r"^REQ-[A-Z0-9-]{6,64}$")
-SCHEMA = json.loads(Path(__file__).with_name("sandbox-request.schema.json").read_text())
+TASK_RE = re.compile(r"^[a-z][a-z0-9-]{2,19}$")
+
+
+def _validator(name: str) -> Draft202012Validator:
+    schema = json.loads(Path(__file__).with_name(name).read_text(encoding="utf-8"))
+    return Draft202012Validator(schema, format_checker=FormatChecker())
+
+
+# One document format per kind of request. The task document (CREATE / UPDATE)
+# is the whole desired state of one task.
+SCHEMA = json.loads(Path(__file__).with_name("sandbox-request.schema.json").read_text(encoding="utf-8"))
 VALIDATOR = Draft202012Validator(SCHEMA, format_checker=FormatChecker())
+VALIDATORS = {
+    "CREATE": VALIDATOR, "UPDATE": VALIDATOR,
+    "SCALE": _validator("bulk-scale.schema.json"),
+    "BUILD_IMAGE": _validator("image-build.schema.json"),
+}
 
 # stage -> (archive name, Infrastructure Manager deployment suffix).
 # Every stage is one Infrastructure Manager deployment per task, and
@@ -31,6 +49,8 @@ STAGES = {
     "30-project-iam": ("project-iam.zip", "project-iam"),
     "40-data": ("data.zip", "data"),
     "50-workload": ("workload.zip", "workload"),
+    # workload.compute = "vm": a Compute Engine GPU VM instead of the GKE workload.
+    "60-gpu-vm": ("gpu-vm.zip", "gpu-vm"),
 }
 # Terraform source layout inside the released sandbox-source.zip.
 SOURCE_DEPLOYMENTS_DIR = "deployments"
@@ -62,9 +82,51 @@ def hub_auth_mode() -> str:
     return mode
 
 
+def compute_of(workload: dict) -> str:
+    return workload.get("compute", "gke")
+
+
+def pods_of(workload: dict) -> list[dict]:
+    """The Pods of a GKE task in one shape.
+
+    containers mode -> one Pod named "" (Kubernetes objects keep their 2.0 names:
+    Deployment/Service "jupyter", PVC "data"). pods mode -> one entry per Pod
+    (objects are named "jupyter-<pod>", "data-<pod>")."""
+    if compute_of(workload) == "vm":
+        return []
+    if "pods" in workload:
+        return [
+            {**pod, "running": workload["running"] and pod.get("running", True),
+             "packages": pod.get("packages", workload.get("packages", {}))}
+            for pod in workload["pods"]
+        ]
+    return [{
+        "name": "", "running": workload["running"], "cpu": workload["cpu"],
+        "memory_gib": workload["memory_gib"], "storage": workload["storage"],
+        "containers": workload["containers"], "packages": workload.get("packages", {}),
+    }]
+
+
+def workload_object_name(base: str, pod_name: str) -> str:
+    return f"{base}-{pod_name}" if pod_name else base
+
+
+def all_containers(workload: dict) -> list[dict]:
+    return [item for pod in pods_of(workload) for item in pod["containers"]]
+
+
+def pip_requirements(packages: dict) -> list[str]:
+    """Lines of the requirements file installed when the Pod starts."""
+    lines = list(packages.get("pip", []))
+    if packages.get("upgrade_pip") and "pip" not in lines:
+        lines.insert(0, "pip")
+    return lines
+
+
 def enabled_stages(payload: dict) -> list[str]:
-    """Stages this request applies, in order. 50-workload always runs; the
-    others only when the request manages them (migrated tasks manage none)."""
+    """Stages this request applies, in order. The last stage always runs
+    (50-workload, or 60-gpu-vm for a VM task); the others only when the request
+    manages them (migrated tasks manage none)."""
     stages = []
     if payload["identity"]["manage_group"]:
         stages.append("05-group")
@@ -72,7 +134,7 @@ def enabled_stages(payload: dict) -> list[str]:
         stages.extend(["10-project", "30-project-iam"])
     if payload["data"]["manage"]:
         stages.append("40-data")
-    stages.append("50-workload")
+    stages.append("60-gpu-vm" if compute_of(payload["workload"]) == "vm" else "50-workload")
     return stages
 
 
@@ -82,14 +144,32 @@ def deployment_name(payload: dict, stage: str) -> str:
     return f"{prefix}-{payload['task']['name']}-{key}-{STAGES[stage][1]}"
 
 
+def _storage_variables(storage: dict) -> dict:
+    existing_disk = storage.get("existing_disk", "")
+    default_class = os.environ.get("STATIC_STORAGE_CLASS", "sbx-static-pd") if existing_disk else os.environ.get(
+        "DYNAMIC_STORAGE_CLASS", "standard-rwo")
+    return {
+        "disk_size_gb": storage["size_gb"], "zone": storage["zone"], "existing_disk": existing_disk,
+        "storage_class": storage.get("storage_class", default_class),
+    }
+
+
+def _container_variables(containers: list[dict]) -> list[dict]:
+    keys = ("name", "image", "hub_port", "host", "base_path", "command", "args", "cpu", "memory_gib")
+    return [{key: item[key] for key in keys if key in item} for item in containers]
+
+
 def workload_variables(payload: dict) -> dict:
     """Inputs of 50-workload. Environment values come from provisioner-env."""
     task = payload["task"]
     workload = payload["workload"]
-    storage = workload["storage"]
-    existing_disk = storage.get("existing_disk", "")
-    default_class = os.environ.get("STATIC_STORAGE_CLASS", "sbx-static-pd") if existing_disk else os.environ.get(
-        "DYNAMIC_STORAGE_CLASS", "standard-rwo")
+    pods = pods_of(workload)
+    multi = "pods" in workload
+    # In pods mode the single-Pod inputs are placeholders; the module ignores them.
+    single = pods[0] if not multi else {
+        "running": workload["running"], "cpu": 1, "memory_gib": 1, "containers": [],
+        "storage": {"size_gb": 10, "zone": pods[0]["storage"]["zone"]}, "packages": {},
+    }
     return {
         "gke_project_id": payload["gke"]["project_id"],
         "cluster_name": payload["gke"]["cluster_name"],
@@ -104,26 +184,61 @@ def workload_variables(payload: dict) -> dict:
         "request_id": payload["request_id"],
         "jupyter_gsa_email": payload["identity"]["jupyter_gsa"]["email"],
         "ksa_name": f"ksa-jupyter-{task['name']}",
-        "running": workload["running"],
-        "cpu": workload["cpu"],
-        "memory_gib": workload["memory_gib"],
+        "running": single["running"],
+        "cpu": single["cpu"],
+        "memory_gib": single["memory_gib"],
         "ephemeral_storage_gib": workload.get("ephemeral_storage_gib", 10),
         "compute_class": workload.get("compute_class", "Balanced"),
         "gpu": workload.get("gpu"),
-        "disk_size_gb": storage["size_gb"],
-        "zone": storage["zone"],
-        "existing_disk": existing_disk,
-        "storage_class": storage.get("storage_class", default_class),
-        "containers": [
-            {key: item[key] for key in ("name", "image", "hub_port", "host", "base_path", "command", "args")
-             if key in item}
-            for item in workload["containers"]
+        **_storage_variables(single["storage"]),
+        "containers": _container_variables(single["containers"]),
+        "pip_packages": pip_requirements(single["packages"]),
+        "pip_index_url": single["packages"].get("index_url", ""),
+        "pods": [
+            {
+                "name": pod["name"], "running": pod["running"], "cpu": pod["cpu"],
+                "memory_gib": pod["memory_gib"], **_storage_variables(pod["storage"]),
+                "containers": _container_variables(pod["containers"]),
+                "pip_packages": pip_requirements(pod["packages"]),
+                "pip_index_url": pod["packages"].get("index_url", ""),
+            }
+            for pod in (pods if multi else [])
         ],
         "hub_config_managed": workload.get("hub_config", "MANAGED") == "MANAGED",
         "hub_auth_mode": hub_auth_mode(),
         "hub_oauth_base_url": os.environ.get("HUB_OAUTH_BASE_URL", ""),
         "portal_members_api": os.environ.get("PORTAL_MEMBERS_API", ""),
         "hub_admin_users": env_list("HUB_ADMIN_USERS"),
+    }
+
+
+def gpu_vm_name(task: str) -> str:
+    return f"vm-sbx-{task}-gpu"
+
+
+def gpu_vm_variables(payload: dict) -> dict:
+    """Inputs of 60-gpu-vm."""
+    task = payload["task"]
+    workload = payload["workload"]
+    storage = workload["storage"]
+    return {
+        "gke_project_id": payload["gke"]["project_id"],
+        "task_name": task["name"],
+        "area": workload["area"],
+        "origin": task["origin"],
+        "request_id": payload["request_id"],
+        "instance_name": gpu_vm_name(task["name"]),
+        "zone": storage["zone"],
+        "machine_type": workload["vm"]["machine_type"],
+        "boot_image": workload["vm"]["boot_image"],
+        "boot_disk_gb": workload["vm"].get("boot_disk_gb", 100),
+        "gpu": workload["gpu"],
+        "data_disk_gb": storage["size_gb"],
+        "existing_disk": storage.get("existing_disk", ""),
+        "running": workload["running"],
+        "subnetwork": os.environ["GPU_VM_SUBNETWORK"],
+        "network_tags": env_list("GPU_VM_NETWORK_TAGS"),
+        "service_account_email": payload["identity"]["jupyter_gsa"]["email"],
     }
 
 
@@ -164,11 +279,17 @@ def download_approved_request(
             raise ValueError("request sha256 mismatch")
 
     payload = json.loads(raw)
-    errors = sorted(VALIDATOR.iter_errors(payload), key=lambda error: list(error.path))
+    if not isinstance(payload, dict):
+        raise ValueError("request JSON must be an object")
+    validator = VALIDATORS.get(payload.get("action"))
+    if validator is None:
+        raise ValueError(f"action must be one of {sorted(VALIDATORS)}")
+    errors = sorted(validator.iter_errors(payload), key=lambda error: list(error.path))
     if errors:
         location = ".".join(str(value) for value in errors[0].path) or "$"
         raise ValueError(f"request schema validation failed at {location}: {errors[0].message}")
-    validate_semantics(payload)
+    if payload["action"] in ("CREATE", "UPDATE"):
+        validate_semantics(payload)
     return payload, raw
 
 
@@ -226,8 +347,6 @@ def validate_semantics(payload: dict) -> None:
     if migrated:
         if project.get("create_project", False) or gsa["create"]:
             raise ValueError("MIGRATED tasks reuse the existing project and service account")
-        if not workload["storage"].get("existing_disk"):
-            raise ValueError("MIGRATED tasks require workload.storage.existing_disk")
 
     # --- GKE / workload -------------------------------------------------------
     if gke["project_id"] != os.environ["SBX_GKE_PROJECT"]:
@@ -241,30 +360,81 @@ def validate_semantics(payload: dict) -> None:
     expected_namespace = os.environ["NAMESPACE_TEMPLATE"].format(task=task, area=workload["area"])
     if workload["namespace"] != expected_namespace:
         raise ValueError(f"workload.namespace must be {expected_namespace}")
-    if not workload["storage"]["zone"].startswith(gke["location"] + "-"):
-        raise ValueError("workload.storage.zone must be a zone of gke.location")
+    validate_workload_shape(payload)
+
+
+def validate_workload_shape(payload: dict) -> None:
+    """Exactly one of: containers (one Pod), pods (several Pods), vm (GPU VM)."""
+    workload, location = payload["workload"], payload["gke"]["location"]
+    migrated = payload["task"]["origin"] == "MIGRATED"
+    schedule = workload.get("schedule", {})
+    if schedule.get("exempt_reason") and not schedule.get("exempt_until"):
+        raise ValueError("workload.schedule.exempt_reason requires exempt_until")
+
+    def check_storage(storage: dict, where: str) -> None:
+        if not storage["zone"].startswith(location + "-"):
+            raise ValueError(f"{where}.zone must be a zone of gke.location")
+
+    if compute_of(workload) == "vm":
+        for field in ("vm", "gpu", "storage"):
+            if field not in workload:
+                raise ValueError(f"workload.{field} is required when compute=vm")
+        for field in ("pods", "containers", "packages", "cpu", "memory_gib"):
+            if field in workload:
+                raise ValueError(f"workload.{field} is not used when compute=vm")
+        check_storage(workload["storage"], "workload.storage")
+        if not os.environ.get("GPU_VM_SUBNETWORK"):
+            raise ValueError("GPU VM is not configured on this platform (GPU_VM_SUBNETWORK)")
+        allowed = env_list("GPU_VM_GPU_TYPES")
+        if allowed and workload["gpu"]["type"] not in allowed:
+            raise ValueError(f"workload.gpu.type must be one of {allowed}")
+        return
+    if "vm" in workload:
+        raise ValueError("workload.vm requires compute=vm")
+
+    if "pods" in workload:
+        for field in ("containers", "cpu", "memory_gib", "storage"):
+            if field in workload:
+                raise ValueError(f"workload.{field} cannot be combined with workload.pods")
+        if migrated and any(not pod["storage"].get("existing_disk") for pod in workload["pods"]):
+            raise ValueError("MIGRATED tasks require storage.existing_disk on every Pod")
+        names = [pod["name"] for pod in workload["pods"]]
+        if len(names) != len(set(names)):
+            raise ValueError("pods[].name must be unique within the task")
+    else:
+        for field in ("containers", "cpu", "memory_gib", "storage"):
+            if field not in workload:
+                raise ValueError(f"workload.{field} is required (or use workload.pods)")
+        if migrated and not workload["storage"].get("existing_disk"):
+            raise ValueError("MIGRATED tasks require workload.storage.existing_disk")
 
     # Autopilot bills what it rounds up to; keep requests inside a real ratio.
-    ratio = workload["memory_gib"] / workload["cpu"]
     max_ratio = float(os.environ.get("MAX_MEMORY_PER_CPU", "8"))
-    if ratio < 1 or ratio > max_ratio:
-        raise ValueError(f"memory_gib per cpu must be between 1 and {max_ratio:g}")
-
-    containers = workload["containers"]
     prefixes = env_list("IMAGE_REGISTRY_PREFIXES")
     host_suffixes = env_list("JUPYTER_HOST_SUFFIXES")
-    for field in ("name", "hub_port"):
-        values = [item[field] for item in containers]
-        if len(values) != len(set(values)):
-            raise ValueError(f"containers[].{field} must be unique within the task")
-    routes = [(item["host"], item["base_path"]) for item in containers]
+    for pod in pods_of(workload):
+        where = f"pods[{pod['name']}]" if pod["name"] else "workload"
+        check_storage(pod["storage"], f"{where}.storage")
+        ratio = pod["memory_gib"] / pod["cpu"]
+        if ratio < 1 or ratio > max_ratio:
+            raise ValueError(f"{where}: memory_gib per cpu must be between 1 and {max_ratio:g}")
+        containers = pod["containers"]
+        for field in ("name", "hub_port"):
+            values = [item[field] for item in containers]
+            if len(values) != len(set(values)):
+                raise ValueError(f"containers[].{field} must be unique within the {'Pod' if pod['name'] else 'task'}")
+        for field, total in (("cpu", pod["cpu"]), ("memory_gib", pod["memory_gib"])):
+            given = [item[field] for item in containers if field in item]
+            if given and (len(given) != len(containers) or sum(given) != total):
+                raise ValueError(f"{where}: containers[].{field} must be set on every container and add up to {total}")
+        for item in containers:
+            if not any(item["image"].startswith(prefix) for prefix in prefixes):
+                raise ValueError(f"image registry is not allowed: {item['image'].split('@')[0]}")
+            if not any(item["host"].endswith(suffix) for suffix in host_suffixes):
+                raise ValueError(f"host is not an approved Jupyter domain: {item['host']}")
+    routes = [(item["host"], item["base_path"]) for item in all_containers(workload)]
     if len(routes) != len(set(routes)):
         raise ValueError("containers[] host + base_path must be unique within the task")
-    for item in containers:
-        if not any(item["image"].startswith(prefix) for prefix in prefixes):
-            raise ValueError(f"image registry is not allowed: {item['image'].split('@')[0]}")
-        if not any(item["host"].endswith(suffix) for suffix in host_suffixes):
-            raise ValueError(f"host is not an approved Jupyter domain: {item['host']}")
 
 
 def _dig(data: dict, path: tuple):
@@ -281,11 +451,36 @@ def validate_against_applied(payload: dict, applied: dict | None) -> None:
         if payload["action"] == "UPDATE":
             raise ValueError("no applied state for this task; submit action=CREATE first")
         return
+    if "document_version" in payload and payload["document_version"] <= applied.get("document_version", 0):
+        raise ValueError(
+            f"document_version must be greater than {applied['document_version']}; "
+            "reload the task document and apply the change again")
+    new, old = payload["workload"], applied["workload"]
+    if compute_of(new) != compute_of(old):
+        raise ValueError("workload.compute cannot change after the first apply")
+    if ("pods" in new) != ("pods" in old):
+        raise ValueError("a task cannot switch between workload.containers and workload.pods")
     for path in IMMUTABLE_FIELDS:
         if _dig(payload, path) != _dig(applied, path):
             raise ValueError(f"{'.'.join(path)} cannot change after the first apply")
-    if payload["workload"]["storage"]["size_gb"] < applied["workload"]["storage"]["size_gb"]:
-        raise ValueError("workload.storage.size_gb cannot shrink")
+
+    def check_storage(new_storage: dict, old_storage: dict, where: str) -> None:
+        if new_storage["size_gb"] < old_storage["size_gb"]:
+            raise ValueError(f"{where}.size_gb cannot shrink")
+        for field in ("zone", "existing_disk", "storage_class"):
+            if new_storage.get(field) != old_storage.get(field):
+                raise ValueError(f"{where}.{field} cannot change after the first apply")
+
+    if "pods" in new:
+        new_pods = {pod["name"]: pod for pod in new["pods"]}
+        for pod in old["pods"]:
+            if pod["name"] not in new_pods:
+                raise ValueError(f"pods[{pod['name']}] cannot be removed; set its running to false")
+            check_storage(new_pods[pod["name"]]["storage"], pod["storage"], f"pods[{pod['name']}].storage")
+    else:
+        check_storage(new["storage"], old["storage"], "workload.storage")
+    if compute_of(new) == "vm" and new["gpu"]["type"] != old["gpu"]["type"]:
+        raise ValueError("workload.gpu.type cannot change after the first apply")
     if payload["project"].get("create_project", False) != applied["project"].get("create_project", False):
         raise ValueError("project.create_project cannot change after the first apply")
 
@@ -359,7 +554,8 @@ def stage_variables(payload: dict) -> dict[str, dict]:
             "create_jupyter_gsa": identity["jupyter_gsa"]["create"],
             "datalake_datasets": data.get("datalake_datasets", []),
         },
-        "50-workload": workload_variables(payload),
+        **({"60-gpu-vm": gpu_vm_variables(payload)} if compute_of(payload["workload"]) == "vm"
+           else {"50-workload": workload_variables(payload)}),
     }
 
 
@@ -666,6 +862,7 @@ def stage_states(payload: dict) -> list[dict]:
 
 def request_summary(payload: dict) -> dict:
     workload = payload["workload"]
+    vm = compute_of(workload) == "vm"
     return {
         "task": payload["task"]["name"],
         "action": payload["action"],
@@ -674,7 +871,9 @@ def request_summary(payload: dict) -> dict:
         "group_email": payload["identity"]["group_email"],
         "namespace": workload["namespace"],
         "running": workload["running"],
-        "urls": [f"https://{item['host']}{item['base_path']}" for item in workload["containers"]],
+        "compute": compute_of(workload),
+        "urls": [f"https://{item['host']}{item['base_path']}" for item in all_containers(workload)],
+        **({"vm": {"name": gpu_vm_name(payload["task"]["name"]), "zone": workload["storage"]["zone"]}} if vm else {}),
     }
 
 
@@ -691,8 +890,15 @@ def request_status(request_id: str) -> tuple[dict, int]:
 
     prefix, dispatch = found
     bucket = storage.Client().bucket(os.environ["BUNDLE_BUCKET"])
+    stored = bucket.get_blob(f"{prefix}/result.json")
+    if stored is not None:
+        # Applied directly (SCALE, or an UPDATE of running flags / schedule): no build.
+        return json.loads(stored.download_as_bytes()), 200
     payload = json.loads(bucket.blob(f"{prefix}/approved-request.json").download_as_bytes())
-    result = {"request_id": request_id, "status": "ACCEPTED", **request_summary(payload)}
+    image_build = payload["action"] == "BUILD_IMAGE"
+    summary = {"action": "BUILD_IMAGE", "image": {"name": image_build_target(payload), "digest": "", "uri": ""}} \
+        if image_build else request_summary(payload)
+    result = {"request_id": request_id, "status": "ACCEPTED", **summary}
 
     build = find_build(request_id, dispatch.get("build_id", ""))
     if build is None:
@@ -703,6 +909,12 @@ def request_status(request_id: str) -> tuple[dict, int]:
     result["build"] = {
         "id": build.id, "status": build_status, "log_url": build.log_url, "steps": steps,
     }
+    if image_build:
+        if result["status"] == "SUCCEEDED":
+            result["image"] = built_image(build, image_build_target(payload))
+        elif result["status"] == "FAILED":
+            result["error"] = {"step": "build-image", "stage": "", "message": f"build {build_status.lower()}"}
+        return result, 200
     result["stages"] = stage_states(payload)
     if result["status"] == "FAILED":
         failed_step = next((step["id"] for step in steps if step["status"] not in ("SUCCESS", "QUEUED")), "")
@@ -712,6 +924,415 @@ def request_status(request_id: str) -> tuple[dict, int]:
             "message": f"build {build_status.lower()}" + (f" at stage {failed_stage}" if failed_stage else ""),
         }
     return result, 200
+
+
+# ------------------------------------------------------------------ direct operations
+# Start/stop and schedule changes do not need Terraform. The service applies them
+# straight to the cluster (seconds instead of a build per task) and rewrites the
+# task document, so the document stays the single description of the task.
+CLOUD_PLATFORM_SCOPE = "https://www.googleapis.com/auth/cloud-platform"
+RUNTIME_ONLY_IGNORED = ("request_id", "approval", "action", "document_version", "requested_by")
+_cluster_hosts: dict[str, str] = {}
+
+
+def google_session():
+    import google.auth
+    from google.auth.transport.requests import AuthorizedSession
+
+    credentials, _ = google.auth.default(scopes=[CLOUD_PLATFORM_SCOPE])
+    return AuthorizedSession(credentials)
+
+
+def cluster_host(session) -> str:
+    """https://<DNS endpoint of the platform cluster>. The private endpoint is not
+    reachable from this service, so direct operations need GKE_ENDPOINT_MODE=dns."""
+    if os.environ.get("GKE_ENDPOINT_MODE", "dns") != "dns":
+        raise RuntimeError("direct cluster operations need GKE_ENDPOINT_MODE=dns")
+    project, region, cluster = (os.environ[key] for key in ("SBX_GKE_PROJECT", "GCP_REGION", "GKE_CLUSTER_NAME"))
+    key = f"{project}/{region}/{cluster}"
+    if key not in _cluster_hosts:
+        response = session.get(
+            f"https://container.googleapis.com/v1/projects/{project}/locations/{region}/clusters/{cluster}",
+            timeout=15,
+        )
+        response.raise_for_status()
+        endpoint = response.json()["controlPlaneEndpointsConfig"]["dnsEndpointConfig"]["endpoint"]
+        _cluster_hosts[key] = f"https://{endpoint}"
+    return _cluster_hosts[key]
+
+
+def scale_deployment(session, host: str, namespace: str, name: str, replicas: int) -> None:
+    response = session.patch(
+        f"{host}/apis/apps/v1/namespaces/{namespace}/deployments/{name}/scale",
+        data=json.dumps({"spec": {"replicas": replicas}}),
+        headers={"Content-Type": "application/merge-patch+json"}, timeout=20,
+    )
+    if response.status_code != 200:
+        raise RuntimeError(f"scale {namespace}/{name} -> HTTP {response.status_code}")
+
+
+def set_vm_running(session, zone: str, name: str, running: bool) -> None:
+    project = os.environ["SBX_GKE_PROJECT"]
+    response = session.post(
+        f"https://compute.googleapis.com/compute/v1/projects/{project}/zones/{zone}/instances/{name}/"
+        f"{'start' if running else 'stop'}", timeout=20,
+    )
+    if response.status_code != 200:
+        raise RuntimeError(f"{'start' if running else 'stop'} {name} -> HTTP {response.status_code}")
+
+
+def apply_running(session, document: dict) -> list[dict]:
+    """Make the cluster (or the VM) match the running flags of a task document."""
+    workload, task = document["workload"], document["task"]["name"]
+    if compute_of(workload) == "vm":
+        set_vm_running(session, workload["storage"]["zone"], gpu_vm_name(task), workload["running"])
+        return [{"vm": gpu_vm_name(task), "running": workload["running"]}]
+    host, applied = cluster_host(session), []
+    for pod in pods_of(workload):
+        name = workload_object_name("jupyter", pod["name"])
+        scale_deployment(session, host, workload["namespace"], name, 1 if pod["running"] else 0)
+        applied.append({"deployment": name, "replicas": 1 if pod["running"] else 0})
+    return applied
+
+
+def applied_blob(task: str):
+    return storage.Client().bucket(os.environ["BUNDLE_BUCKET"]).blob(f"tasks/{task}/applied-request.json")
+
+
+def save_applied_request(document: dict) -> None:
+    applied_blob(document["task"]["name"]).upload_from_string(
+        json.dumps(document, indent=2, ensure_ascii=False).encode(), content_type="application/json",
+    )
+
+
+def only_runtime_changes(payload: dict, applied: dict) -> bool:
+    """True when the new task document differs from the applied one only in what
+    can be applied without Terraform: running flags and the schedule."""
+    def static_part(document: dict) -> dict:
+        document = copy.deepcopy(document)
+        for key in RUNTIME_ONLY_IGNORED:
+            document.pop(key, None)
+        workload = document["workload"]
+        workload.pop("running", None)
+        workload.pop("schedule", None)
+        for pod in workload.get("pods", []):
+            pod.pop("running", None)
+        return document
+
+    return static_part(payload) == static_part(applied)
+
+
+def record_direct_result(request_id: str, kind: str, raw_request: bytes, result: dict) -> str:
+    """Store the request and its result the way built requests are stored, so
+    GET /requests/<id> answers for every kind of request."""
+    bucket = storage.Client().bucket(os.environ["BUNDLE_BUCKET"])
+    prefix = f"requests/{request_id}/{kind}"
+    for name, content in (
+        ("approved-request.json", raw_request),
+        ("result.json", json.dumps(result, indent=2, ensure_ascii=False).encode()),
+        ("dispatch.json", json.dumps({"request_id": request_id, "status": "APPLIED"}).encode()),
+    ):
+        bucket.blob(f"{prefix}/{name}").upload_from_string(content, content_type="application/json")
+    return f"gs://{bucket.name}/{prefix}"
+
+
+def direct_result(request_id: str) -> dict | None:
+    bucket = storage.Client().bucket(os.environ["BUNDLE_BUCKET"])
+    for kind in ("direct", "scale"):
+        stored = bucket.get_blob(f"requests/{request_id}/{kind}/result.json")
+        if stored is not None:
+            return json.loads(stored.download_as_bytes())
+    return None
+
+
+def now_utc() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def apply_runtime_update(payload: dict, raw: bytes) -> dict:
+    """UPDATE whose only changes are running flags / schedule."""
+    applied = apply_running(google_session(), payload)
+    save_applied_request(payload)
+    result = {
+        "request_id": payload["request_id"], "status": "SUCCEEDED", "mode": "direct",
+        "applied_at": now_utc(), "applied": applied, **request_summary(payload),
+    }
+    record_direct_result(payload["request_id"], "direct", raw, result)
+    return result
+
+
+def schedule_exempt(document: dict, today: date | None = None) -> bool:
+    until = document["workload"].get("schedule", {}).get("exempt_until")
+    return bool(until) and date.fromisoformat(until) >= (today or date.today())
+
+
+def list_applied_requests() -> list[dict]:
+    bucket = storage.Client().bucket(os.environ["BUNDLE_BUCKET"])
+    return [
+        json.loads(blob.download_as_bytes())
+        for blob in bucket.list_blobs(prefix="tasks/")
+        if blob.name.endswith("/applied-request.json")
+    ]
+
+
+def run_scale(payload: dict, raw: bytes) -> dict:
+    """SCALE: start or stop many tasks in one request."""
+    running = payload["workload"]["running"]
+    selector = payload.get("selector")
+    if ("tasks" in payload) == (selector is not None):
+        raise ValueError("give exactly one of tasks and selector")
+    results, documents = [], []
+    if selector is not None:
+        if ("area" in selector) == ("all" in selector):
+            raise ValueError("selector needs exactly one of area and all")
+        for document in list_applied_requests():
+            task = document["task"]["name"]
+            if "area" in selector and document["workload"]["area"] != selector["area"]:
+                continue
+            if not running and selector.get("exclude_exempt", True) and schedule_exempt(document):
+                results.append({"task": task, "result": "SKIPPED_EXEMPT"})
+                continue
+            documents.append(document)
+    else:
+        for task in payload["tasks"]:
+            document = load_applied_request(task)
+            if document is None:
+                results.append({"task": task, "result": "FAILED", "error": "no applied state for this task"})
+            else:
+                documents.append(document)
+
+    session = google_session() if documents else None
+    for document in documents:
+        task = document["task"]["name"]
+        if document["workload"]["running"] == running:
+            results.append({"task": task, "result": "UNCHANGED"})
+            continue
+        document["workload"]["running"] = running
+        if "document_version" in document:
+            document["document_version"] += 1
+        try:
+            apply_running(session, document)
+            save_applied_request(document)
+            results.append({"task": task, "result": "OK"})
+        except Exception as error:
+            app.logger.exception("scale failed for %s", task)
+            results.append({"task": task, "result": "FAILED", "error": str(error)})
+
+    failed = sum(1 for item in results if item["result"] == "FAILED")
+    changed = sum(1 for item in results if item["result"] == "OK")
+    result = {
+        "request_id": payload["request_id"], "action": "SCALE", "running": running,
+        "status": "SUCCEEDED" if not failed else ("PARTIAL" if changed else "FAILED"),
+        "applied_at": now_utc(), "tasks": sorted(results, key=lambda item: item["task"]),
+        "counts": {"ok": changed, "failed": failed, "other": len(results) - changed - failed},
+    }
+    record_direct_result(payload["request_id"], "scale", raw, result)
+    return result
+
+
+# ------------------------------------------------------------------ image build
+def image_repository() -> str:
+    repository = os.environ.get("IMAGE_BUILD_REPO", "")
+    if not repository:
+        raise ValueError("image build is not configured on this platform (IMAGE_BUILD_REPO)")
+    return repository.rstrip("/")
+
+
+def image_build_target(payload: dict) -> str:
+    image = payload["image"]
+    return f"{image_repository()}/{os.environ.get('IMAGE_BUILD_NAME_PREFIX', 'sbx-user-')}{image['name']}:{image['tag']}"
+
+
+def image_build_files(payload: dict) -> dict[str, str]:
+    """Build context of a derived image. Package names only ever reach the build
+    as file contents, never as shell text."""
+    image = payload["image"]
+    dockerfile = [
+        "ARG BASE", "FROM ${BASE}", "ARG BASE_USER=root", "USER root",
+        "COPY apt.txt requirements.txt /tmp/sandbox-build/",
+        "RUN if [ -s /tmp/sandbox-build/apt.txt ]; then apt-get update "
+        "&& xargs -a /tmp/sandbox-build/apt.txt apt-get install -y --no-install-recommends "
+        "&& rm -rf /var/lib/apt/lists/*; fi",
+    ]
+    if image.get("index_url"):
+        dockerfile += ["ARG PIP_INDEX_URL"]
+    dockerfile += [
+        "RUN if [ -s /tmp/sandbox-build/requirements.txt ]; then "
+        "python3 -m pip install --no-cache-dir -r /tmp/sandbox-build/requirements.txt; fi",
+        f'LABEL sandbox.request-id="{payload["request_id"]}" sandbox.base="{image["base"]}"',
+        "USER ${BASE_USER}",
+    ]
+    return {
+        "Dockerfile": "\n".join(dockerfile) + "\n",
+        "apt.txt": "".join(f"{item}\n" for item in image.get("apt", [])),
+        "requirements.txt": "".join(f"{item}\n" for item in image.get("pip", [])),
+    }
+
+
+def start_image_build(payload: dict):
+    image = payload["image"]
+    if not any(image["base"].startswith(prefix) for prefix in env_list("IMAGE_REGISTRY_PREFIXES")):
+        raise ValueError(f"image registry is not allowed: {image['base'].split('@')[0]}")
+    if not image.get("pip") and not image.get("apt"):
+        raise ValueError("image.pip or image.apt is required")
+    project, region = os.environ["SBX_GKE_PROJECT"], os.environ["GCP_REGION"]
+    target = image_build_target(payload)
+    commands = ["set -euo pipefail", "mkdir -p /workspace/context", "cd /workspace/context"]
+    for name, content in image_build_files(payload).items():
+        commands.append(f"echo {base64.b64encode(content.encode()).decode()} | base64 -d > {name}")
+    build_args = ['--build-arg "BASE=${BASE_IMAGE}"', '--build-arg "BASE_USER=${base_user:-root}"']
+    if image.get("index_url"):
+        build_args.append('--build-arg "PIP_INDEX_URL=${PIP_INDEX_URL}"')
+    commands += [
+        'docker pull "${BASE_IMAGE}"',
+        # Keep the user the base image runs as; packages are installed as root.
+        "base_user=\"$(docker inspect --format '{{.Config.User}}' \"${BASE_IMAGE}\")\"",
+        f'docker build {" ".join(build_args)} -t "${{TARGET_IMAGE}}" .',
+    ]
+    tf_manager = f"{os.environ.get('TF_MANAGER_SA', 'tf-manager')}@{project}.iam.gserviceaccount.com"
+    worker_pool = os.environ.get("IMAGE_BUILD_WORKER_POOL", os.environ["WORKER_POOL"])
+    options = {"logging": "CLOUD_LOGGING_ONLY"}
+    if worker_pool != "default":
+        options["pool"] = {"name": worker_pool}
+    build = cloudbuild_v1.Build({
+        "steps": [{
+            "id": "build-image", "name": "gcr.io/cloud-builders/docker", "entrypoint": "bash",
+            "args": ["-c", "\n".join(commands)],
+            "env": [f"BASE_IMAGE={image['base']}", f"TARGET_IMAGE={target}",
+                    f"PIP_INDEX_URL={image.get('index_url', '')}"],
+        }],
+        "images": [target],
+        "options": options,
+        "service_account": f"projects/{project}/serviceAccounts/{tf_manager}",
+        "timeout": "3600s",
+        "tags": ["image-build", payload["request_id"].lower()[:128]],
+    })
+    client = cloudbuild_v1.CloudBuildClient(
+        client_options=ClientOptions(api_endpoint=f"{region}-cloudbuild.googleapis.com")
+    )
+    return client.create_build(request=cloudbuild_v1.CreateBuildRequest(
+        parent=f"projects/{project}/locations/{region}", project_id=project, build=build,
+    ))
+
+
+def dispatch_image_build(payload: dict, raw: bytes) -> tuple[str, bool]:
+    bucket = storage.Client().bucket(os.environ["BUNDLE_BUCKET"])
+    prefix = f"requests/{payload['request_id']}/image"
+    lock = bucket.blob(f"{prefix}/dispatch.json")
+    try:
+        lock.upload_from_string(
+            json.dumps({"request_id": payload["request_id"], "status": "STARTING"}).encode(),
+            content_type="application/json", if_generation_match=0,
+        )
+    except PreconditionFailed:
+        previous = json.loads(lock.download_as_bytes())
+        if previous.get("operation"):
+            return previous["operation"], True
+        raise ValueError("this approved request is already being dispatched")
+    try:
+        upload_immutable(bucket.blob(f"{prefix}/approved-request.json"), raw, "application/json")
+        started = start_image_build(payload)
+        lock.upload_from_string(json.dumps({
+            "request_id": payload["request_id"], "status": "DISPATCHED",
+            "operation": started.operation.name, "build_id": build_id_of(started),
+        }).encode(), content_type="application/json")
+        return started.operation.name, False
+    except Exception:
+        lock.delete()
+        raise
+
+
+def built_image(build, target: str) -> dict:
+    """Name and digest of the pushed image, for workload.containers[].image."""
+    digest = next((item.digest for item in getattr(build.results, "images", []) if item.name == target), "")
+    return {"name": target, "digest": digest, "uri": f"{target.rsplit(':', 1)[0]}@{digest}" if digest else ""}
+
+
+def list_built_images() -> list[dict]:
+    """Images in the build repository (Artifact Registry), newest first."""
+    host, project, repository = image_repository().split("/", 2)
+    location = host.removesuffix("-docker.pkg.dev")
+    session, images, token = google_session(), [], ""
+    while True:
+        response = session.get(
+            f"https://artifactregistry.googleapis.com/v1/projects/{project}/locations/{location}"
+            f"/repositories/{repository}/dockerImages",
+            params={"pageSize": 500, **({"pageToken": token} if token else {})}, timeout=20,
+        )
+        response.raise_for_status()
+        body = response.json()
+        for item in body.get("dockerImages", []):
+            images.append({
+                "uri": item["uri"], "name": item["uri"].split("@")[0].rsplit("/", 1)[1],
+                "tags": item.get("tags", []), "updated": item.get("updateTime", ""),
+            })
+        token = body.get("nextPageToken", "")
+        if not token:
+            return sorted(images, key=lambda item: item["updated"], reverse=True)
+
+
+# ------------------------------------------------------------------ task views
+def task_summary(document: dict) -> dict:
+    workload = document["workload"]
+    return {
+        **request_summary(document),
+        "area": workload["area"],
+        "display_name": document["task"]["display_name"],
+        "expires_on": document["task"]["expires_on"],
+        "document_version": document.get("document_version"),
+        "request_id": document["request_id"],
+        "schedule": workload.get("schedule", {}),
+        "pods": [
+            {"name": pod["name"], "running": pod["running"], "cpu": pod["cpu"], "memory_gib": pod["memory_gib"],
+             "owner": pod.get("owner", "")}
+            for pod in pods_of(workload)
+        ],
+    }
+
+
+def _quantity(value: str, units: dict[str, float]) -> float:
+    for suffix, factor in units.items():
+        if value.endswith(suffix):
+            return float(value[: -len(suffix)]) * factor
+    return float(value)
+
+
+def task_resources(document: dict) -> dict:
+    """What is running for a task right now: Pods with their requests, or the VM."""
+    workload, task = document["workload"], document["task"]["name"]
+    session = google_session()
+    if compute_of(workload) == "vm":
+        project, zone = os.environ["SBX_GKE_PROJECT"], workload["storage"]["zone"]
+        response = session.get(
+            f"https://compute.googleapis.com/compute/v1/projects/{project}/zones/{zone}/instances/{gpu_vm_name(task)}",
+            timeout=20,
+        )
+        response.raise_for_status()
+        body = response.json()
+        return {"task": task, "compute": "vm", "vm": {
+            "name": body["name"], "status": body["status"], "machine_type": body["machineType"].rsplit("/", 1)[1],
+            "internal_ip": body["networkInterfaces"][0].get("networkIP", ""),
+            "last_start": body.get("lastStartTimestamp", ""),
+        }}
+    response = session.get(f"{cluster_host(session)}/api/v1/namespaces/{workload['namespace']}/pods", timeout=20)
+    response.raise_for_status()
+    pods = []
+    for item in response.json().get("items", []):
+        requests_ = [container.get("resources", {}).get("requests", {}) for container in item["spec"]["containers"]]
+        pods.append({
+            "name": item["metadata"]["name"],
+            "pod": item["metadata"].get("labels", {}).get("sandbox/pod", ""),
+            "phase": item["status"].get("phase", ""),
+            "started": item["status"].get("startTime", ""),
+            "node": item["spec"].get("nodeName", ""),
+            "cpu": round(sum(_quantity(r.get("cpu", "0"), {"m": 0.001}) for r in requests_), 3),
+            "memory_gib": round(sum(
+                _quantity(r.get("memory", "0"), {"Gi": 1, "Mi": 1 / 1024, "Ki": 1 / 1024 ** 2}) for r in requests_), 3),
+        })
+    return {
+        "task": task, "compute": "gke", "namespace": workload["namespace"], "pods": pods,
+        "requested": {"cpu": sum(pod["cpu"] for pod in pods), "memory_gib": sum(pod["memory_gib"] for pod in pods)},
+    }
 
 
 @app.get("/healthz")
@@ -732,11 +1353,59 @@ def get_request(request_id: str):
     return jsonify(body), code
 
 
+def _view(handler, *args):
+    try:
+        return jsonify(handler(*args)), 200
+    except ValueError as error:
+        return jsonify(error=str(error)), 400
+    except Exception:
+        app.logger.exception("lookup failed")
+        return jsonify(error="internal lookup error"), 500
+
+
+@app.get("/tasks")
+def get_tasks():
+    """Every task that has been applied, from its task document."""
+    return _view(lambda: {"tasks": sorted(
+        (task_summary(document) for document in list_applied_requests()), key=lambda item: item["task"])})
+
+
+@app.get("/tasks/<task>")
+def get_task(task: str):
+    """The current task document. A portal edits this and submits it as UPDATE."""
+    if not TASK_RE.fullmatch(task):
+        return jsonify(error="invalid task"), 400
+    document = load_applied_request(task)
+    if document is None:
+        return jsonify(error="no applied state for this task", task=task), 404
+    return jsonify(task=task, document=document, summary=task_summary(document)), 200
+
+
+@app.get("/tasks/<task>/resources")
+def get_task_resources(task: str):
+    if not TASK_RE.fullmatch(task):
+        return jsonify(error="invalid task"), 400
+    document = load_applied_request(task)
+    if document is None:
+        return jsonify(error="no applied state for this task", task=task), 404
+    return _view(task_resources, document)
+
+
+@app.get("/images")
+def get_images():
+    return _view(lambda: {"repository": image_repository(), "images": list_built_images()})
+
+
 @app.post("/provision")
 def provision():
     """Accepts one approved request. The JSON is already in the request bucket.
 
     Body: request_id (required); approved_json_uri, generation, sha256 (optional).
+    The action inside the JSON decides what happens:
+      CREATE / UPDATE -> Terraform build (or applied directly when only running
+                         flags / schedule changed)
+      SCALE           -> start or stop many tasks, applied directly
+      BUILD_IMAGE     -> build a derived image
     """
     body = request.get_json(silent=True) or {}
     request_id = body.get("request_id", "")
@@ -753,7 +1422,31 @@ def provision():
         )
         if payload["request_id"] != request_id:
             raise ValueError("request_id does not match approved JSON")
-        validate_against_applied(payload, load_applied_request(payload["task"]["name"]))
+        status_path = f"/requests/{request_id}"
+        previous = direct_result(request_id)
+        if previous is not None:
+            # A repeated call for a request that was applied directly changes nothing.
+            return jsonify(**previous, duplicate=True, status_path=status_path), 200
+        if payload["action"] == "SCALE":
+            result = run_scale(payload, raw)
+            return jsonify(**result, mode="direct", status_path=status_path), 200
+        if payload["action"] == "BUILD_IMAGE":
+            operation, duplicate = dispatch_image_build(payload, raw)
+            return jsonify(
+                request_id=request_id, status="ACCEPTED", operation=operation, duplicate=duplicate,
+                image=image_build_target(payload), status_path=status_path,
+            ), 202
+        applied = load_applied_request(payload["task"]["name"])
+        validate_against_applied(payload, applied)
+        if (applied is not None and payload["action"] == "UPDATE"
+                and os.environ.get("DIRECT_RUNTIME_UPDATES", "true") == "true"
+                and only_runtime_changes(payload, applied)):
+            try:
+                result = apply_runtime_update(payload, raw)
+                return jsonify(**result, status_path=status_path), 200
+            except Exception:
+                # No route or permission to the cluster: the build can still do it.
+                app.logger.exception("direct update failed; falling back to a build")
         bundle_prefix, manifest = assemble_bundles(payload, raw)
         operation, duplicate = start_build_once(payload, request_uri, bundle_prefix)
     except (KeyError, TypeError, ValueError) as error:

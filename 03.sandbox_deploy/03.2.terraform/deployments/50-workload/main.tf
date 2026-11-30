@@ -7,21 +7,56 @@ locals {
   }
   selector = { "app" = "jupyter", "sandbox/task" = var.task_name }
 
-  static_disk = var.existing_disk != ""
+  # containers mode = one Pod with the 2.0 object names (jupyter, data).
+  # pods mode      = var.pods, see pods.tf. Exactly one of the two is used.
+  single_pod  = length(var.pods) == 0
+  static_disk = local.single_pod && var.existing_disk != ""
   mount_oauth = var.hub_config_managed && var.hub_auth_mode == "oauth"
   ports       = { for c in var.containers : tostring(c.hub_port) => c }
 
-  # CPU and memory are split evenly; Autopilot bills the Pod total.
-  per_cpu_milli  = floor(var.cpu * 1000 / length(var.containers))
-  per_memory_mib = floor(var.memory_gib * 1024 / length(var.containers))
-  per_ephemeral  = floor(var.ephemeral_storage_gib * 1024 / length(var.containers))
+  # CPU and memory are split evenly unless a container sets its own;
+  # Autopilot bills the Pod total.
+  container_count = max(length(var.containers), 1)
+  per_cpu_milli   = floor(var.cpu * 1000 / local.container_count)
+  per_memory_mib  = floor(var.memory_gib * 1024 / local.container_count)
+  per_ephemeral   = floor(var.ephemeral_storage_gib * 1024 / local.container_count)
 
-  node_selector = merge(
-    { "topology.kubernetes.io/zone" = var.zone },
-    var.gpu == null ? { "cloud.google.com/compute-class" = var.compute_class } : {
-      "cloud.google.com/gke-accelerator" = var.gpu.type
-    },
-  )
+  accelerator_selector = var.gpu == null ? { "cloud.google.com/compute-class" = var.compute_class } : {
+    "cloud.google.com/gke-accelerator" = var.gpu.type
+  }
+  node_selector = merge({ "topology.kubernetes.io/zone" = var.zone }, local.accelerator_selector)
+
+  # Packages are installed on the data disk, outside the image, so they survive
+  # restarts and never shadow the Hub's own libraries: only notebooks get the
+  # directory on PYTHONPATH (jupyterhub_config template).
+  pip_target = "${var.data_mount_path}/.sandbox/site-packages"
+  pip_script = <<-EOT
+    target="${local.pip_target}"
+    log="${var.data_mount_path}/.sandbox/pip-install.log"
+    mkdir -p "$target"
+    {
+      echo "== $(date -u +%Y-%m-%dT%H:%M:%SZ) request ${var.request_id}"
+      python3 -m pip install --upgrade --no-warn-script-location --target "$target" -r /etc/sandbox/pip/requirements.txt
+      echo "pip exit code: $?"
+    } >> "$log" 2>&1
+    chmod -R a+rX "${var.data_mount_path}/.sandbox"
+    # A failed install must not keep the notebook from starting; the log tells why.
+    exit 0
+  EOT
+}
+
+# Resource addresses of the single Pod gained an index when pods mode was added.
+moved {
+  from = kubernetes_persistent_volume_claim.data
+  to   = kubernetes_persistent_volume_claim.data[0]
+}
+moved {
+  from = kubernetes_deployment.jupyter
+  to   = kubernetes_deployment.jupyter[0]
+}
+moved {
+  from = kubernetes_service.jupyter
+  to   = kubernetes_service.jupyter[0]
 }
 
 # ------------------------------------------------------------------ namespace
@@ -112,6 +147,8 @@ resource "kubernetes_persistent_volume" "data" {
 }
 
 resource "kubernetes_persistent_volume_claim" "data" {
+  count = local.single_pod ? 1 : 0
+
   metadata {
     name      = "data"
     namespace = kubernetes_namespace.task.metadata[0].name
@@ -156,7 +193,22 @@ resource "kubernetes_config_map" "hub_config" {
       admin_users        = jsonencode(var.hub_admin_users)
       task_project_id    = var.task_project_id
       data_mount_path    = var.data_mount_path
+      pip_target         = length(var.pip_packages) > 0 ? local.pip_target : ""
+      pip_index_url      = var.pip_index_url
     })
+  }
+}
+
+resource "kubernetes_config_map" "pip" {
+  count = local.single_pod && length(var.pip_packages) > 0 ? 1 : 0
+
+  metadata {
+    name      = "pip-requirements"
+    namespace = kubernetes_namespace.task.metadata[0].name
+    labels    = local.labels
+  }
+  data = {
+    "requirements.txt" = join("\n", concat(var.pip_packages, [""]))
   }
 }
 
@@ -182,6 +234,8 @@ resource "kubernetes_secret_v1" "hub_oauth" {
 
 # ------------------------------------------------------------------ workload
 resource "kubernetes_deployment" "jupyter" {
+  count = local.single_pod ? 1 : 0
+
   metadata {
     name      = "jupyter"
     namespace = kubernetes_namespace.task.metadata[0].name
@@ -211,6 +265,8 @@ resource "kubernetes_deployment" "jupyter" {
         annotations = {
           # Roll the Pod when the rendered Hub config changes.
           "sandbox/hub-config-hash" = var.hub_config_managed ? sha256(jsonencode({ for k, v in kubernetes_config_map.hub_config : k => v.data })) : "image"
+          # Roll the Pod (and install again) when the package list changes.
+          "sandbox/pip-hash" = sha256(join("\n", concat(var.pip_packages, [var.pip_index_url])))
         }
       }
       spec {
@@ -218,6 +274,36 @@ resource "kubernetes_deployment" "jupyter" {
         node_selector                    = local.node_selector
         termination_grace_period_seconds = 60
         enable_service_links             = false
+
+        dynamic "init_container" {
+          for_each = length(var.pip_packages) > 0 ? [1] : []
+          content {
+            name    = "pip-packages"
+            image   = var.containers[0].image
+            command = ["/bin/sh", "-c", local.pip_script]
+
+            dynamic "env" {
+              for_each = var.pip_index_url != "" ? [1] : []
+              content {
+                name  = "PIP_INDEX_URL"
+                value = var.pip_index_url
+              }
+            }
+            resources {
+              requests = { cpu = "${local.per_cpu_milli}m", memory = "${local.per_memory_mib}Mi", "ephemeral-storage" = "${local.per_ephemeral}Mi" }
+              limits   = { cpu = "${local.per_cpu_milli}m", memory = "${local.per_memory_mib}Mi", "ephemeral-storage" = "${local.per_ephemeral}Mi" }
+            }
+            volume_mount {
+              name       = "data"
+              mount_path = var.data_mount_path
+            }
+            volume_mount {
+              name       = "pip-requirements"
+              mount_path = "/etc/sandbox/pip"
+              read_only  = true
+            }
+          }
+        }
 
         dynamic "container" {
           for_each = var.containers
@@ -245,13 +331,13 @@ resource "kubernetes_deployment" "jupyter" {
 
             resources {
               requests = merge({
-                cpu                 = "${local.per_cpu_milli}m"
-                memory              = "${local.per_memory_mib}Mi"
+                cpu                 = "${try(container.value.cpu * 1000, local.per_cpu_milli)}m"
+                memory              = "${try(container.value.memory_gib * 1024, local.per_memory_mib)}Mi"
                 "ephemeral-storage" = "${local.per_ephemeral}Mi"
               }, var.gpu != null && container.key == 0 ? { "nvidia.com/gpu" = tostring(var.gpu.count) } : {})
               limits = merge({
-                cpu                 = "${local.per_cpu_milli}m"
-                memory              = "${local.per_memory_mib}Mi"
+                cpu                 = "${try(container.value.cpu * 1000, local.per_cpu_milli)}m"
+                memory              = "${try(container.value.memory_gib * 1024, local.per_memory_mib)}Mi"
                 "ephemeral-storage" = "${local.per_ephemeral}Mi"
               }, var.gpu != null && container.key == 0 ? { "nvidia.com/gpu" = tostring(var.gpu.count) } : {})
             }
@@ -298,7 +384,16 @@ resource "kubernetes_deployment" "jupyter" {
         volume {
           name = "data"
           persistent_volume_claim {
-            claim_name = kubernetes_persistent_volume_claim.data.metadata[0].name
+            claim_name = kubernetes_persistent_volume_claim.data[0].metadata[0].name
+          }
+        }
+        dynamic "volume" {
+          for_each = length(var.pip_packages) > 0 ? [1] : []
+          content {
+            name = "pip-requirements"
+            config_map {
+              name = kubernetes_config_map.pip[0].metadata[0].name
+            }
           }
         }
         dynamic "volume" {
@@ -330,6 +425,8 @@ resource "kubernetes_deployment" "jupyter" {
 # One port per container. GKE creates one standalone NEG per port; the runner
 # attaches each NEG to its backend service and adds the URL map rule.
 resource "kubernetes_service" "jupyter" {
+  count = local.single_pod ? 1 : 0
+
   metadata {
     name      = "jupyter"
     namespace = kubernetes_namespace.task.metadata[0].name
@@ -368,13 +465,15 @@ resource "kubernetes_resource_quota" "task" {
     labels    = local.labels
   }
   spec {
+    # One disk per Pod; twice the Pods leaves room for a Pod being replaced.
     hard = {
-      "persistentvolumeclaims" = "1"
-      "pods"                   = "2"
+      "persistentvolumeclaims" = tostring(max(length(var.pods), 1))
+      "pods"                   = tostring(2 * max(length(var.pods), 1))
     }
   }
 }
 
 output "namespace" { value = var.namespace }
 output "service_ports" { value = keys(local.ports) }
-output "replicas" { value = var.running ? 1 : 0 }
+output "replicas" { value = local.single_pod ? (var.running ? 1 : 0) : length([for pod in var.pods : pod if pod.running]) }
+output "pods" { value = [for pod in var.pods : pod.name] }

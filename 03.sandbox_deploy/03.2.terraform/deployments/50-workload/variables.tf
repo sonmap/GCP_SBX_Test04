@@ -84,11 +84,54 @@ variable "containers" {
     base_path = string
     command   = optional(list(string), [])
     args      = optional(list(string), [])
+    # Per-container sizing. Unset = the Pod total split evenly.
+    cpu        = optional(number)
+    memory_gib = optional(number)
   }))
-  validation {
-    condition     = length(var.containers) >= 1
-    error_message = "At least one container is required."
-  }
+  description = "Containers of the single Pod (containers mode). Empty when var.pods is used."
+}
+
+# ---------------------------------------------------------------- packages
+variable "pip_packages" {
+  type        = list(string)
+  default     = []
+  description = "requirements lines installed on the data disk each time the Pod starts (containers mode)."
+}
+
+variable "pip_index_url" {
+  type    = string
+  default = ""
+}
+
+# ---------------------------------------------------------------- several Pods
+# pods mode: one Deployment, Service and disk per entry, named jupyter-<name> and
+# data-<name>. When this list is not empty the single-Pod inputs above (cpu,
+# memory_gib, disk_size_gb, containers, ...) are ignored.
+variable "pods" {
+  type = list(object({
+    name          = string
+    running       = bool
+    cpu           = number
+    memory_gib    = number
+    disk_size_gb  = number
+    zone          = string
+    existing_disk = optional(string, "")
+    storage_class = string
+    containers = list(object({
+      name       = string
+      image      = string
+      hub_port   = number
+      host       = string
+      base_path  = string
+      command    = optional(list(string), [])
+      args       = optional(list(string), [])
+      cpu        = optional(number)
+      memory_gib = optional(number)
+    }))
+    pip_packages  = optional(list(string), [])
+    pip_index_url = optional(string, "")
+  }))
+  default = []
 }
 
 # ---------------------------------------------------------------- hub config

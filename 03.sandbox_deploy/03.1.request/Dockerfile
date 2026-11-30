@@ -4,7 +4,7 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY main.py .
-COPY sandbox-request.schema.json .
+COPY sandbox-request.schema.json bulk-scale.schema.json image-build.schema.json ./
 RUN useradd --system --uid 10001 appuser
 USER appuser
 CMD exec gunicorn --bind :${PORT:-8080} --workers 2 --threads 8 --timeout 0 main:app

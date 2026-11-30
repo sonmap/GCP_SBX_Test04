@@ -1,0 +1,20 @@
+{
+  "schema_version": "2.1",
+  "request_id": "REQ-SCALE-TEST-001",
+  "requested_by": "admin@sonmap.net",
+  "approval": {
+    "status": "APPROVED",
+    "approval_id": "test-approval",
+    "approved_at": "2026-01-01T00:00:00Z"
+  },
+  "action": "SCALE",
+  "tasks": [
+    "task01",
+    "task11",
+    "task21"
+  ],
+  "workload": {
+    "running": false
+  },
+  "reason": "20:00 bulk stop"
+}

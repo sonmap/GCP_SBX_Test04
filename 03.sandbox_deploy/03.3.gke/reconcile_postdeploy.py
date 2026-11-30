@@ -77,7 +77,19 @@ def verify_workload_identity(request, env):
     print(f"[OK] Workload Identity: {namespace}/{ksa} -> {expected_gsa}", flush=True)
 
 
-def resolve_neg_backends(request, port, env):
+def workload_pods(workload):
+    """(Pod name, containers) of a GKE task. "" = the single Pod of containers mode,
+    whose Service is "jupyter"; a named Pod has the Service "jupyter-<pod>"."""
+    if "pods" in workload:
+        return [(pod["name"], pod["containers"]) for pod in workload["pods"]]
+    return [("", workload["containers"])]
+
+
+def service_name(pod):
+    return f"{SERVICE_NAME}-{pod}" if pod else SERVICE_NAME
+
+
+def resolve_neg_backends(request, port, env, service=SERVICE_NAME):
     """Zonal NEGs GKE created for one Service port."""
     namespace = request["workload"]["namespace"]
     gke_project = request["gke"]["project_id"]
@@ -85,7 +97,7 @@ def resolve_neg_backends(request, port, env):
 
     for _ in range(30):
         service = json.loads(run([
-            "kubectl", "get", "service", SERVICE_NAME,
+            "kubectl", "get", "service", service,
             f"--namespace={namespace}", "--output=json",
         ], env=env, quiet=True))
         raw_status = service.get("metadata", {}).get("annotations", {}).get("cloud.google.com/neg-status")
@@ -102,13 +114,14 @@ def resolve_neg_backends(request, port, env):
         time.sleep(10)
 
     raise RuntimeError(
-        f"GKE did not publish a NEG for {namespace}/{SERVICE_NAME}:{port} within 5 minutes; "
+        f"GKE did not publish a NEG for {namespace}/{service}:{port} within 5 minutes; "
         f"last_status={last_status}"
     )
 
 
-def backend_name(task, container):
-    return f"bes-sbx-{task}-{container}"[:63].rstrip("-")
+def backend_name(task, container, pod=""):
+    middle = f"{pod}-{container}" if pod else container
+    return f"bes-sbx-{task}-{middle}"[:63].rstrip("-")
 
 
 def ensure_backend_service(project, name, health_check_name, neg_backends, env):
@@ -323,25 +336,35 @@ def main():
     task = request["task"]["name"]
     project = request["gke"]["project_id"]
 
+    if request["workload"].get("compute", "gke") == "vm":
+        # A GPU VM task has no Kubernetes objects and is not attached to the ALB.
+        record_applied_request(request_path, request, env)
+        print(f"[OK] Sandbox {task} (GPU VM) applied; ALB attachment skipped", flush=True)
+        return
+
     verify_workload_identity(request, env)
 
     # The shared ALB (VIP, proxies, URL map, health check) is built once by hand.
     # A task adds: backend service + NEG per container, and its URL map routes.
     routes, backends = [], []
-    for container in request["workload"]["containers"]:
-        negs = resolve_neg_backends(request, container["hub_port"], env)
-        name = ensure_backend_service(
-            project, backend_name(task, container["name"]), env["SHARED_HEALTH_CHECK_NAME"], negs, env)
-        backends.append(name)
-        routes.append((container["host"], container["base_path"], name))
+    workload = request["workload"]
+    pod_running = {pod["name"]: pod.get("running", True) for pod in workload.get("pods", [])}
+    for pod, containers in workload_pods(workload):
+        running = workload["running"] and pod_running.get(pod, True)
+        for container in containers:
+            negs = resolve_neg_backends(request, container["hub_port"], env, service_name(pod))
+            name = ensure_backend_service(
+                project, backend_name(task, container["name"], pod), env["SHARED_HEALTH_CHECK_NAME"], negs, env)
+            backends.append((name, running))
+            routes.append((container["host"], container["base_path"], name))
 
     reconcile_url_map(project, env["SHARED_URL_MAP_NAME"], routes, env)
 
-    if request["workload"]["running"]:
-        for name in backends:
+    for name, running in backends:
+        if running:
             wait_for_backend_healthy(project, name, env)
-    else:
-        print("[OK] task is stopped (replicas=0); health wait skipped", flush=True)
+        else:
+            print(f"[OK] {name}: stopped (replicas=0); health wait skipped", flush=True)
 
     record_applied_request(request_path, request, env)
     print(f"[OK] Sandbox {task} reconcile complete", flush=True)

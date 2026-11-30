@@ -1,0 +1,109 @@
+{
+  "schema_version": "2.1",
+  "request_id": "REQ-TEST-TASK31-001",
+  "approval": {
+    "status": "APPROVED",
+    "approval_id": "test-approval",
+    "approved_at": "2026-01-01T00:00:00Z"
+  },
+  "action": "CREATE",
+  "task": {
+    "name": "task31",
+    "display_name": "Test task31 (general)",
+    "expires_on": "2026-12-31",
+    "origin": "NEW"
+  },
+  "identity": {
+    "group_email": "pgrp-gcp-dev-task31@sonmap.net",
+    "manage_group": true,
+    "jupyter_gsa": {
+      "email": "sa-sbx-task31-notebook-1-user@gcp-sbx-edp-task31.iam.gserviceaccount.com",
+      "create": true
+    },
+    "members": [
+      "user01@sonmap.net"
+    ]
+  },
+  "project": {
+    "manage": true,
+    "project_id": "gcp-sbx-edp-task31",
+    "create_project": true,
+    "project_name": "Sandbox task31",
+    "billing_account": "019BE7-53DD39-AF5098",
+    "folder_id": "154455658682"
+  },
+  "data": {
+    "manage": true,
+    "bigquery_dataset": "task31_main",
+    "gcs_bucket": "gcp-sbx-edp-task31-data"
+  },
+  "gke": {
+    "project_id": "gcp-sbx-gke01",
+    "cluster_name": "gke-sbx-main-an3",
+    "location": "asia-northeast3"
+  },
+  "workload": {
+    "area": "general",
+    "namespace": "sbx-general-task31",
+    "running": true,
+    "pods": [
+      {
+        "name": "user01-a",
+        "owner": "user01@sonmap.net",
+        "cpu": 4,
+        "memory_gib": 16,
+        "storage": {
+          "size_gb": 50,
+          "zone": "asia-northeast3-a"
+        },
+        "containers": [
+          {
+            "name": "jupyter",
+            "image": "asia-northeast3-docker.pkg.dev/gcp-prod-edp-edge-509423/ar-sbxtest01-platform/replace-me-jupyter@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+            "hub_port": 8081,
+            "host": "sbx.sonmap.net",
+            "base_path": "/general/task31/user01-a/"
+          }
+        ],
+        "packages": {
+          "pip": [
+            "xgboost"
+          ]
+        }
+      },
+      {
+        "name": "user01-b",
+        "owner": "user01@sonmap.net",
+        "running": false,
+        "cpu": 8,
+        "memory_gib": 32,
+        "storage": {
+          "size_gb": 50,
+          "zone": "asia-northeast3-a"
+        },
+        "containers": [
+          {
+            "name": "jupyter",
+            "image": "asia-northeast3-docker.pkg.dev/gcp-prod-edp-edge-509423/ar-sbxtest01-platform/replace-me-jupyter@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+            "hub_port": 8081,
+            "host": "sbx.sonmap.net",
+            "base_path": "/general/task31/user01-b/"
+          }
+        ]
+      }
+    ],
+    "schedule": {
+      "stop": "20:00",
+      "exempt_until": "2026-12-15",
+      "exempt_reason": "long training run"
+    }
+  },
+  "source": {
+    "release_id": "git-000000000000",
+    "archive_uri": "gs://gcp-sbx-gke01-sbxtest01-bundles/platform-releases/git-000000000000/sandbox-source.zip",
+    "generation": 1,
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "document_version": 1,
+  "requested_by": "user01@sonmap.net"
+}

@@ -12,7 +12,7 @@ TF_MANAGER_SA: tf-manager
 # Infrastructure Manager 배포 이름 접두사: <접두사>-<과제>-<해시>-<단계>
 DEPLOYMENT_PREFIX: sbxtest01
 TF_VERSION_CONSTRAINT: "1.5.7"
-GITHUB_REPOSITORY: sonmap/GCP_SBX_Test03
+GITHUB_REPOSITORY: sonmap/GCP_SBX_Test04
 # --- 공유 ALB (1차 구축에서 한 번 생성) ---------------------------------------
 SHARED_URL_MAP_NAME: urlmap-alb-sbxtest01-shared
 SHARED_HEALTH_CHECK_NAME: hc-sbxtest01-jupyter-tcp
@@ -36,3 +36,17 @@ PORTAL_MEMBERS_API: ""
 HUB_ADMIN_USERS: ""
 # Workload Identity 바인딩을 다른 계정으로 수행할 때만 지정 (비우면 tf-manager)
 WI_IMPERSONATE_SA: ""
+# --- 직접 적용 (규격 2.1) ------------------------------------------------------
+# true = running·schedule 만 바뀐 UPDATE 와 SCALE 을 Cloud Build 없이 GKE 에 바로 적용.
+# sbx-manager 에 GKE 권한(1차 3-25)과 GKE_ENDPOINT_MODE=dns 가 필요하다.
+DIRECT_RUNTIME_UPDATES: "true"
+# --- 이미지 빌드 (action=BUILD_IMAGE) -----------------------------------------
+# 새 이미지를 올릴 저장소와 이름 접두사. 비우면 이미지 빌드 요청을 거절한다.
+IMAGE_BUILD_REPO: asia-northeast3-docker.pkg.dev/gcp-prod-edp-edge-509423/ar-sbxtest01-platform
+IMAGE_BUILD_NAME_PREFIX: sbx-user-
+# --- GPU VM (workload.compute=vm) ---------------------------------------------
+# VM 을 붙일 Shared VPC 서브넷의 self link. 비우면 GPU VM 요청을 거절한다.
+GPU_VM_SUBNETWORK: ""
+GPU_VM_NETWORK_TAGS: ""
+# 허용할 GPU 모델(쉼표 구분). 비우면 제한하지 않는다.
+GPU_VM_GPU_TYPES: nvidia-tesla-t4,nvidia-l4

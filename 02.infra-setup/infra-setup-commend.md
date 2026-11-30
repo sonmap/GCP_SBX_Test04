@@ -80,8 +80,8 @@
 | `user01@sonmap.net` | 그 밖의 모든 절 (`ADMIN_ACCOUNT`). 그룹 `pgrp-gcp-sbx01@sonmap.net` 구성원으로서 권한을 받음 |
 
 ```bash
-# 실행 위치: infra-son01 (저장소 루트 ~/GCP_SBX_Test03) | 대상: gcp-sbx-gke01 | 실행 계정: admin@sonmap.net
-cd ~/GCP_SBX_Test03 && git pull
+# 실행 위치: infra-son01 (저장소 루트 ~/GCP_SBX_Test04) | 대상: gcp-sbx-gke01 | 실행 계정: admin@sonmap.net
+cd ~/GCP_SBX_Test04 && git pull
 gcloud auth login admin@sonmap.net
 gcloud config set account admin@sonmap.net
 
@@ -597,7 +597,7 @@ gcloud config set account admin@sonmap.net      # Cloud Shell 기본 계정으�
 
 ```bash
 # 실행 위치: infra-son01 (저장소 루트) | 대상: 로컬 파일 · 변수 | 실행 계정: 불필요
-cd ~/GCP_SBX_Test03   # 저장소 루트에서 실행 (상대 경로 사용)
+cd ~/GCP_SBX_Test04   # 저장소 루트에서 실행 (상대 경로 사용)
 export CUSTOMER_ID="C03rw3vtp"
 grep '^CLOUD_IDENTITY_CUSTOMER_ID:' 03.sandbox_deploy/03.1.request/provisioner-env.yaml
 echo "조회한 값: ${CUSTOMER_ID}"
@@ -2398,7 +2398,7 @@ gcloud container clusters create-auto "${MAIN_CLUSTER}" --project="${SBX_GKE_PRO
 
 ```bash
 # 실행 위치: infra-son01, Test03 저장소 루트 | 대상: gcp-prod-edp-edge-509423 (AR) | 실행 계정: user01@sonmap.net | 가장: tf-manager
-cd ~/GCP_SBX_Test03   # 저장소 루트에서 실행 (상대 경로 사용)
+cd ~/GCP_SBX_Test04   # 저장소 루트에서 실행 (상대 경로 사용)
 export AR_ACCOUNT="user01@sonmap.net"
 export TF_MANAGER="tf-manager@gcp-sbx-gke01.iam.gserviceaccount.com"
 export AR_HOST="asia-northeast3-docker.pkg.dev"
@@ -2412,7 +2412,7 @@ gcloud auth print-access-token --account="$AR_ACCOUNT" --impersonate-service-acc
 
 ```bash
 # 실행 위치: infra-son01, Test03 저장소 루트 | 대상: gcp-prod-edp-edge-509423 (AR) | 실행 계정: VM 로그인 사용자
-cd ~/GCP_SBX_Test03   # 저장소 루트에서 실행 (상대 경로 사용)
+cd ~/GCP_SBX_Test04   # 저장소 루트에서 실행 (상대 경로 사용)
 export AR_REPO="asia-northeast3-docker.pkg.dev/gcp-prod-edp-edge-509423/ar-sbxtest01-platform"
 docker build -f 03.sandbox_deploy/03.3.gke/Dockerfile \
   -t "${AR_REPO}/sbxtest01-automation-runner:bootstrap" .
@@ -2470,7 +2470,7 @@ cat ~/.docker/config.json
 
 ```bash
 # 실행 위치: infra-son01 | 대상: gcp-sbx-gke01 | 실행 계정: user01@sonmap.net | 가장: tf-manager | 워크로드 실행: tf-manager
-cd ~/GCP_SBX_Test03   # 저장소 루트에서 실행 (상대 경로 사용)
+cd ~/GCP_SBX_Test04   # 저장소 루트에서 실행 (상대 경로 사용)
 export SBX_GKE_PROJECT="gcp-sbx-gke01"
 export REGION="asia-northeast3"
 export ADMIN_ACCOUNT="user01@sonmap.net"
@@ -2524,7 +2524,7 @@ flowchart LR
 
 ```bash
 # 실행 위치: infra-son01 | 대상: gcp-sbx-gke01 | 실행 계정: user01@sonmap.net | 가장: tf-manager | 워크로드 실행: sbx-manager
-cd ~/GCP_SBX_Test03   # 저장소 루트에서 실행 (상대 경로 사용)
+cd ~/GCP_SBX_Test04   # 저장소 루트에서 실행 (상대 경로 사용)
 export SBX_GKE_PROJECT="gcp-sbx-gke01"
 export REGION="asia-northeast3"
 export ADMIN_ACCOUNT="user01@sonmap.net"
@@ -3126,7 +3126,7 @@ gcloud compute url-maps describe urlmap-alb-sbxtest01-shared \
 
 ```bash
 # 실행 위치: infra-son01 (저장소 루트) | 대상: 로컬 파일 · 변수 | 실행 계정: 불필요
-cd ~/GCP_SBX_Test03   # 저장소 루트에서 실행 (상대 경로 사용)
+cd ~/GCP_SBX_Test04   # 저장소 루트에서 실행 (상대 경로 사용)
 export SBX_GKE_PROJECT="gcp-sbx-gke01"
 export REGION="asia-northeast3"
 export MANAGED_CERT="cert-sbx-managed"
@@ -3222,14 +3222,14 @@ gcloud compute forwarding-rules create fr-alb-sbxtest01-shared-https --project="
 # 선택 작업: 필요한 경우에만 아래 명령의 주석을 해제합니다.
 # 기존 자원 확인
 # 실행 위치: infra-son01 | 대상: gcp-sbx-gke01 | 실행 계정: user01@sonmap.net | 가장: tf-manager
-cd ~/GCP_SBX_Test03   # 저장소 루트에서 실행 (상대 경로 사용)
+cd ~/GCP_SBX_Test04   # 저장소 루트에서 실행 (상대 경로 사용)
 # gcloud builds triggers describe trigger-sbxtest01-platform-release --project="${SBX_GKE_PROJECT}" \
 #   --region="${REGION}" --format=json --account="${ADMIN_ACCOUNT}" \
 #   --impersonate-service-account="${TF_MANAGER}"
 # 조회 결과가 명시적 Not Found일 때만 아래 생성 명령을 실행합니다.
 # 실행 위치: infra-son01 | 대상: gcp-sbx-gke01 | 실행 계정: user01@sonmap.net | 가장: tf-manager | 워크로드 실행: tf-manager
 # gcloud builds triggers create github --name=trigger-sbxtest01-platform-release \
-#   --project="${SBX_GKE_PROJECT}" --region="${REGION}" --repo-owner=sonmap --repo-name=GCP_SBX_Test03 \
+#   --project="${SBX_GKE_PROJECT}" --region="${REGION}" --repo-owner=sonmap --repo-name=GCP_SBX_Test04 \
 #   --branch-pattern="^main$" \
 #   --build-config=03.sandbox_deploy/03.3.gke/cloudbuild/platform-release.yaml \
 #   --service-account="projects/${SBX_GKE_PROJECT}/serviceAccounts/${TF_MANAGER}" \
@@ -3470,8 +3470,8 @@ gcloud container clusters describe "${MAIN_CLUSTER}" --project="${SBX_GKE_PROJEC
 ② Private Pool 에서 DNS 엔드포인트로 접속 확인 (1분) · Namespace 목록이 나오면 성공
 
 ```bash
-# 실행 위치: infra-son01 · ~/GCP_SBX_Test03 | 대상: gcp-sbx-gke01 (Private Pool) | 실행 계정: user01@sonmap.net | 워크로드 실행: tf-manager
-cd ~/GCP_SBX_Test03
+# 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: gcp-sbx-gke01 (Private Pool) | 실행 계정: user01@sonmap.net | 워크로드 실행: tf-manager
+cd ~/GCP_SBX_Test04
 export SBX_GKE_PROJECT="gcp-sbx-gke01"
 export REGION="asia-northeast3"
 export ADMIN_ACCOUNT="user01@sonmap.net"

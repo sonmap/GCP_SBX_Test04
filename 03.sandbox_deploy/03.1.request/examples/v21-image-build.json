@@ -1,0 +1,23 @@
+{
+  "schema_version": "2.1",
+  "request_id": "REQ-IMG-TEST-001",
+  "requested_by": "user01@sonmap.net",
+  "approval": {
+    "status": "APPROVED",
+    "approval_id": "test-approval",
+    "approved_at": "2026-01-01T00:00:00Z"
+  },
+  "action": "BUILD_IMAGE",
+  "image": {
+    "name": "jupyter-ml",
+    "tag": "v1",
+    "base": "asia-northeast3-docker.pkg.dev/gcp-prod-edp-edge-509423/ar-sbxtest01-platform/replace-me-jupyter@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "pip": [
+      "tensorflow==2.16.1"
+    ],
+    "apt": [
+      "openjdk-17-jre-headless"
+    ],
+    "description": "TensorFlow 2.16 + Java"
+  }
+}

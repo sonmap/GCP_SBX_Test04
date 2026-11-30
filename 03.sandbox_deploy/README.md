@@ -116,31 +116,31 @@ sequenceDiagram
 
 ### 0-1. 저장소 준비 (git 저장소인지 확인)
 
-1번은 `git` 으로 커밋 번호를 읽으므로 `~/GCP_SBX_Test03` 이 **git 으로 받은 저장소**여야 합니다. `fatal: not a git repository` 가 나오면 이 블록을 실행합니다.
+1번은 `git` 으로 커밋 번호를 읽으므로 `~/GCP_SBX_Test04` 이 **git 으로 받은 저장소**여야 합니다. `fatal: not a git repository` 가 나오면 이 블록을 실행합니다.
 
 ```bash
-# 실행 위치: infra-son01 | 대상: 로컬 저장소 ~/GCP_SBX_Test03 | 실행 계정: VM 로그인 사용자
+# 실행 위치: infra-son01 | 대상: 로컬 저장소 ~/GCP_SBX_Test04 | 실행 계정: VM 로그인 사용자
 cd ~
-if git -C ~/GCP_SBX_Test03 rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-  git -C ~/GCP_SBX_Test03 pull -q origin main && echo "git 저장소 OK · 최신으로 갱신"
+if git -C ~/GCP_SBX_Test04 rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  git -C ~/GCP_SBX_Test04 pull -q origin main && echo "git 저장소 OK · 최신으로 갱신"
 else
-  [ -d ~/GCP_SBX_Test03 ] && mv ~/GCP_SBX_Test03 ~/GCP_SBX_Test03.bak-$(date +%Y%m%d%H%M) && echo "기존 폴더는 .bak 으로 보관"
-  git clone -q https://github.com/sonmap/GCP_SBX_Test03.git ~/GCP_SBX_Test03 && echo "새로 clone 완료"
+  [ -d ~/GCP_SBX_Test04 ] && mv ~/GCP_SBX_Test04 ~/GCP_SBX_Test04.bak-$(date +%Y%m%d%H%M) && echo "기존 폴더는 .bak 으로 보관"
+  git clone -q https://github.com/sonmap/GCP_SBX_Test04.git ~/GCP_SBX_Test04 && echo "새로 clone 완료"
 fi
-cd ~/GCP_SBX_Test03 && git log --oneline -1 && ls 03.sandbox_deploy/03.3.gke/cloudbuild/platform-release.yaml
+cd ~/GCP_SBX_Test04 && git log --oneline -1 && ls 03.sandbox_deploy/03.3.gke/cloudbuild/platform-release.yaml
 ```
 
-마지막 줄에 커밋 한 줄과 `platform-release.yaml` 경로가 나오면 준비 완료입니다. 이후 블록은 모두 `cd ~/GCP_SBX_Test03` 으로 시작합니다.
+마지막 줄에 커밋 한 줄과 `platform-release.yaml` 경로가 나오면 준비 완료입니다. 이후 블록은 모두 `cd ~/GCP_SBX_Test04` 으로 시작합니다.
 
-아래 블록은 모두 **infra-son01 의 `~/GCP_SBX_Test03`** 에서 순서대로 실행합니다. 블록마다 필요한 변수를 다시 선언하므로 앞 블록을 다시 실행할 필요가 없습니다.
+아래 블록은 모두 **infra-son01 의 `~/GCP_SBX_Test04`** 에서 순서대로 실행합니다. 블록마다 필요한 변수를 다시 선언하므로 앞 블록을 다시 실행할 필요가 없습니다.
 
 ## 1. 릴리스 게시 (처음 한 번 · 코드가 바뀔 때마다)
 
 Runner 이미지, Provisioner 이미지, Terraform ZIP 을 같은 `RELEASE_ID` 로 게시하고 Cloud Run Provisioner 를 새 이미지로 바꿉니다. **커밋되지 않은 변경은 반영되지 않으므로** 먼저 `git pull` 로 `main` 과 맞춥니다.
 
 ```bash
-# 실행 위치: infra-son01 · ~/GCP_SBX_Test03 | 대상: gcp-sbx-gke01 | 실행 계정: user01@sonmap.net | 가장: tf-manager
-cd ~/GCP_SBX_Test03
+# 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: gcp-sbx-gke01 | 실행 계정: user01@sonmap.net | 가장: tf-manager
+cd ~/GCP_SBX_Test04
 git pull -q origin main
 export SBX_GKE_PROJECT="gcp-sbx-gke01"
 export REGION="asia-northeast3"
@@ -170,8 +170,8 @@ export ADMIN_ACCOUNT="user01@sonmap.net"
 export TF_MANAGER="tf-manager@gcp-sbx-gke01.iam.gserviceaccount.com"
 export BUILD_STAGING_BUCKET="gcp-sbx-gke01-sbxtest01-build-source"
 cd ~
-if [ -d ~/GCP_SBX_Test03/.git ]; then git -C ~/GCP_SBX_Test03 pull -q origin main; else git clone -q https://github.com/sonmap/GCP_SBX_Test03.git ~/GCP_SBX_Test03; fi
-cd ~/GCP_SBX_Test03
+if [ -d ~/GCP_SBX_Test04/.git ]; then git -C ~/GCP_SBX_Test04 pull -q origin main; else git clone -q https://github.com/sonmap/GCP_SBX_Test04.git ~/GCP_SBX_Test04; fi
+cd ~/GCP_SBX_Test04
 export COMMIT_SHA="$(git rev-parse HEAD)"
 export RELEASE_ID="git-$(git rev-parse --short=12 HEAD)"
 echo "RELEASE_ID=${RELEASE_ID}"
@@ -186,8 +186,8 @@ gcloud builds submit . --project="${SBX_GKE_PROJECT}" --region="${REGION}" \
 빌드 마지막에 `PLATFORM RELEASE READY` 가 나오면 성공입니다. 결과 파일을 확인합니다.
 
 ```bash
-# 실행 위치: infra-son01 · ~/GCP_SBX_Test03 | 대상: gcp-sbx-gke01 | 실행 계정: user01@sonmap.net
-cd ~/GCP_SBX_Test03
+# 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: gcp-sbx-gke01 | 실행 계정: user01@sonmap.net
+cd ~/GCP_SBX_Test04
 export ADMIN_ACCOUNT="user01@sonmap.net"
 export BUNDLE_BUCKET="gcp-sbx-gke01-sbxtest01-bundles"
 export RELEASE_ID="git-$(git rev-parse --short=12 HEAD)"
@@ -253,7 +253,7 @@ gcloud builds submit --no-source --config=/tmp/build-jupyter-test.yaml \
 요청에는 태그가 아니라 digest 를 적습니다. `JUPYTER_IMAGE` 를 edge AR 에 올린 이미지 이름:태그로 바꿉니다.
 
 ```bash
-# 실행 위치: infra-son01 · ~/GCP_SBX_Test03 | 대상: gcp-sbx-gke01 | 실행 계정: user01@sonmap.net | 가장: tf-manager
+# 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: gcp-sbx-gke01 | 실행 계정: user01@sonmap.net | 가장: tf-manager
 export ADMIN_ACCOUNT="user01@sonmap.net"
 export TF_MANAGER="tf-manager@gcp-sbx-gke01.iam.gserviceaccount.com"
 export AR_REPO="asia-northeast3-docker.pkg.dev/gcp-prod-edp-edge-509423/ar-sbxtest01-platform"
@@ -271,8 +271,8 @@ gcloud artifacts docker images describe "${AR_REPO}/${JUPYTER_IMAGE}" \
 `run-request.sh` 는 **포탈이 하는 일을 infra-son01 에서 그대로 흉내** 냅니다: 요청 JSON 준비 → 버킷에 업로드 → Cloud Run `POST /provision` 호출 → (`--watch`) `GET /requests/<요청번호>` 로 결과 조회. 최신 릴리스 · 이미지 digest · 결제 계정 · **다음 요청 번호**를 스크립트가 정하므로 블록을 복사하다 생기는 실수(자리표시 · 번호 중복)가 없습니다.
 
 ```bash
-# 실행 위치: infra-son01 · ~/GCP_SBX_Test03 | 대상: gcp-sbx-gke01 | 실행 계정: user01@sonmap.net | 가장: sbx-manager (포탈 역할)
-cd ~/GCP_SBX_Test03
+# 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: gcp-sbx-gke01 | 실행 계정: user01@sonmap.net | 가장: sbx-manager (포탈 역할)
+cd ~/GCP_SBX_Test04
 git pull -q origin main
 ./03.sandbox_deploy/run-request.sh test-task01-general.json --watch
 ```
@@ -289,8 +289,8 @@ task11 · task21 은 `test-task11-sa.json` · `test-task21-com.json` 으로 바�
 예시를 `.local/` 로 복사하고 이미지 · `source` 를 채웁니다. `.local/` 은 git 에 올라가지 않습니다.
 
 ```bash
-# 실행 위치: infra-son01 · ~/GCP_SBX_Test03 | 대상: gcp-sbx-gke01 | 실행 계정: user01@sonmap.net
-cd ~/GCP_SBX_Test03
+# 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: gcp-sbx-gke01 | 실행 계정: user01@sonmap.net
+cd ~/GCP_SBX_Test04
 export BUNDLE_BUCKET="gcp-sbx-gke01-sbxtest01-bundles"
 export ADMIN_ACCOUNT="user01@sonmap.net"
 # 가장 최근에 게시된 릴리스를 자동으로 고릅니다 (1번을 어디서 했든 같음)
@@ -340,8 +340,8 @@ grep -n '"image"\|"release_id"\|"billing_account"\|"request_id"' ".local/${REQUE
 포탈이 하는 두 가지(업로드 · Cloud Run 호출)를 손으로 합니다. Cloud Run 은 요청 번호만 받으면 버킷에서 JSON 을 읽습니다.
 
 ```bash
-# 실행 위치: infra-son01 · ~/GCP_SBX_Test03 | 대상: gcp-sbx-gke01 | 실행 계정: user01@sonmap.net | 가장: sbx-manager (포탈 역할)
-cd ~/GCP_SBX_Test03
+# 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: gcp-sbx-gke01 | 실행 계정: user01@sonmap.net | 가장: sbx-manager (포탈 역할)
+cd ~/GCP_SBX_Test04
 export SBX_GKE_PROJECT="gcp-sbx-gke01"
 export REGION="asia-northeast3"
 export ADMIN_ACCOUNT="user01@sonmap.net"
@@ -390,8 +390,8 @@ fi
 **포탈과 같은 방법 · Cloud Run 에 결과를 물어봅니다.** `--watch` 를 붙이면 1분마다 다시 물어보고, 끝나면 멈춥니다.
 
 ```bash
-# 실행 위치: infra-son01 · ~/GCP_SBX_Test03 | 대상: Cloud Run run-sbxtest01-provisioner | 실행 계정: user01@sonmap.net | 가장: sbx-manager (포탈 역할)
-cd ~/GCP_SBX_Test03
+# 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: Cloud Run run-sbxtest01-provisioner | 실행 계정: user01@sonmap.net | 가장: sbx-manager (포탈 역할)
+cd ~/GCP_SBX_Test04
 ./03.sandbox_deploy/request-status.sh REQ-TEST-TASK01-005 --watch
 ```
 
@@ -417,7 +417,7 @@ cd ~/GCP_SBX_Test03
 아래는 같은 내용을 `gcloud` 로 직접 보는 방법입니다(운영자용).
 
 ```bash
-# 실행 위치: infra-son01 · ~/GCP_SBX_Test03 | 대상: gcp-sbx-gke01 | 실행 계정: user01@sonmap.net
+# 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: gcp-sbx-gke01 | 실행 계정: user01@sonmap.net
 export SBX_GKE_PROJECT="gcp-sbx-gke01"
 export REGION="asia-northeast3"
 export ADMIN_ACCOUNT="user01@sonmap.net"
@@ -433,7 +433,7 @@ gcloud infra-manager deployments list --project="${SBX_GKE_PROJECT}" --location=
 ```
 
 ```bash
-# 실행 위치: infra-son01 · ~/GCP_SBX_Test03 | 대상: gcp-sbx-gke01 | 실행 계정: user01@sonmap.net
+# 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: gcp-sbx-gke01 | 실행 계정: user01@sonmap.net
 export SBX_GKE_PROJECT="gcp-sbx-gke01"
 export REGION="asia-northeast3"
 export ADMIN_ACCOUNT="user01@sonmap.net"

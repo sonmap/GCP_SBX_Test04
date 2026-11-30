@@ -1,0 +1,18 @@
+{
+  "schema_version": "2.1",
+  "request_id": "REQ-SCALE-TEST-002",
+  "approval": {
+    "status": "APPROVED",
+    "approval_id": "test-approval",
+    "approved_at": "2026-01-01T00:00:00Z"
+  },
+  "action": "SCALE",
+  "selector": {
+    "all": true,
+    "exclude_exempt": true
+  },
+  "workload": {
+    "running": false
+  },
+  "reason": "stop everything"
+}

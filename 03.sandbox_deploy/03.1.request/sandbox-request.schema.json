@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://sonmap.net/schemas/sandbox-request-v2.schema.json",
+  "$id": "https://sonmap.net/schemas/sandbox-request-v2.1.schema.json",
   "title": "Sandbox task request (full state)",
-  "description": "과제 1개의 '원하는 전체 상태'. 신규·변경·이관 모두 같은 형식이며, 환경별 값(도메인·프로젝트·영역)은 main.py 가 환경변수로 검사한다.",
+  "description": "과제 1개의 '원하는 전체 상태' (과제 문서). 신규·변경·이관 모두 같은 형식이며, 수정할 때는 값만 고쳐 문서 전체를 다시 제출한다. 2.1 추가 항목은 모두 선택 항목이므로 2.0 문서는 그대로 유효하다. 환경별 값(도메인·프로젝트·영역)과 구성 방식(containers / pods / vm) 검사는 main.py 가 한다.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -20,11 +20,24 @@
   ],
   "properties": {
     "schema_version": {
-      "const": "2.0"
+      "enum": [
+        "2.0",
+        "2.1"
+      ]
     },
     "request_id": {
       "type": "string",
       "pattern": "^REQ-[A-Z0-9-]{6,64}$"
+    },
+    "document_version": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "과제 문서의 버전. 마지막으로 적용된 문서의 값보다 커야 한다(동시 수정 방지). 생략하면 검사하지 않는다."
+    },
+    "requested_by": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$",
+      "description": "포탈에서 요청한 사람. 이력용."
     },
     "approval": {
       "type": "object",
@@ -54,7 +67,7 @@
         "CREATE",
         "UPDATE"
       ],
-      "description": "CREATE=최초 적용, UPDATE=기존 과제의 전체 상태 재적용(중지·기동·증설·이미지 교체). 삭제는 지원하지 않는다."
+      "description": "CREATE=최초 적용, UPDATE=기존 과제의 전체 상태 재적용. 일괄 시작·종료(SCALE)와 이미지 빌드(BUILD_IMAGE)는 별도 문서 규격을 쓴다. 삭제는 지원하지 않는다."
     },
     "task": {
       "type": "object",
@@ -346,11 +359,7 @@
       "required": [
         "area",
         "namespace",
-        "running",
-        "cpu",
-        "memory_gib",
-        "storage",
-        "containers"
+        "running"
       ],
       "properties": {
         "area": {
@@ -415,87 +424,39 @@
           "description": "MANAGED=저장소의 jupyterhub_config 템플릿을 마운트. IMAGE=이미지 안의 설정을 그대로 사용."
         },
         "storage": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "size_gb",
-            "zone"
-          ],
-          "properties": {
-            "size_gb": {
-              "type": "integer",
-              "minimum": 10,
-              "maximum": 4000
-            },
-            "zone": {
-              "type": "string",
-              "pattern": "^[a-z]+-[a-z]+[0-9]-[a-z]$"
-            },
-            "existing_disk": {
-              "type": "string",
-              "pattern": "^[a-z]([-a-z0-9]{0,61}[a-z0-9])?$",
-              "description": "GKE 프로젝트에 이미 만들어 둔 PD 이름(스냅샷에서 복원). 있으면 정적 PV 로 붙인다."
-            },
-            "storage_class": {
-              "type": "string",
-              "pattern": "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$"
-            }
-          }
+          "$ref": "#/$defs/storage"
         },
         "containers": {
+          "$ref": "#/$defs/containers"
+        },
+        "compute": {
+          "enum": [
+            "gke",
+            "vm"
+          ],
+          "default": "gke",
+          "description": "gke=GKE Pod, vm=Compute Engine VM(GPU 과제). 최초 적용 후 바꿀 수 없다."
+        },
+        "vm": {
+          "$ref": "#/$defs/vm"
+        },
+        "pods": {
           "type": "array",
           "minItems": 1,
-          "maxItems": 10,
+          "maxItems": 20,
           "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": [
-              "name",
-              "image",
-              "hub_port",
-              "host",
-              "base_path"
-            ],
-            "properties": {
-              "name": {
-                "type": "string",
-                "pattern": "^[a-z]([-a-z0-9]{0,30}[a-z0-9])?$"
-              },
-              "image": {
-                "type": "string",
-                "pattern": "^[a-z0-9./_:-]+@sha256:[0-9a-f]{64}$",
-                "description": "digest 고정 이미지."
-              },
-              "hub_port": {
-                "type": "integer",
-                "minimum": 8080,
-                "maximum": 8089
-              },
-              "host": {
-                "type": "string",
-                "pattern": "^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$"
-              },
-              "base_path": {
-                "type": "string",
-                "pattern": "^/([a-z0-9-]+/)*$",
-                "description": "'/' 면 호스트 방식, 그 외는 경로 방식 (JupyterHub base_url)."
-              },
-              "command": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              },
-              "args": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              }
-            }
-          }
+            "$ref": "#/$defs/pod"
+          },
+          "description": "Pod 여러 개. containers 와 함께 쓸 수 없다. Pod 는 추가·중지만 되고 삭제는 지원하지 않는다."
+        },
+        "packages": {
+          "$ref": "#/$defs/packages"
+        },
+        "schedule": {
+          "$ref": "#/$defs/schedule"
         }
-      }
+      },
+      "description": "구성 방식은 셋 중 하나: (1) containers+cpu+memory_gib+storage = Pod 1개, (2) pods = Pod 여러 개, (3) compute=vm+vm+gpu+storage = GPU VM."
     },
     "source": {
       "type": "object",
@@ -522,6 +483,251 @@
         "sha256": {
           "type": "string",
           "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "storage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "size_gb",
+        "zone"
+      ],
+      "properties": {
+        "size_gb": {
+          "type": "integer",
+          "minimum": 10,
+          "maximum": 4000
+        },
+        "zone": {
+          "type": "string",
+          "pattern": "^[a-z]+-[a-z]+[0-9]-[a-z]$"
+        },
+        "existing_disk": {
+          "type": "string",
+          "pattern": "^[a-z]([-a-z0-9]{0,61}[a-z0-9])?$",
+          "description": "GKE 프로젝트에 이미 만들어 둔 PD 이름(스냅샷에서 복원). 있으면 정적 PV 로 붙인다."
+        },
+        "storage_class": {
+          "type": "string",
+          "pattern": "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$"
+        }
+      }
+    },
+    "container": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "image",
+        "hub_port",
+        "host",
+        "base_path"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z]([-a-z0-9]{0,30}[a-z0-9])?$"
+        },
+        "image": {
+          "type": "string",
+          "pattern": "^[a-z0-9./_:-]+@sha256:[0-9a-f]{64}$",
+          "description": "digest 고정 이미지."
+        },
+        "hub_port": {
+          "type": "integer",
+          "minimum": 8080,
+          "maximum": 8089
+        },
+        "host": {
+          "type": "string",
+          "pattern": "^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$"
+        },
+        "base_path": {
+          "type": "string",
+          "pattern": "^/([a-z0-9-]+/)*$",
+          "description": "'/' 면 호스트 방식, 그 외는 경로 방식 (JupyterHub base_url)."
+        },
+        "command": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "args": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "cpu": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 64,
+          "description": "컨테이너별 CPU. 지정하려면 Pod 안의 모든 컨테이너에 지정하고 합이 Pod cpu 와 같아야 한다. 생략하면 균등 분할."
+        },
+        "memory_gib": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 512,
+          "description": "컨테이너별 메모리(GiB). 규칙은 cpu 와 같다."
+        }
+      }
+    },
+    "containers": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 10,
+      "items": {
+        "$ref": "#/$defs/container"
+      }
+    },
+    "packages": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Pod 시작 시 데이터 디스크의 .sandbox/site-packages 에 설치하고 노트북의 PYTHONPATH 에 넣는다. 목록에서 빼도 이미 설치된 것은 지우지 않는다.",
+      "properties": {
+        "pip": {
+          "type": "array",
+          "maxItems": 100,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._\\[\\],<>=!~-]{0,119}$"
+          },
+          "description": "pip 요구 사항. 예: pandas==2.2.2"
+        },
+        "upgrade_pip": {
+          "type": "boolean",
+          "default": false,
+          "description": "true 면 pip 자체도 최신으로 설치한다."
+        },
+        "index_url": {
+          "type": "string",
+          "pattern": "^https?://[A-Za-z0-9._~:/?#@!$&'()*+,;=%-]{1,300}$",
+          "description": "패키지 저장소. 생략하면 이미지 기본값."
+        }
+      }
+    },
+    "schedule": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "자동 시작·종료 일정. 포탈의 예약 실행기가 이 값을 읽어 SCALE 요청을 낸다.",
+      "properties": {
+        "start": {
+          "type": "string",
+          "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+          "description": "자동 시작 시각 HH:MM. 생략하면 자동 시작 안 함."
+        },
+        "stop": {
+          "type": "string",
+          "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+          "description": "자동 종료 시각 HH:MM. 생략하면 플랫폼 기본값."
+        },
+        "days": {
+          "type": "array",
+          "uniqueItems": true,
+          "minItems": 1,
+          "items": {
+            "enum": [
+              "MON",
+              "TUE",
+              "WED",
+              "THU",
+              "FRI",
+              "SAT",
+              "SUN"
+            ]
+          },
+          "description": "적용 요일. 생략하면 매일."
+        },
+        "timezone": {
+          "type": "string",
+          "pattern": "^[A-Za-z_]+(/[A-Za-z0-9_+-]+){0,2}$",
+          "default": "Asia/Seoul"
+        },
+        "exempt_until": {
+          "type": "string",
+          "format": "date",
+          "description": "이 날짜까지 자동 종료하지 않는다(예외)."
+        },
+        "exempt_reason": {
+          "type": "string",
+          "maxLength": 200
+        }
+      }
+    },
+    "pod": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "cpu",
+        "memory_gib",
+        "storage",
+        "containers"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z]([-a-z0-9]{0,18}[a-z0-9])?$",
+          "description": "Pod 이름. 과제 안에서 유일하며 바꿀 수 없다. 자원 이름에 들어간다."
+        },
+        "owner": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$",
+          "description": "이 Pod 를 쓰는 과제원."
+        },
+        "running": {
+          "type": "boolean",
+          "description": "Pod 별 실행 여부. 생략하면 workload.running. workload.running=false 이면 모든 Pod 가 중지된다."
+        },
+        "cpu": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 64
+        },
+        "memory_gib": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 512
+        },
+        "storage": {
+          "$ref": "#/$defs/storage"
+        },
+        "containers": {
+          "$ref": "#/$defs/containers"
+        },
+        "packages": {
+          "$ref": "#/$defs/packages"
+        }
+      }
+    },
+    "vm": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "machine_type",
+        "boot_image"
+      ],
+      "description": "compute=vm 일 때의 Compute Engine VM. 영역은 workload.storage.zone.",
+      "properties": {
+        "machine_type": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+){1,3}$"
+        },
+        "boot_image": {
+          "type": "string",
+          "pattern": "^(projects/[a-z0-9-]+/global/images/(family/)?)?[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$",
+          "description": "부팅 이미지 이름 또는 projects/<p>/global/images/[family/]<이름>."
+        },
+        "boot_disk_gb": {
+          "type": "integer",
+          "minimum": 20,
+          "maximum": 2000,
+          "default": 100
         }
       }
     }

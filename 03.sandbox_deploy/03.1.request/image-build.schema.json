@@ -1,0 +1,109 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sonmap.net/schemas/sandbox-image-build-v2.1.schema.json",
+  "title": "Sandbox image build request",
+  "description": "골든 이미지(base) 위에 패키지를 얹어 새 이미지를 만든다. 파이썬 버전·CUDA 는 base 이미지로 정한다.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "request_id",
+    "approval",
+    "action",
+    "image"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "2.1"
+    },
+    "request_id": {
+      "type": "string",
+      "pattern": "^REQ-[A-Z0-9-]{6,64}$"
+    },
+    "requested_by": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$",
+      "description": "포탈에서 요청한 사람. 이력용."
+    },
+    "approval": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "approval_id",
+        "approved_at"
+      ],
+      "properties": {
+        "status": {
+          "const": "APPROVED"
+        },
+        "approval_id": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 128
+        },
+        "approved_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    },
+    "action": {
+      "const": "BUILD_IMAGE"
+    },
+    "image": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "tag",
+        "base"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z]([-a-z0-9]{0,38}[a-z0-9])?$",
+          "description": "새 이미지 이름. 저장소에는 IMAGE_BUILD_NAME_PREFIX 가 앞에 붙는다."
+        },
+        "tag": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,62}$"
+        },
+        "base": {
+          "type": "string",
+          "pattern": "^[a-z0-9./_:-]+@sha256:[0-9a-f]{64}$",
+          "description": "바탕 이미지(digest 고정). IMAGE_REGISTRY_PREFIXES 안의 이미지만 허용."
+        },
+        "pip": {
+          "type": "array",
+          "maxItems": 100,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._\\[\\],<>=!~-]{0,119}$"
+          },
+          "description": "pip 요구 사항. 예: pandas==2.2.2"
+        },
+        "index_url": {
+          "type": "string",
+          "pattern": "^https?://[A-Za-z0-9._~:/?#@!$&'()*+,;=%-]{1,300}$",
+          "description": "패키지 저장소. 생략하면 이미지 기본값."
+        },
+        "apt": {
+          "type": "array",
+          "maxItems": 50,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9+.-]{0,79}(=[A-Za-z0-9.:~+-]{1,60})?$"
+          },
+          "description": "OS 패키지(관리자 권한 패키지)."
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 200
+        }
+      }
+    }
+  }
+}

@@ -146,6 +146,7 @@ class HttpTests(unittest.TestCase):
         payload = make_request()
         with mock.patch.object(p, 'download_approved_request', return_value=(payload, b'{}')) as download, \
                 mock.patch.object(p, 'load_applied_request', return_value=None), \
+                mock.patch.object(p, 'direct_result', return_value=None), \
                 mock.patch.object(p, 'assemble_bundles', return_value=('gs://b/prefix', {'bundles': {'a': 1}})), \
                 mock.patch.object(p, 'start_build_once', return_value=('operations/1', False)):
             response = self.client.post('/provision', json={'request_id': REQUEST_ID})
