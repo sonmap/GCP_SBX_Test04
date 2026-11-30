@@ -1,0 +1,18 @@
+{
+  "schema_version": "2.1",
+  "request_id": "REQ-SCALE-TEST-03",
+  "requested_by": "user01@sonmap.net",
+  "approval": {
+    "status": "APPROVED",
+    "approval_id": "test-approval",
+    "approved_at": "2026-01-01T00:00:00Z"
+  },
+  "action": "SCALE",
+  "tasks": [
+    "task01"
+  ],
+  "workload": {
+    "running": false
+  },
+  "reason": "test: stop task01"
+}

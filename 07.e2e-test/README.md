@@ -1,0 +1,561 @@
+# 실환경 테스트 절차 (Test04)
+
+Test04 에서 추가한 기능을 infra-son01 에서 **명령어로** 하나씩 확인하는 순서입니다. 위에서 아래로 그대로 실행합니다. 각 단계에는 실행 명령, 정상일 때 나오는 출력, 실패했을 때 볼 곳이 있습니다.
+
+> 이 저장소의 추가 기능은 로컬 단위 시험만 통과했고 실제 GCP 에서는 실행한 적이 없습니다. 그래서 영향이 작은 것부터 확인하도록 순서를 잡았습니다. 실패하면 그 단계에서 멈추고 출력 내용을 남겨 주세요.
+
+## 전체 순서
+
+| 단계 | 내용 | 바뀌는 것 | 걸리는 시간 |
+|---|---|---|---|
+| T0 | 시작 전 상태 확인 | 없음 | 2분 |
+| T1 | 저장소 받기 | infra-son01 폴더 | 5분 |
+| T2 | 권한 추가 3건 | `sbx-manager` 권한 | 5분 |
+| T3 | 릴리스 게시 | Cloud Run 이 Test04 버전으로 바뀜 | 10 ~ 15분 |
+| T4 | 조회 4종 (환경 상태 확인) | 없음 | 3분 |
+| T5 | 중지 · 기동 | task01 Pod | 5분 |
+| T6 | 종료 시각 변경 | task01 문서 | 2분 |
+| T7 | 자원 업데이트 (CPU · 메모리) | task01 Pod 재시작 | 15분 |
+| T8 | pip 패키지 적용 | task01 Pod 재시작 | 15분 |
+| T9 | 신규 생성 (Pod 1개) | 새 과제 task11 | 20 ~ 30분 |
+| T10 | 신규 생성 (Pod 여러 개) | 새 과제 task31 | 20 ~ 30분 |
+| T11 | 일괄 중지 · 기동 | 모든 과제 Pod | 3분 |
+| T12 | 이미지 빌드 | 새 이미지 1개 | 10분 |
+| T13 | 포탈 설치와 화면 확인 | infra-son01 | 20분 |
+| T14 | 예약 실행기 | 없음 (dry-run) | 2분 |
+| T15 | 마무리 (비용 절감) | 모든 과제 중지 | 2분 |
+
+T9 와 T10 은 각각 새 과제 프로젝트를 만듭니다. 프로젝트 수를 늘리고 싶지 않으면 둘 중 하나만 합니다.
+
+## 쓰는 스크립트
+
+| 스크립트 | 하는 일 | 포탈에서의 같은 동작 |
+|---|---|---|
+| `03.sandbox_deploy/provisioner-get.sh <경로>` | 조회 한 번 | 과제 목록 · 상세 · 자원 현황 화면 |
+| `03.sandbox_deploy/update-task.sh <과제> key=value …` | 기존 과제 변경 | 과제 상세의 변경 · 시작 · 종료 |
+| `03.sandbox_deploy/submit-request.sh <JSON 파일>` | 요청 JSON 1건 제출 | 일괄 시작 · 종료, 이미지 생성, 과제 신청 |
+| `03.sandbox_deploy/run-request.sh <JSON 파일>` | 2.0 예시로 과제 생성 | 과제 신청 |
+| `03.sandbox_deploy/request-status.sh <요청번호>` | 요청 결과 조회 | 요청 상세 화면 |
+
+모든 스크립트는 포탈과 똑같이 "요청 JSON 을 GCS 에 올리고 Cloud Run 을 부르는" 일만 합니다.
+
+---
+
+## T0. 시작 전 상태 확인
+
+비용 절감을 위해 꺼 둔 자원이 있으면 먼저 켭니다. 아래 네 가지가 모두 정상이어야 다음 단계로 갑니다.
+
+```bash
+# 실행 위치: infra-son01 | 대상: gcp-sbx-gke01 (읽기 전용) | 실행 계정: user01@sonmap.net | 가장: tf-manager
+export SBX_GKE_PROJECT="gcp-sbx-gke01"
+export REGION="asia-northeast3"
+export ADMIN_ACCOUNT="user01@sonmap.net"
+export TF_MANAGER="tf-manager@gcp-sbx-gke01.iam.gserviceaccount.com"
+echo "① gcloud 계정"; gcloud auth list --filter=status:ACTIVE --format="value(account)"
+echo "② 클러스터"; gcloud container clusters describe gke-sbx-main-an3 --project="${SBX_GKE_PROJECT}" --region="${REGION}" \
+  --account="${ADMIN_ACCOUNT}" --impersonate-service-account="${TF_MANAGER}" --format="value(status)" 2>/dev/null
+echo "③ ALB 전달 규칙"; gcloud compute forwarding-rules describe fr-alb-sbxtest01-shared-https --project="${SBX_GKE_PROJECT}" \
+  --region="${REGION}" --account="${ADMIN_ACCOUNT}" --impersonate-service-account="${TF_MANAGER}" --format="value(IPAddress)" 2>/dev/null
+echo "④ task01 Pod"; kubectl -n sbx-general-task01 get deployment jupyter -o jsonpath='{.spec.replicas} / {.status.readyReplicas}{"\n"}'
+```
+
+| 번호 | 정상 출력 | 다르면 |
+|---|---|---|
+| ① | `user01@sonmap.net` | `gcloud auth login user01@sonmap.net --no-launch-browser` |
+| ② | `RUNNING` | 클러스터가 없거나 복구 중. 1차 3-18 확인 |
+| ③ | `172.31.96.2` | 전달 규칙을 지워 둔 상태. 비용 절감 복구 절차로 다시 만듦 |
+| ④ | `1 / 1` (실행 중) 또는 `0 / ` (중지) | 오류가 나면 kubectl 접속 문제. 1차 4-2-0 확인 |
+
+④ 가 `0 /` 이면 중지 상태입니다. 그대로 진행해도 됩니다(T5 에서 기동합니다).
+
+## T1. 저장소 받기
+
+저장소가 private 이므로 읽기 전용 키를 등록한 뒤 받습니다. 이미 `~/GCP_SBX_Test04` 가 있으면 마지막 블록만 실행합니다.
+
+```bash
+# 실행 위치: infra-son01 | 대상: infra-son01 (로컬 SSH 키) | 실행 계정: VM 로그인 사용자
+ssh-keygen -t ed25519 -f ~/.ssh/gcp_sbx_test04 -N "" -C "infra-son01 Test04 read-only"
+cat >> ~/.ssh/config <<'CONFIG'
+Host github-test04
+  HostName github.com
+  User git
+  IdentityFile ~/.ssh/gcp_sbx_test04
+  IdentitiesOnly yes
+CONFIG
+chmod 600 ~/.ssh/config
+cat ~/.ssh/gcp_sbx_test04.pub
+```
+
+출력된 `ssh-ed25519 …` 한 줄을 GitHub 의 `GCP_SBX_Test04` → Settings → Deploy keys → Add deploy key 에 붙여 넣습니다. **Allow write access 는 체크하지 않습니다.**
+
+```bash
+# 실행 위치: infra-son01 | 대상: 로컬 저장소 ~/GCP_SBX_Test04 | 실행 계정: VM 로그인 사용자
+if [ -d ~/GCP_SBX_Test04/.git ]; then git -C ~/GCP_SBX_Test04 pull -q origin main; else git clone -q git@github-test04:sonmap/GCP_SBX_Test04.git ~/GCP_SBX_Test04; fi
+cd ~/GCP_SBX_Test04
+git log --oneline -1
+ls 03.sandbox_deploy/update-task.sh 06.portal/install.sh 07.e2e-test/README.md
+```
+
+| 정상 출력 | 실패 시 |
+|---|---|
+| 최신 커밋 한 줄과 파일 3개 이름 | `Permission denied (publickey)` → Deploy key 등록을 다시 확인. 연결이 멈추면 22번 포트가 막힌 것이므로 `~/.ssh/config` 의 `HostName` 을 `ssh.github.com` 으로 바꾸고 `Port 443` 줄을 추가 |
+
+## T2. 권한 추가 3건
+
+`02.infra-setup/infra-setup-commend.md` 의 5-1, 5-2, 5-3 을 실행합니다. 같은 명령입니다.
+
+```bash
+# 실행 위치: infra-son01 | 대상: gcp-sbx-gke01 | 실행 계정: user01@sonmap.net | 가장: tf-manager
+export SBX_GKE_PROJECT="gcp-sbx-gke01"
+export ADMIN_ACCOUNT="user01@sonmap.net"
+export TF_MANAGER="tf-manager@gcp-sbx-gke01.iam.gserviceaccount.com"
+export SBX_MANAGER="sbx-manager@gcp-sbx-gke01.iam.gserviceaccount.com"
+# 5-1: 중지 · 기동을 GKE 에 바로 적용
+gcloud projects add-iam-policy-binding "${SBX_GKE_PROJECT}" --member="serviceAccount:${SBX_MANAGER}" \
+  --role=roles/container.developer --condition=None --account="${ADMIN_ACCOUNT}" \
+  --impersonate-service-account="${TF_MANAGER}" --format="value(etag)"
+# 5-2: 과제 문서 갱신
+gcloud storage buckets add-iam-policy-binding "gs://${SBX_GKE_PROJECT}-sbxtest01-bundles" \
+  --member="serviceAccount:${SBX_MANAGER}" --role=roles/storage.objectUser --account="${ADMIN_ACCOUNT}" \
+  --impersonate-service-account="${TF_MANAGER}" --format="value(etag)"
+```
+
+```bash
+# 실행 위치: infra-son01 | 대상: gcp-prod-edp-edge-509423 | 실행 계정: admin@sonmap.net
+export AR_PROJECT="gcp-prod-edp-edge-509423"
+export REGION="asia-northeast3"
+export VPC_ADMIN_ACCOUNT="admin@sonmap.net"
+export SBX_MANAGER="sbx-manager@gcp-sbx-gke01.iam.gserviceaccount.com"
+# 5-3: 이미지 목록 조회
+gcloud artifacts repositories add-iam-policy-binding ar-sbxtest01-platform --project="${AR_PROJECT}" \
+  --location="${REGION}" --member="serviceAccount:${SBX_MANAGER}" --role=roles/artifactregistry.reader \
+  --account="${VPC_ADMIN_ACCOUNT}" --format="value(etag)"
+```
+
+확인합니다.
+
+```bash
+# 실행 위치: infra-son01 | 대상: gcp-sbx-gke01 (읽기 전용) | 실행 계정: user01@sonmap.net | 가장: tf-manager
+export SBX_GKE_PROJECT="gcp-sbx-gke01"
+export ADMIN_ACCOUNT="user01@sonmap.net"
+export TF_MANAGER="tf-manager@gcp-sbx-gke01.iam.gserviceaccount.com"
+export SBX_MANAGER="sbx-manager@gcp-sbx-gke01.iam.gserviceaccount.com"
+gcloud projects get-iam-policy "${SBX_GKE_PROJECT}" --account="${ADMIN_ACCOUNT}" --impersonate-service-account="${TF_MANAGER}" \
+  --flatten="bindings[].members" --filter="bindings.members:serviceAccount:${SBX_MANAGER}" --format="value(bindings.role)" | sort
+```
+
+| 정상 출력 | 실패 시 |
+|---|---|
+| 목록에 `roles/container.developer` 가 있음 | `PERMISSION_DENIED` → `tf-manager` 에 프로젝트 IAM 변경 권한이 없는 것. 프로젝트 소유자 계정으로 같은 명령을 `--impersonate-service-account` 없이 실행 |
+
+5-3 은 `admin@sonmap.net` 이 infra-son01 의 gcloud 에 로그인되어 있지 않으면 Cloud Shell 에서 실행합니다. 5-3 이 안 되어도 T12 의 이미지 목록 조회만 실패하고 나머지는 진행됩니다.
+
+## T3. 릴리스 게시
+
+Cloud Run Provisioner 를 Test04 버전으로 바꿉니다. `03.sandbox_deploy/README.md` 1번과 같은 명령입니다.
+
+```bash
+# 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: gcp-sbx-gke01 | 실행 계정: user01@sonmap.net | 가장: tf-manager
+cd ~/GCP_SBX_Test04
+git pull -q origin main
+export SBX_GKE_PROJECT="gcp-sbx-gke01"
+export REGION="asia-northeast3"
+export ADMIN_ACCOUNT="user01@sonmap.net"
+export TF_MANAGER="tf-manager@gcp-sbx-gke01.iam.gserviceaccount.com"
+export BUILD_STAGING_BUCKET="gcp-sbx-gke01-sbxtest01-build-source"
+export COMMIT_SHA="$(git rev-parse HEAD)"
+export RELEASE_ID="git-$(git rev-parse --short=12 HEAD)"
+git status --porcelain   # 아무것도 안 나와야 함
+echo "RELEASE_ID=${RELEASE_ID}"
+gcloud builds submit . --project="${SBX_GKE_PROJECT}" --region="${REGION}" \
+  --account="${ADMIN_ACCOUNT}" --impersonate-service-account="${TF_MANAGER}" \
+  --service-account="projects/${SBX_GKE_PROJECT}/serviceAccounts/${TF_MANAGER}" \
+  --gcs-source-staging-dir="gs://${BUILD_STAGING_BUCKET}/source" \
+  --config=03.sandbox_deploy/03.3.gke/cloudbuild/platform-release.yaml \
+  --substitutions="_RELEASE_ID=${RELEASE_ID},_COMMIT_SHA=${COMMIT_SHA}"
+```
+
+끝나면 새 버전이 떠 있는지 확인합니다.
+
+```bash
+# 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: Cloud Run run-sbxtest01-provisioner | 실행 계정: user01@sonmap.net | 가장: tf-manager · sbx-manager
+cd ~/GCP_SBX_Test04
+export SBX_GKE_PROJECT="gcp-sbx-gke01"
+export REGION="asia-northeast3"
+export ADMIN_ACCOUNT="user01@sonmap.net"
+export TF_MANAGER="tf-manager@gcp-sbx-gke01.iam.gserviceaccount.com"
+gcloud run services describe run-sbxtest01-provisioner --project="${SBX_GKE_PROJECT}" --region="${REGION}" \
+  --account="${ADMIN_ACCOUNT}" --impersonate-service-account="${TF_MANAGER}" \
+  --format="value(spec.template.spec.containers[0].image)"
+./03.sandbox_deploy/provisioner-get.sh /healthz
+```
+
+| 정상 출력 | 실패 시 |
+|---|---|
+| 빌드 마지막에 `PLATFORM RELEASE READY` | 빌드 출력의 마지막 20줄을 남김 |
+| 이미지 주소 끝이 `:git-<T1 의 커밋 12자리>` | 예전 값이면 빌드가 실패했거나 다른 폴더에서 실행한 것 |
+| `{"status": "ok"}` 와 `HTTP 200` | `HTTP 401/403` → `sbx-manager` 의 `roles/run.invoker` (1차 3-21). `HTTP 500/503` → 새 이미지가 기동하지 못한 것. 아래 로그 명령 실행 |
+
+```bash
+# 실행 위치: infra-son01 | 대상: Cloud Run 로그 (읽기 전용) | 실행 계정: user01@sonmap.net | 가장: tf-manager
+export SBX_GKE_PROJECT="gcp-sbx-gke01"
+export ADMIN_ACCOUNT="user01@sonmap.net"
+export TF_MANAGER="tf-manager@gcp-sbx-gke01.iam.gserviceaccount.com"
+gcloud logging read 'resource.type="cloud_run_revision" AND resource.labels.service_name="run-sbxtest01-provisioner" AND severity>=WARNING' \
+  --project="${SBX_GKE_PROJECT}" --account="${ADMIN_ACCOUNT}" --impersonate-service-account="${TF_MANAGER}" \
+  --freshness=30m --limit=20 --format="value(timestamp,textPayload)"
+```
+
+이 로그 명령은 뒤 단계에서 Cloud Run 이 `500` 을 돌려줄 때마다 같은 방법으로 씁니다.
+
+## T4. 조회 4종 (환경 상태 확인)
+
+아무것도 바꾸지 않습니다. 포탈이 화면을 그릴 때 쓰는 호출입니다.
+
+```bash
+# 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: Cloud Run (읽기 전용) | 실행 계정: user01@sonmap.net | 가장: sbx-manager
+cd ~/GCP_SBX_Test04
+./03.sandbox_deploy/provisioner-get.sh /tasks
+./03.sandbox_deploy/provisioner-get.sh /tasks/task01 | head -40
+./03.sandbox_deploy/provisioner-get.sh /tasks/task01/resources
+./03.sandbox_deploy/provisioner-get.sh /requests/REQ-TEST-TASK01-012
+```
+
+| 호출 | 정상 출력 | 실패 시 |
+|---|---|---|
+| `/tasks` | `"task": "task01"` 이 든 목록, `HTTP 200` | `HTTP 500` → 번들 버킷 읽기 문제. T3 의 로그 명령 |
+| `/tasks/task01` | `"document"` 아래에 task01 의 전체 JSON | `HTTP 404` → task01 의 `applied-request.json` 이 없음 |
+| `/tasks/task01/resources` | `"pods"` 에 Pod 이름 · `phase` · `cpu` · `memory_gib` (중지 상태면 빈 목록) | `HTTP 500` → **Cloud Run 이 GKE 에 닿지 못함.** T2 의 5-1 과 `GKE_ENDPOINT_MODE: dns` 확인. 이 호출이 되어야 T5 가 됩니다 |
+| `/requests/REQ-TEST-TASK01-012` | `"status": "SUCCEEDED"` 와 단계 5개 | 단계가 비어 있으면 `sbx-manager` 의 `roles/config.viewer` (1차 3-24) |
+
+`/tasks/task01/resources` 가 Test04 에서 가장 먼저 검증되는 새 경로(Cloud Run → GKE)입니다.
+
+## T5. 중지 · 기동
+
+Cloud Build 없이 바로 적용됩니다. 응답이 수 초 안에 와야 합니다.
+
+```bash
+# 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: 과제 task01 | 실행 계정: user01@sonmap.net | 가장: sbx-manager
+cd ~/GCP_SBX_Test04
+./03.sandbox_deploy/update-task.sh task01 running=false
+kubectl -n sbx-general-task01 get deployment jupyter
+kubectl -n sbx-general-task01 get pvc
+```
+
+| 정상 출력 | 뜻 |
+|---|---|
+| `처리 방식 예상: 바로 적용 (Cloud Build 없음)` | 요청 JSON 에서 바뀐 값이 `workload.running` 뿐 |
+| `"status": "SUCCEEDED"`, `"mode": "direct"`, `HTTP 200` | Provisioner 가 GKE 에 직접 적용 |
+| Deployment `READY 0/0` | Pod 가 꺼짐 |
+| PVC `data` 가 `Bound` | 디스크는 그대로 |
+
+```bash
+# 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: 과제 task01 | 실행 계정: user01@sonmap.net | 가장: sbx-manager
+cd ~/GCP_SBX_Test04
+./03.sandbox_deploy/update-task.sh task01 running=true
+kubectl -n sbx-general-task01 rollout status deployment/jupyter --timeout=600s
+curl -sk -o /dev/null -w "HTTP %{http_code}\n" --resolve sbx.sonmap.net:443:172.31.96.2 https://sbx.sonmap.net/general/task01/hub/login
+```
+
+| 정상 출력 | 실패 시 |
+|---|---|
+| `deployment "jupyter" successfully rolled out` | 노드를 새로 붙이느라 수 분 걸릴 수 있음 |
+| `HTTP 200` 또는 `HTTP 302` | `503` 이면 1 ~ 2분 뒤 다시. ALB 상태 확인이 통과해야 열림 |
+| (실패) `HTTP 202` 와 `"status": "ACCEPTED"` | 직접 적용에 실패해 Cloud Build 로 넘어간 것. 동작은 하지만 느림. T3 의 로그 명령으로 원인 확인 (대개 5-1 권한) |
+
+## T6. 종료 시각 변경
+
+일정만 바꾸는 요청도 바로 적용됩니다.
+
+```bash
+# 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: 과제 task01 | 실행 계정: user01@sonmap.net | 가장: sbx-manager
+cd ~/GCP_SBX_Test04
+./03.sandbox_deploy/update-task.sh task01 stop=22:00
+./03.sandbox_deploy/provisioner-get.sh /tasks | grep -A3 '"schedule"'
+```
+
+| 정상 출력 |
+|---|
+| `HTTP 200`, `"mode": "direct"` |
+| `"schedule": { "stop": "22:00" }` |
+
+## T7. 자원 업데이트 (CPU · 메모리)
+
+여기서 Cloud Build 와 Terraform 이 처음 돌아갑니다. **기존 task01 의 Terraform 주소가 교체 없이 옮겨지는지**가 확인됩니다.
+
+```bash
+# 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: 과제 task01 | 실행 계정: user01@sonmap.net | 가장: sbx-manager
+cd ~/GCP_SBX_Test04
+./03.sandbox_deploy/update-task.sh task01 cpu=4 memory_gib=16 --watch
+```
+
+`--watch` 가 60초마다 상태를 보여 주고 `SUCCEEDED` 또는 `FAILED` 에서 멈춥니다. 끝난 뒤 확인합니다.
+
+```bash
+# 실행 위치: infra-son01 | 대상: 과제 task01 (읽기 전용) | 실행 계정: user01@sonmap.net
+kubectl -n sbx-general-task01 get deployment jupyter -o jsonpath='{.spec.template.spec.containers[0].resources.requests}{"\n"}'
+kubectl -n sbx-general-task01 get pvc data -o jsonpath='{.metadata.creationTimestamp} {.status.phase}{"\n"}'
+```
+
+| 정상 출력 | 뜻 |
+|---|---|
+| `처리 방식 예상: Cloud Build` | 규격이 바뀌어 배포가 필요 |
+| 단계 5개 모두 `ACTIVE`, `status: SUCCEEDED` | 적용 완료 |
+| `{"cpu":"4","ephemeral-storage":"…","memory":"16Gi"}` (표기는 `4000m` · `16384Mi` 일 수 있음) | Pod 규격이 바뀜 |
+| PVC 생성 시각이 **예전 날짜 그대로** | 디스크가 교체되지 않음 |
+
+실패하면 빌드 로그에서 원인을 찾습니다. 요청 번호는 위 출력의 `REQUEST_ID` 입니다.
+
+```bash
+# 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: Cloud Build 로그 (읽기 전용) | 실행 계정: user01@sonmap.net | 가장: tf-manager
+cd ~/GCP_SBX_Test04
+export SBX_GKE_PROJECT="gcp-sbx-gke01"
+export REGION="asia-northeast3"
+export ADMIN_ACCOUNT="user01@sonmap.net"
+export TF_MANAGER="tf-manager@gcp-sbx-gke01.iam.gserviceaccount.com"
+export REQUEST_ID="$(python3 -c 'import json; print(json.load(open(".local/update-request.json"))["request_id"])')"
+export BUILD_ID="$(gcloud builds list --project="${SBX_GKE_PROJECT}" --region="${REGION}" --account="${ADMIN_ACCOUNT}" \
+  --impersonate-service-account="${TF_MANAGER}" --filter="tags=$(echo "${REQUEST_ID}" | tr '[:upper:]' '[:lower:]')" \
+  --limit=1 --format='value(id)')"
+echo "REQUEST_ID=${REQUEST_ID} BUILD_ID=${BUILD_ID}"
+gcloud builds log "${BUILD_ID}" --project="${SBX_GKE_PROJECT}" --region="${REGION}" --account="${ADMIN_ACCOUNT}" \
+  --impersonate-service-account="${TF_MANAGER}" | grep -n -i "error\|destroy\|prevent_destroy\|moved\|Plan:" | head -40
+```
+
+| 로그에 보이는 것 | 뜻 | 조치 |
+|---|---|---|
+| `has moved to` 3줄, `Plan: … 0 to destroy` | 주소 이동 정상 | 없음 |
+| `Instance cannot be destroyed` / `prevent_destroy` | 주소 이동이 안 되어 Terraform 이 교체하려다 보호 장치에 막힘. **데이터는 그대로** | 로그를 남기고 중단. `main` 에서 수정 필요 |
+| `Unsupported argument` / `Invalid reference` 등 | Terraform 문법 오류 | 로그를 남기고 중단 |
+| `Value for undeclared variable` | 경고일 뿐 실패 원인이 아님 | 없음 |
+
+끝나면 원래 규격으로 되돌립니다(같은 명령, 값만 다름).
+
+```bash
+# 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: 과제 task01 | 실행 계정: user01@sonmap.net | 가장: sbx-manager
+cd ~/GCP_SBX_Test04
+./03.sandbox_deploy/update-task.sh task01 cpu=8 memory_gib=64 --watch
+```
+
+## T8. pip 패키지 적용
+
+Pod 가 시작할 때 패키지를 데이터 디스크에 설치하는 기능입니다. 설치용 컨테이너가 패키지 저장소(PyPI)에 닿아야 합니다.
+
+```bash
+# 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: 과제 task01 | 실행 계정: user01@sonmap.net | 가장: sbx-manager
+cd ~/GCP_SBX_Test04
+./03.sandbox_deploy/update-task.sh task01 pip=tabulate==0.9.0 --watch
+```
+
+```bash
+# 실행 위치: infra-son01 | 대상: 과제 task01 (읽기 전용) | 실행 계정: user01@sonmap.net
+kubectl -n sbx-general-task01 rollout status deployment/jupyter --timeout=600s
+kubectl -n sbx-general-task01 get configmap pip-requirements -o jsonpath='{.data.requirements\.txt}'
+kubectl -n sbx-general-task01 exec deploy/jupyter -c jupyter -- tail -n 5 /home/jupyter/.sandbox/pip-install.log
+kubectl -n sbx-general-task01 exec deploy/jupyter -c jupyter -- ls /home/jupyter/.sandbox/site-packages | head
+kubectl -n sbx-general-task01 exec deploy/jupyter -c jupyter -- grep -n PYTHONPATH /etc/jupyterhub/jupyterhub_config.py
+```
+
+| 정상 출력 | 실패 시 |
+|---|---|
+| `tabulate==0.9.0` | ConfigMap 이 없으면 배포가 적용되지 않은 것 |
+| 로그 끝에 `pip exit code: 0` | `0` 이 아니면 로그 위쪽에 원인이 있음. 저장소에 닿지 못하면 `index_url` 지정이 필요 (`update-task.sh` 는 지원하지 않으므로 포탈 또는 JSON 으로) |
+| `tabulate` 폴더가 보임 | 디스크에 설치됨 |
+| `PYTHONPATH` 줄이 보임 | 노트북에 경로가 전달됨. 경로가 다르면 파일 위치만 다른 것이므로 `find / -name jupyterhub_config.py` 로 찾음 |
+| Pod 가 `Init:Error` 로 멈춤 | `kubectl -n sbx-general-task01 logs deploy/jupyter -c pip-packages` 출력을 남김 |
+
+브라우저에서 노트북을 열어 `import tabulate` 가 되는지 확인하면 끝까지 검증됩니다.
+
+## T9. 신규 생성 (Pod 1개)
+
+2.0 형식 예시로 새 과제 `task11`(종류 `sa`)을 만듭니다. Test04 의 Terraform 으로 과제가 처음부터 만들어지는지 확인합니다.
+
+```bash
+# 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: 새 과제 task11 | 실행 계정: user01@sonmap.net | 가장: sbx-manager
+cd ~/GCP_SBX_Test04
+./03.sandbox_deploy/run-request.sh test-task11-sa.json --watch
+```
+
+```bash
+# 실행 위치: infra-son01 | 대상: 과제 task11 (읽기 전용) | 실행 계정: user01@sonmap.net | 가장: tf-manager
+export SBX_GKE_PROJECT="gcp-sbx-gke01"
+export REGION="asia-northeast3"
+export ADMIN_ACCOUNT="user01@sonmap.net"
+export TF_MANAGER="tf-manager@gcp-sbx-gke01.iam.gserviceaccount.com"
+kubectl -n sbx-sa-task11 get deployment,service,pvc,resourcequota
+gcloud compute backend-services get-health bes-sbx-task11-jupyter --project="${SBX_GKE_PROJECT}" --region="${REGION}" \
+  --account="${ADMIN_ACCOUNT}" --impersonate-service-account="${TF_MANAGER}" --format="value(status.healthStatus[].healthState)"
+curl -sk -o /dev/null -w "HTTP %{http_code}\n" --resolve sbx.sonmap.net:443:172.31.96.2 https://sbx.sonmap.net/sa/task11/hub/login
+```
+
+| 정상 출력 |
+|---|
+| 단계 5개 `ACTIVE`, `status: SUCCEEDED`, `url: https://sbx.sonmap.net/sa/task11/` |
+| Deployment `jupyter 1/1`, Service `jupyter`, PVC `data Bound`, ResourceQuota `task-quota` |
+| `HEALTHY` |
+| `HTTP 200` 또는 `HTTP 302` |
+
+## T10. 신규 생성 (Pod 여러 개)
+
+Pod 2개짜리 과제 `task31` 을 만듭니다. 둘째 Pod 는 중지 상태(`running: false`)로 만들어집니다.
+
+```bash
+# 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: 새 과제 task31 | 실행 계정: user01@sonmap.net | 가장: sbx-manager
+cd ~/GCP_SBX_Test04
+./03.sandbox_deploy/submit-request.sh v21-task31-pods.json --watch
+```
+
+```bash
+# 실행 위치: infra-son01 | 대상: 과제 task31 (읽기 전용) | 실행 계정: user01@sonmap.net
+kubectl -n sbx-general-task31 get deployment,service,pvc,configmap
+curl -sk -o /dev/null -w "user01-a HTTP %{http_code}\n" --resolve sbx.sonmap.net:443:172.31.96.2 https://sbx.sonmap.net/general/task31/user01-a/hub/login
+```
+
+| 정상 출력 |
+|---|
+| Deployment `jupyter-user01-a 1/1`, `jupyter-user01-b 0/0` |
+| Service `jupyter-user01-a`, `jupyter-user01-b` |
+| PVC `data-user01-a`, `data-user01-b` |
+| ConfigMap `hub-config-user01-a-jupyter`, `hub-config-user01-b-jupyter`, `pip-requirements-user01-a` |
+| `user01-a HTTP 200` 또는 `302` |
+
+이 단계는 `pods.tf` 가 처음 실행되는 곳이라 실패 가능성이 가장 높습니다. 실패하면 T7 의 로그 명령에서 `REQUEST_ID` 만 `.local/submit-request.json` 에서 읽도록 바꿔 실행하고 출력을 남깁니다.
+
+## T11. 일괄 중지 · 기동
+
+```bash
+# 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: 모든 과제 | 실행 계정: user01@sonmap.net | 가장: sbx-manager
+cd ~/GCP_SBX_Test04
+./03.sandbox_deploy/submit-request.sh v21-scale-all.json
+kubectl get deployment -A | grep sbx-
+```
+
+| 정상 출력 |
+|---|
+| `HTTP 200`, `"status": "SUCCEEDED"`, 과제마다 `"result": "OK"` (이미 꺼진 과제는 `UNCHANGED`) |
+| 모든 과제의 Deployment 가 `0/0` |
+
+한 과제만 켜고 끄는 예시도 있습니다.
+
+```bash
+# 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: 과제 task01 | 실행 계정: user01@sonmap.net | 가장: sbx-manager
+cd ~/GCP_SBX_Test04
+./03.sandbox_deploy/submit-request.sh v21-start-task01.json
+./03.sandbox_deploy/submit-request.sh v21-stop-task01.json
+```
+
+`v21-scale-tasks.json` 은 task01 · task11 · task21 을 지정합니다. 만들지 않은 과제는 `"result": "FAILED"`(no applied state)로 나오고 전체 상태가 `PARTIAL` 이 되는 것이 정상입니다.
+
+## T12. 이미지 빌드
+
+시험 이미지 위에 패키지를 얹은 새 이미지를 만듭니다. Private Pool 을 쓰므로 과제 배포가 도는 동안에는 대기합니다.
+
+```bash
+# 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: Artifact Registry ar-sbxtest01-platform | 실행 계정: user01@sonmap.net | 가장: sbx-manager
+cd ~/GCP_SBX_Test04
+./03.sandbox_deploy/submit-request.sh v21-image-build.json --watch
+./03.sandbox_deploy/provisioner-get.sh /images | head -30
+```
+
+| 정상 출력 | 실패 시 |
+|---|---|
+| `status: SUCCEEDED`, `image: …/sbx-user-jupyter-ml@sha256:…` | `FAILED` → 빌드 로그(`log` 줄의 주소)에서 `apt-get` 또는 `pip` 오류 확인 |
+| `/images` 목록에 `sbx-user-jupyter-ml` | `HTTP 500` → T2 의 5-3 권한 |
+
+나온 `image` 주소를 과제에 적용하려면 `./03.sandbox_deploy/update-task.sh task01 image=<주소> --watch` 를 실행합니다.
+
+## T13. 포탈 설치와 화면 확인
+
+`06.portal/README.md` 의 1 ~ 4번을 실행합니다. 요약입니다.
+
+```bash
+# 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: infra-son01 (로컬) | 실행 계정: VM 로그인 사용자 (sudo 가능)
+cd ~/GCP_SBX_Test04
+./06.portal/install.sh
+export BILLING_ACCOUNT="019BE7-53DD39-AF5098"
+export FOLDER_ID="154455658682"
+export ADMIN_ACCOUNT="user01@sonmap.net"
+python3 - "${BILLING_ACCOUNT}" "${FOLDER_ID}" "${ADMIN_ACCOUNT}" <<'PY'
+import json, sys
+path = "06.portal/config.json"
+config = json.load(open(path, encoding="utf-8"))
+config["billing_account"], config["folder_id"], config["gcloud_account"] = sys.argv[1:]
+json.dump(config, open(path, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+PY
+sudo systemctl restart sandbox-portal.service
+cd 06.portal
+set -a && . ./.env && set +a
+.venv/bin/python manage.py add-user user01@sonmap.net admin
+.venv/bin/python manage.py sync
+curl -s -o /dev/null -w "HTTP %{http_code}\n" http://127.0.0.1:8088/login
+```
+
+| 정상 출력 | 실패 시 |
+|---|---|
+| `active` 두 줄 | `journalctl -u sandbox-portal.service -n 30 --no-pager` |
+| `synced <과제 수> tasks` | gcloud 오류가 나오면 `config.json` 의 `gcloud_account` 와 VM 의 gcloud 로그인 확인 |
+| `HTTP 200` | 위 `journalctl` 출력을 남김 |
+
+PC 에서 `gcloud compute ssh infra-son01 --project=gcp-prod-edp-hub-vpchost --zone=asia-northeast3-b -- -L 8088:localhost:8088 -N` 으로 연 뒤 `http://localhost:8088` 에 로그인합니다.
+
+| 화면 | 할 일 | 같은 명령 단계 |
+|---|---|---|
+| 과제 → 목록 새로 읽기 | 과제가 보임 | T4 |
+| 과제 → 종료 / 시작 | "적용되었습니다 (SUCCEEDED)" | T5 |
+| 과제 상세 → CPU 변경 → 변경 요청 | 요청 상세에 단계별 진행 | T7 |
+| 과제 상세 → pip 패키지 입력 | 요청 상세에 진행 | T8 |
+| 과제 상세 → 자원 현황 보기 | Pod 와 요청 자원 | T4 |
+| 일괄 종료 (전체) | 과제별 결과 표 | T11 |
+| 이미지 → 새 이미지 만들기 | 요청 상세에 이미지 주소 | T12 |
+| 과제 신청 | 새 과제 생성 | T9 |
+
+## T14. 예약 실행기
+
+```bash
+# 실행 위치: infra-son01 · ~/GCP_SBX_Test04/06.portal | 대상: 포탈 예약 실행기 (읽기 전용) | 실행 계정: VM 로그인 사용자
+cd ~/GCP_SBX_Test04/06.portal
+set -a && . ./.env && set +a
+.venv/bin/python scheduler.py --dry-run
+systemctl list-timers sandbox-portal-scheduler.timer --no-pager
+```
+
+| 정상 출력 |
+|---|
+| `start: [...]` 과 `stop: [...]` 두 줄. 20시 이후에 실행 중인 과제가 있으면 `stop` 에 나옴 |
+| 다음 실행 시각이 5분 이내 |
+
+`--dry-run` 을 빼면 실제로 종료 요청을 보냅니다. 타이머가 5분마다 같은 일을 자동으로 합니다.
+
+## T15. 마무리 (비용 절감)
+
+```bash
+# 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: 모든 과제 | 실행 계정: user01@sonmap.net | 가장: sbx-manager
+cd ~/GCP_SBX_Test04
+./03.sandbox_deploy/submit-request.sh v21-scale-all.json
+kubectl get pods -A | grep sbx- || echo "실행 중인 과제 Pod 없음"
+```
+
+## 결과 기록표
+
+| 단계 | 결과 (성공 / 실패) | 요청 번호 또는 비고 |
+|---|---|---|
+| T3 릴리스 게시 | | |
+| T4 조회 4종 | | |
+| T5 중지 · 기동 | | |
+| T6 종료 시각 | | |
+| T7 자원 업데이트 | | |
+| T8 pip 패키지 | | |
+| T9 신규 (Pod 1개) | | |
+| T10 신규 (Pod 여러 개) | | |
+| T11 일괄 중지 · 기동 | | |
+| T12 이미지 빌드 | | |
+| T13 포탈 | | |
+| T14 예약 실행기 | | |
+
+## 이 절차에 없는 것
+
+| 항목 | 이유 |
+|---|---|
+| GPU VM (`v21-task41-gpu-vm.json`) | GPU 할당량, VM 서브넷, 부팅 이미지 준비(1차 5-4)가 먼저 필요 |
+| 기존 VM 과제 이관 | `05.migration/README.md` 의 별도 절차 |
+| 브라우저에서의 노트북 사용 | 접속 주소로 직접 확인 |

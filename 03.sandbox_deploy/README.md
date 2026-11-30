@@ -170,6 +170,7 @@ export ADMIN_ACCOUNT="user01@sonmap.net"
 export TF_MANAGER="tf-manager@gcp-sbx-gke01.iam.gserviceaccount.com"
 export BUILD_STAGING_BUCKET="gcp-sbx-gke01-sbxtest01-build-source"
 cd ~
+# 저장소가 private 이면 이 clone 은 GitHub 인증(토큰 또는 SSH 키)이 있어야 합니다.
 if [ -d ~/GCP_SBX_Test04/.git ]; then git -C ~/GCP_SBX_Test04 pull -q origin main; else git clone -q https://github.com/sonmap/GCP_SBX_Test04.git ~/GCP_SBX_Test04; fi
 cd ~/GCP_SBX_Test04
 export COMMIT_SHA="$(git rev-parse HEAD)"
@@ -564,6 +565,15 @@ Provisioner 가 GKE 의 Deployment replicas(GPU VM 은 VM 시작 · 종료)를 �
 | `GET /images` | 이미지 저장소의 이미지 목록 |
 
 ### 포탈 없이 시험하기
+
+단계별 실환경 테스트 순서는 [07.e2e-test/README.md](../07.e2e-test/README.md) 에 있습니다. 쓰는 스크립트는 네 가지입니다.
+
+| 스크립트 | 하는 일 |
+|---|---|
+| `provisioner-get.sh <경로>` | 조회 한 번 (`/tasks`, `/tasks/<과제>`, `/tasks/<과제>/resources`, `/images`, `/requests/<번호>`) |
+| `update-task.sh <과제> key=value …` | 기존 과제 변경. 현재 문서를 읽어 값만 바꾼 `UPDATE` 를 제출 (`running`, `cpu`, `memory_gib`, `disk_gb`, `image`, `pip`, `stop`, `start`, `exempt_until`) |
+| `submit-request.sh <JSON 파일>` | 요청 JSON 1건 제출 (아래) |
+| `request-status.sh <요청번호>` | 결과 조회 |
 
 `submit-request.sh` 가 어떤 요청 JSON 이든 새 요청 번호를 붙이고, 릴리스와 이미지 자리를 채워 올린 뒤 Cloud Run 을 부릅니다.
 
