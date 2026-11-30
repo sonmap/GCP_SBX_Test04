@@ -12,3 +12,8 @@ __pycache__/
 *.pem
 *.key
 
+# portal: local settings and data
+06.portal/config.json
+06.portal/.env
+06.portal/.venv/
+06.portal/*.db

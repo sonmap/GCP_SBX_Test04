@@ -98,10 +98,14 @@ class InfrastructureManagerFitTests(unittest.TestCase):
 class LoginSwitchTests(unittest.TestCase):
     template = (MODULE / 'templates/jupyterhub_config.py.tftpl').read_text()
 
-    def render(self, mode):
+    def render(self, mode, packages=False):
         def pick(match):
             return match.group(1) if mode == 'oauth' else (match.group(2) or '')
         text = re.sub(r'%\{ if auth_mode == "oauth" ~\}\n(.*?)(?:%\{ else ~\}\n(.*?))?%\{ endif ~\}\n', pick, self.template, flags=re.S)
+        # Package settings: the inner block (index URL) first, then the outer one.
+        for name in ('pip_index_url', 'pip_target'):
+            text = re.sub(r'%\{ if ' + name + r' != "" ~\}\n(.*?)%\{ endif ~\}\n',
+                          lambda match: match.group(1) if packages else '', text, flags=re.S)
         self.assertNotIn('%{', text)
         text = re.sub(r'\$\{(\w+)\}', lambda m: '[]' if m.group(1) == 'admin_users' else '8081' if 'port' in m.group(1) else 'x', text)
         compile(text, 'jupyterhub_config.py', 'exec')
@@ -111,6 +115,14 @@ class LoginSwitchTests(unittest.TestCase):
         text = self.render('dummy')
         for absent in ['oauthenticator', 'client_secret', '/etc/jupyterhub/oauth', 'oauth_callback']:
             self.assertNotIn(absent, text)
+
+    def test_a_task_without_packages_renders_the_config_it_had_before(self):
+        # An unchanged config means an unchanged hash, so existing Pods are not restarted.
+        self.assertNotIn('PYTHONPATH', self.render('dummy'))
+        self.assertTrue(self.render('dummy').rstrip().endswith('c.Spawner.default_url = "/lab"'))
+        text = self.render('dummy', packages=True)
+        self.assertIn('c.Spawner.environment.update({"PYTHONPATH": "x"})', text)
+        self.assertIn('PIP_INDEX_URL', text)
 
     def test_oauth_mode_reads_the_mounted_secret(self):
         self.assertIn('_secret("client_secret")', self.render('oauth'))

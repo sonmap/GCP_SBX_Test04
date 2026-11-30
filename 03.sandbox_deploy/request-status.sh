@@ -40,6 +40,13 @@ for item in r.get("stages", []):
     print("  stage  : {:12} {}".format(item["stage"], item["state"]))
 for url in r.get("urls", []):
     print("  url    : " + url)
+image = r.get("image")
+if isinstance(image, dict):
+    print("  image  : {}".format(image.get("uri") or image.get("name")))
+if isinstance(r.get("vm"), dict):
+    print("  vm     : {} ({})".format(r["vm"]["name"], r["vm"]["zone"]))
+for item in r.get("tasks", []) if r.get("action") == "SCALE" else []:
+    print("  task   : {:20} {} {}".format(item["task"], item["result"], item.get("error", "")))
 if r.get("error"):
     print("  error  : {}".format(r["error"]))
     print("  log    : {}".format(build.get("log_url", "")))
@@ -63,7 +70,7 @@ except ValueError: print("")')"
   if [ "${WATCH}" != "--watch" ]; then break; fi
   case "${STATUS}" in
     SUCCEEDED) echo "완료: 위 url 로 접속합니다."; break ;;
-    FAILED|NOT_FOUND) echo "중단: 위 error · log 를 확인합니다."; exit 1 ;;
+    FAILED|PARTIAL|NOT_FOUND) echo "중단: 위 error · log 를 확인합니다."; exit 1 ;;
   esac
   if [ "${HTTP_CODE}" = "404" ] && [ -z "${STATUS}" ]; then
     echo "Cloud Run 에 /requests 가 없습니다 (예전 버전) → README 1번(릴리스 게시) 후 다시."; exit 1

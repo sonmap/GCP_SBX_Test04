@@ -262,12 +262,14 @@ resource "kubernetes_deployment" "jupyter" {
     template {
       metadata {
         labels = merge(local.labels, local.selector)
-        annotations = {
+        annotations = merge({
           # Roll the Pod when the rendered Hub config changes.
           "sandbox/hub-config-hash" = var.hub_config_managed ? sha256(jsonencode({ for k, v in kubernetes_config_map.hub_config : k => v.data })) : "image"
-          # Roll the Pod (and install again) when the package list changes.
+          }, length(var.pip_packages) == 0 ? {} : {
+          # Roll the Pod (and install again) when the package list changes. Absent
+          # without packages, so tasks that have none keep their Pod template.
           "sandbox/pip-hash" = sha256(join("\n", concat(var.pip_packages, [var.pip_index_url])))
-        }
+        })
       }
       spec {
         service_account_name             = kubernetes_service_account.jupyter.metadata[0].name

@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>요청 이력</h1>
+<form method="post" action="{{ url_for('sync') }}" class="row" style="margin:0 0 12px">
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="back" value="{{ url_for('request_list') }}">
+  <button class="plain">상태 새로 읽기</button>
+</form>
+<div class="card scroll">
+  <table><tr><th>요청</th><th>종류</th><th>대상</th><th>상태</th><th>요청자</th><th>내용</th><th>시각 (UTC)</th></tr>
+  {% for row in rows %}<tr><td><a href="{{ url_for('request_detail', request_id=row.request_id) }}">{{ row.request_id }}</a></td>
+    <td>{{ row.action }}</td><td>{{ row.task }}</td>
+    <td><span class="tag {{ 'on' if row.status == 'SUCCEEDED' else ('bad' if row.status in ('FAILED', 'REJECTED', 'PARTIAL') else '') }}">{{ row.status }}</span></td>
+    <td>{{ row.requested_by }}</td><td class="wrap">{{ row.note }}</td><td>{{ row.created_at }}</td></tr>
+  {% else %}<tr><td colspan="7" class="muted">요청이 없습니다.</td></tr>{% endfor %}</table>
+</div>
+{% endblock %}

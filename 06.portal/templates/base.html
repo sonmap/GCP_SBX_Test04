@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sandbox 포탈</title>
+<style>
+  :root { --line:#d5d9e0; --ink:#1c2430; --muted:#5b6675; --accent:#1a56b0; --bg:#f5f6f8; --ok:#1c7c3c; --bad:#b3261e; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.5 "Malgun Gothic","Apple SD Gothic Neo",sans-serif; color:var(--ink); background:var(--bg); }
+  header { background:#fff; border-bottom:1px solid var(--line); padding:10px 20px; display:flex; gap:18px; align-items:center; flex-wrap:wrap; }
+  header b { font-size:17px; }
+  header a { color:var(--ink); text-decoration:none; padding:4px 2px; }
+  header a:hover { color:var(--accent); }
+  header .right { margin-left:auto; display:flex; gap:10px; align-items:center; color:var(--muted); }
+  main { max-width:1180px; margin:20px auto; padding:0 16px; }
+  h1 { font-size:20px; margin:0 0 14px; }
+  h2 { font-size:16px; margin:22px 0 8px; }
+  .card { background:#fff; border:1px solid var(--line); border-radius:8px; padding:16px; margin-bottom:16px; }
+  .scroll { overflow-x:auto; }
+  table { border-collapse:collapse; width:100%; }
+  th, td { border-bottom:1px solid var(--line); padding:7px 9px; text-align:left; vertical-align:top; white-space:nowrap; }
+  td.wrap { white-space:normal; word-break:break-all; }
+  th { background:#eef1f5; font-weight:600; }
+  label { display:block; margin:10px 0 3px; font-weight:600; }
+  label.inline { display:inline-block; font-weight:400; margin:0 12px 0 0; }
+  input[type=text], input[type=password], input[type=number], input[type=date], input[type=email], select, textarea {
+    width:100%; padding:7px 9px; border:1px solid #b9c0cb; border-radius:6px; font:inherit; background:#fff; }
+  textarea { min-height:88px; font-family:Consolas,monospace; font-size:13px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:0 16px; }
+  button, .button { display:inline-block; padding:7px 14px; border:1px solid var(--accent); border-radius:6px; background:var(--accent);
+    color:#fff; font:inherit; cursor:pointer; text-decoration:none; }
+  button.plain, .button.plain { background:#fff; color:var(--accent); }
+  button.danger { background:var(--bad); border-color:var(--bad); }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:12px; }
+  .flash { padding:9px 12px; border-radius:6px; margin-bottom:12px; border:1px solid; }
+  .flash.ok { background:#e8f5ec; border-color:#9fd0ae; color:var(--ok); }
+  .flash.error { background:#fdecea; border-color:#f0b4ae; color:var(--bad); }
+  .tag { display:inline-block; padding:1px 8px; border-radius:10px; font-size:12px; border:1px solid var(--line); background:#fff; }
+  .tag.on { background:#e8f5ec; border-color:#9fd0ae; color:var(--ok); }
+  .tag.off { background:#eef1f5; color:var(--muted); }
+  .tag.bad { background:#fdecea; border-color:#f0b4ae; color:var(--bad); }
+  .muted { color:var(--muted); font-size:13px; }
+  pre { background:#f0f2f5; border:1px solid var(--line); border-radius:6px; padding:10px; overflow:auto; font-size:12.5px; max-height:460px; }
+  form.inline { display:inline; }
+</style>
+</head>
+<body>
+<header>
+  <b>Sandbox 포탈</b>
+  {% if user %}
+  <a href="{{ url_for('index') }}">과제</a>
+  <a href="{{ url_for('images') }}">이미지</a>
+  <a href="{{ url_for('request_list') }}">요청 이력</a>
+  {% if user.role == 'admin' %}<a href="{{ url_for('task_new') }}">과제 신청</a>{% endif %}
+  <div class="right">
+    <span>{{ user.email }} · {{ '운영자' if user.role == 'admin' else '과제원' }}</span>
+    <form class="inline" method="post" action="{{ url_for('logout') }}"><button class="plain">로그아웃</button></form>
+  </div>
+  {% endif %}
+</header>
+<main>
+  {% with messages = get_flashed_messages(with_categories=true) %}
+    {% for category, message in messages %}<div class="flash {{ category }}">{{ message }}</div>{% endfor %}
+  {% endwith %}
+  {% block content %}{% endblock %}
+</main>
+</body>
+</html>

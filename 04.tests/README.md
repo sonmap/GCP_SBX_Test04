@@ -10,6 +10,9 @@ GCP 접속 없이 코드와 설정이 서로 맞는지 확인합니다. 실제 �
 | `test_build_paths.py` | Cloud Build 의 Docker 경로 |
 | `test_release_bootstrap.py` | 릴리스 게시 설정 |
 | `test_commandbooks.py` | 인프라 명령서와 설정 파일의 일치 |
+| `test_portal_api.py` | 포탈이 부르는 두 호출(`POST /provision`, `GET /requests/<번호>`) |
+| `test_schema21.py` | 규격 2.1: Pod 여러 개, pip 패키지, 일정, GPU VM, 직접 적용, 일괄 시작·종료, 이미지 빌드, 과제 조회 |
+| `test_portal_app.py` | 포탈(06.portal): 요청 JSON 생성, 예약 규칙, 화면과 권한 (가짜 Provisioner · SQLite) |
 
 ```bash
 python3 -m venv .local/test-venv

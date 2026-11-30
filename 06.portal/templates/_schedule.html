@@ -1,0 +1,9 @@
+<h2>시작 · 종료 시간</h2>
+<div class="grid">
+  <div><label>자동 시작 (HH:MM)</label><input type="text" name="schedule_start" value="{{ schedule.get('start', '') }}" placeholder="비우면 자동 시작 안 함"></div>
+  <div><label>자동 종료 (HH:MM)</label><input type="text" name="schedule_stop" value="{{ schedule.get('stop', '') }}" placeholder="비우면 기본값 {{ portal.default_stop }}"></div>
+  <div><label>자동 종료 예외 만료일</label><input type="date" name="exempt_until" value="{{ schedule.get('exempt_until', '') }}"></div>
+  <div><label>예외 사유</label><input type="text" name="exempt_reason" value="{{ schedule.get('exempt_reason', '') }}"></div>
+</div>
+<label>적용 요일 <span class="muted">(모두 비우면 매일)</span></label>
+{% for day in days %}<label class="inline"><input type="checkbox" name="day_{{ day }}" {{ 'checked' if day in schedule.get('days', []) }}> {{ day }}</label>{% endfor %}

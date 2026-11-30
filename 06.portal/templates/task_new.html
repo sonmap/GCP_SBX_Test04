@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>과제 신청</h1>
+<form method="post" class="card">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <div class="grid">
+    <div><label>과제 ID</label><input type="text" name="task" value="{{ form.get('task', '') }}" required pattern="[a-z][a-z0-9-]{2,19}" placeholder="예: task31"></div>
+    <div><label>과제 이름</label><input type="text" name="display_name" value="{{ form.get('display_name', '') }}" required minlength="3" maxlength="80"></div>
+    <div><label>종류</label><select name="area">{% for area in portal.areas %}<option {{ 'selected' if form.get('area') == area }}>{{ area }}</option>{% endfor %}</select></div>
+    <div><label>만료일</label><input type="date" name="expires_on" value="{{ form.get('expires_on', '') }}" required></div>
+  </div>
+  <label>과제원 이메일 <span class="muted">(줄바꿈 또는 쉼표로 구분)</span></label>
+  <textarea name="members" required>{{ form.get('members', '') }}</textarea>
+
+  <h2>분석환경</h2>
+  <div class="grid">
+    <div><label>방식</label><select name="compute"><option value="gke">GKE Pod</option><option value="vm" {{ 'selected' if form.get('compute') == 'vm' }}>GPU VM</option></select></div>
+    <div><label>디스크 (GB)</label><input type="number" name="disk_gb" min="10" max="4000" value="{{ form.get('disk_gb', 100) }}" required></div>
+    <div><label>영역</label><select name="zone">{% for zone in portal.zones %}<option {{ 'selected' if form.get('zone') == zone }}>{{ zone }}</option>{% endfor %}</select></div>
+  </div>
+
+  <h2>GKE Pod 일 때</h2>
+  <div class="grid">
+    <div><label>CPU</label><input type="number" name="cpu" min="1" max="64" value="{{ form.get('cpu', 4) }}"></div>
+    <div><label>메모리 (GiB)</label><input type="number" name="memory_gib" min="1" max="512" value="{{ form.get('memory_gib', 16) }}"></div>
+  </div>
+  <p class="muted">권장 규격: {% for size in portal.sizes %}{{ size.label }}{{ ' · ' if not loop.last }}{% endfor %}. 메모리는 CPU 의 1~8배.</p>
+  <label>이미지 (digest)</label>
+  <input type="text" name="image" list="image-list" value="{{ form.get('image', '') }}" placeholder="…/이미지@sha256:…">
+  <datalist id="image-list">{% for image in images %}<option value="{{ image.uri }}">{{ image.name }} {{ image.tags|join(',') }}</option>{% endfor %}</datalist>
+  <label>pip 패키지 <span class="muted">(한 줄에 하나, 예: pandas==2.2.2)</span></label>
+  <textarea name="pip">{{ form.get('pip', '') }}</textarea>
+  <label class="inline"><input type="checkbox" name="upgrade_pip" {{ 'checked' if form.get('upgrade_pip') }}> pip 도 최신으로</label>
+  <label>패키지 저장소 주소 <span class="muted">(비우면 이미지 기본값)</span></label>
+  <input type="text" name="index_url" value="{{ form.get('index_url', '') }}">
+
+  <h2>GPU VM 일 때</h2>
+  <div class="grid">
+    <div><label>GPU 모델</label><select name="gpu_type">{% for item in portal.gpu.types %}<option>{{ item }}</option>{% endfor %}</select></div>
+    <div><label>GPU 개수</label><input type="number" name="gpu_count" min="1" max="8" value="{{ form.get('gpu_count', 1) }}"></div>
+    <div><label>머신 유형</label><select name="machine_type">{% for item in portal.gpu.machine_types %}<option>{{ item }}</option>{% endfor %}</select></div>
+    <div><label>부팅 이미지</label><input type="text" name="boot_image" value="{{ form.get('boot_image', portal.gpu.boot_image) }}"></div>
+  </div>
+
+  {% set schedule = {} %}{% include "_schedule.html" %}
+  <div class="row"><button>신청</button><a class="button plain" href="{{ url_for('index') }}">취소</a></div>
+</form>
+{% endblock %}

@@ -18,7 +18,7 @@ flowchart LR
 | [03.2.terraform](03.2.terraform/README.md) | 과제별 Terraform 5단계 · State 위치 |
 | [03.3.gke](03.3.gke/README.md) | Runner (ALB 연결) |
 
-**수행 위치** · 관리 VM 의 Test03 저장소 루트
+**수행 위치** · 관리 VM 의 Test04 저장소 루트
 
 ### 전체 순서 한눈에 보기
 
@@ -506,6 +506,84 @@ gcloud builds log "${BUILD_ID}" --project="${SBX_GKE_PROJECT}" --region="${REGIO
 
 ---
 
+## 규격 2.1 — Test04 에서 추가된 기능
+
+요청 JSON 은 **세 종류**이고, 어느 것이든 올리는 곳과 부르는 방법은 같습니다(위 "포탈 연동 규격"). JSON 안의 `action` 이 처리 방법을 정합니다. 2.1 에서 추가된 항목은 모두 선택 항목이라 2.0 문서는 그대로 쓸 수 있습니다.
+
+| JSON 종류 | `action` | 단위 | 처리 | 규격 파일 |
+|---|---|---|---|---|
+| 과제 문서 | `CREATE` · `UPDATE` | 과제당 1개. 과제의 모든 설정 | Cloud Build → Infrastructure Manager. 단, **실행 여부 · 시간만 바뀐 `UPDATE` 는 바로 적용** | `sandbox-request.schema.json` |
+| 일괄 작업 | `SCALE` | 여러 과제의 시작 · 종료 | Cloud Build 없이 바로 적용 | `bulk-scale.schema.json` |
+| 이미지 빌드 | `BUILD_IMAGE` | 이미지 1개 | Cloud Build (docker build → Artifact Registry) | `image-build.schema.json` |
+
+### 과제 문서에 추가된 항목
+
+| 항목 | 내용 | 적용 방법 |
+|---|---|---|
+| `document_version` | 과제 문서 버전. 마지막으로 적용된 값보다 커야 함 | 두 사람이 같은 과제를 동시에 고치면 늦은 쪽이 거절됨 |
+| `requested_by` | 요청한 사람 | 이력용 |
+| `workload.containers[].cpu` · `memory_gib` | 컨테이너별 규격 | 모든 컨테이너에 지정하고 합이 Pod 값과 같아야 함. 없으면 균등 분할 |
+| `workload.packages.pip[]` · `upgrade_pip` · `index_url` | pip 패키지 | Pod 가 시작할 때 데이터 디스크의 `.sandbox/site-packages` 에 설치하고 노트북의 `PYTHONPATH` 에 넣음. 설치 기록은 `.sandbox/pip-install.log` |
+| `workload.schedule.start` · `stop` · `days[]` · `timezone` | 자동 시작 · 종료 시각 | 포탈의 예약 실행기가 읽어 `SCALE` 요청을 냄 |
+| `workload.schedule.exempt_until` · `exempt_reason` | 자동 종료 예외 | 이 날짜까지 자동 종료와 "전체 종료" 대상에서 빠짐 |
+| `workload.pods[]` | Pod 여러 개 | Pod 마다 Deployment `jupyter-<pod>` · Service `jupyter-<pod>` · 디스크 `data-<pod>` · 백엔드 `bes-sbx-<과제>-<pod>-<컨테이너>` |
+| `workload.compute: "vm"` + `gpu` + `vm` | GPU VM | 단계 `60-gpu-vm` 이 VM `vm-sbx-<과제>-gpu` 를 만듦. ALB 에는 붙지 않음 |
+
+구성 방식은 과제마다 셋 중 하나이고, 한 번 정하면 바꿀 수 없습니다.
+
+| 방식 | 필요한 항목 | Kubernetes 자원 이름 |
+|---|---|---|
+| Pod 1개 (컨테이너 1개 또는 여러 개) | `cpu` · `memory_gib` · `storage` · `containers[]` | `jupyter` · `data` (2.0 과 같음) |
+| Pod 여러 개 | `pods[]` (Pod 마다 `name` · `cpu` · `memory_gib` · `storage` · `containers[]`) | `jupyter-<pod>` · `data-<pod>` |
+| GPU VM | `compute: "vm"` · `gpu` · `vm` · `storage` | 없음 (Compute Engine VM) |
+
+Pod 여러 개 방식의 제한: Pod 는 추가 · 규격 변경 · 중지(`pods[].running: false`)만 됩니다. 문서에서 Pod 를 빼면 요청이 거절됩니다(디스크 보호). `hub_port` 는 지금처럼 8080 ~ 8089 범위입니다.
+
+### 바로 적용되는 요청
+
+| 요청 | 조건 | 응답 |
+|---|---|---|
+| `UPDATE` | 직전 문서와 다른 곳이 `workload.running` · `workload.pods[].running` · `workload.schedule` 뿐 | `200` · `"status": "SUCCEEDED"` · `"mode": "direct"` |
+| `SCALE` | 항상 | `200` · `"status"` 는 `SUCCEEDED` · `PARTIAL` · `FAILED` |
+
+Provisioner 가 GKE 의 Deployment replicas(GPU VM 은 VM 시작 · 종료)를 직접 바꾸고, 과제 문서(`tasks/<과제>/applied-request.json`)를 같은 값으로 고칩니다. 그래서 다음 `UPDATE` 때 Terraform 이 값을 되돌리지 않습니다. 필요한 권한은 1차 5-1 · 5-2 입니다. 권한이나 경로가 없어 직접 적용이 실패하면 `UPDATE` 는 예전처럼 Cloud Build 로 처리되고(`202`), `SCALE` 은 과제별 결과에 `FAILED` 로 남습니다.
+
+`SCALE` 의 대상은 `tasks[]`(과제 지정) 또는 `selector`(`{"all": true}` · `{"area": "sa"}`) 중 하나입니다. `selector` 로 종료할 때는 자동 종료 예외 과제가 빠지며(`SKIPPED_EXEMPT`), `"exclude_exempt": false` 로 포함시킬 수 있습니다.
+
+### 이미지 빌드
+
+`image.base`(digest 로 지정한 바탕 이미지) 위에 `image.pip[]` · `image.apt[]` 를 설치해 `<IMAGE_BUILD_REPO>/<IMAGE_BUILD_NAME_PREFIX><image.name>:<image.tag>` 로 올립니다. 파이썬 버전과 CUDA 는 바탕 이미지가 정합니다. 완료되면 `GET /requests/<요청번호>` 의 `image.uri` 에 digest 주소가 나오고, 이 값을 과제 문서의 `containers[].image` 에 넣습니다. 빌드는 Private Pool 을 쓰므로 과제 배포와 동시에 돌면 한쪽이 대기합니다.
+
+### 추가된 조회
+
+| 호출 | 내용 |
+|---|---|
+| `GET /tasks` | 적용된 모든 과제의 요약 (종류, 실행 여부, 규격, 일정, 접속 주소) |
+| `GET /tasks/<과제>` | 과제의 현재 문서. 이 문서를 고쳐 `UPDATE` 로 제출 |
+| `GET /tasks/<과제>/resources` | 실행 중인 Pod 와 요청 자원 (GPU VM 은 VM 상태) |
+| `GET /images` | 이미지 저장소의 이미지 목록 |
+
+### 포탈 없이 시험하기
+
+`submit-request.sh` 가 어떤 요청 JSON 이든 새 요청 번호를 붙이고, 릴리스와 이미지 자리를 채워 올린 뒤 Cloud Run 을 부릅니다.
+
+```bash
+# 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: gcp-sbx-gke01 | 실행 계정: user01@sonmap.net | 가장: sbx-manager (포탈 역할)
+cd ~/GCP_SBX_Test04
+./03.sandbox_deploy/submit-request.sh v21-scale-tasks.json
+```
+
+| 예시 파일 (`03.1.request/examples/`) | 내용 | 먼저 필요한 것 |
+|---|---|---|
+| `v21-scale-tasks.json` | task01 · task11 · task21 종료 | 과제가 만들어져 있음, 1차 5-1 · 5-2 |
+| `v21-scale-all.json` | 전체 종료 (예외 과제 제외) | 위와 같음 |
+| `v21-task01-packages-schedule.json` | task01 에 컨테이너 1개 추가 + pip 패키지 + 일정 | task01 이 만들어져 있음. `document_version` 을 현재 값보다 크게 |
+| `v21-task31-pods.json` | Pod 2개짜리 새 과제 task31 | 없음 |
+| `v21-image-build.json` | 시험 이미지 위에 패키지를 얹은 새 이미지 | 1차 5-3 (목록 조회용) |
+| `v21-task41-gpu-vm.json` | GPU VM 과제 task41 | 1차 5-4, `boot_image` 를 실제 이미지로 변경 |
+
+---
+
 ## 운영 — 중지 · 기동 · 증설 · 이미지 교체
 
 직전 요청을 복사해 `action` 을 `UPDATE` 로, `request_id` 를 새 값으로 바꾸고 원하는 값만 고쳐 2~4번을 반복합니다.
@@ -538,3 +616,10 @@ gcloud builds log "${BUILD_ID}" --project="${SBX_GKE_PROJECT}" --region="${REGIO
 | 11 | `GET /requests/<요청번호>` 가 실제 Cloud Build · Infrastructure Manager 에서 상태를 읽는지 (로컬 테스트는 모의 객체로만 통과) | `find_build` · `stage_states` 수정 |
 | 12 | 예전에 접수된 요청(빌드 ID 기록 없음)을 빌드 태그로 찾는지 | 태그 필터 수정 |
 | 9 | Pod 가 0 일 때도 NEG 가 생성되는지 | 중지 상태 이전(`--stopped`) 시 순서 조정 |
+| 13 | `50-workload` 의 `moved` 블록으로 기존 과제(task01)의 상태가 교체 없이 옮겨지는지 | 상태 주소를 수동으로 옮김 (`terraform state mv` 에 해당하는 작업) |
+| 14 | Pod 여러 개(`pods.tf`)가 `terraform validate` 와 실제 배포를 통과하는지 | `pods.tf` 수정 |
+| 15 | Provisioner(Cloud Run)가 GKE DNS 엔드포인트에 닿아 replicas 를 바꾸는지 | `DIRECT_RUNTIME_UPDATES: "false"` 로 끄고 Cloud Build 경로 사용 |
+| 16 | pip 설치용 init 컨테이너가 Autopilot 에서 기동하고, 노트북에서 패키지가 import 되는지 | 설치 위치 · `PYTHONPATH` 전달 방식 수정 |
+| 17 | 이미지 빌드가 Private Pool 에서 바탕 이미지를 받고 올리는지 | `IMAGE_BUILD_WORKER_POOL: default` 또는 권한 추가 |
+| 18 | `60-gpu-vm` 이 실제로 VM 을 만드는지 (할당량 · 서브넷 권한 · 과제 서비스 계정 사용) | 1차 5-4 보완 |
+| 19 | `GET /images` · `GET /tasks/<과제>/resources` 가 실제 API 응답을 읽는지 | 응답 필드 이름 수정 |

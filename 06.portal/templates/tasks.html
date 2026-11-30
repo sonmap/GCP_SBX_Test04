@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>과제</h1>
+<form method="post" action="{{ url_for('sync') }}" class="row" style="margin:0 0 12px">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <button class="plain">목록 새로 읽기</button>
+  <span class="muted">과제 문서(GCS)와 요청 상태를 다시 읽습니다.</span>
+</form>
+<form method="post" action="{{ url_for('scale') }}">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<div class="card scroll">
+<table>
+  <tr>{% if user.role == 'admin' %}<th></th>{% endif %}<th>과제</th><th>종류</th><th>이름</th><th>방식</th><th>상태</th><th>규격</th><th>종료 · 시작</th><th>접속</th><th></th></tr>
+  {% for row in rows %}{% set s = row.summary %}
+  <tr>
+    {% if user.role == 'admin' %}<td><input type="checkbox" name="task" value="{{ row.task }}" aria-label="{{ row.task }} 선택"></td>{% endif %}
+    <td><a href="{{ url_for('task_detail', task=row.task) }}">{{ row.task }}</a></td>
+    <td>{{ row.area }}</td><td>{{ row.display_name }}</td>
+    <td>{{ 'GPU VM' if row.compute == 'vm' else ('Pod ' ~ s.pods|length ~ '개') }}</td>
+    <td><span class="tag {{ 'on' if row.running else 'off' }}">{{ '실행 중' if row.running else '종료' }}</span></td>
+    <td>{% for pod in s.pods %}{{ pod.name or 'jupyter' }}: {{ pod.cpu }} CPU / {{ pod.memory_gib }} GiB{% if not pod.running %} (중지){% endif %}<br>{% endfor %}
+        {% if s.vm %}{{ s.vm.name }}{% endif %}</td>
+    <td>{{ s.schedule.get('stop', portal.default_stop) }}{% if s.schedule.get('start') %} · {{ s.schedule.start }}{% endif %}
+        {% if s.schedule.get('exempt_until') %}<br><span class="tag">예외 ~{{ s.schedule.exempt_until }}</span>{% endif %}</td>
+    <td>{% for url in s.urls %}<a href="{{ url }}" target="_blank" rel="noopener">{{ url.split('/', 3)[3] }}</a><br>{% endfor %}</td>
+    <td><button class="plain" form="run-{{ row.task }}">{{ '종료' if row.running else '시작' }}</button></td>
+  </tr>
+  {% else %}<tr><td colspan="10" class="muted">표시할 과제가 없습니다. '목록 새로 읽기' 를 눌러 보세요.</td></tr>
+  {% endfor %}
+</table>
+</div>
+{% if user.role == 'admin' %}
+<div class="card">
+  <h2 style="margin-top:0">일괄 시작 · 종료</h2>
+  <div class="grid">
+    <div><label>대상</label>
+      <select name="scope">
+        <option value="selected">위에서 선택한 과제</option>
+        <option value="all">전체 과제</option>
+        {% for area in portal.areas %}<option value="{{ area }}">종류: {{ area }}</option>{% endfor %}
+      </select></div>
+    <div><label>사유</label><input type="text" name="reason" maxlength="200"></div>
+  </div>
+  <label class="inline" style="margin-top:10px"><input type="checkbox" name="include_exempt"> 자동 종료 예외 과제도 포함 (전체·종류 선택 시)</label>
+  <div class="row">
+    <button class="danger" name="running" value="false">일괄 종료</button>
+    <button name="running" value="true">일괄 시작</button>
+  </div>
+</div>
+{% endif %}
+</form>
+{% for row in rows %}
+<form id="run-{{ row.task }}" method="post" action="{{ url_for('task_running', task=row.task) }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="running" value="{{ 'false' if row.running else 'true' }}">
+</form>
+{% endfor %}
+{% endblock %}

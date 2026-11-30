@@ -931,7 +931,7 @@ def request_status(request_id: str) -> tuple[dict, int]:
 # straight to the cluster (seconds instead of a build per task) and rewrites the
 # task document, so the document stays the single description of the task.
 CLOUD_PLATFORM_SCOPE = "https://www.googleapis.com/auth/cloud-platform"
-RUNTIME_ONLY_IGNORED = ("request_id", "approval", "action", "document_version", "requested_by")
+RUNTIME_ONLY_IGNORED = ("schema_version", "request_id", "approval", "action", "document_version", "requested_by")
 _cluster_hosts: dict[str, str] = {}
 
 

@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block content %}
+{% set r = row.result %}
+<h1>{{ row.request_id }}
+  <span class="tag {{ 'on' if row.status == 'SUCCEEDED' else ('bad' if row.status in ('FAILED', 'REJECTED', 'PARTIAL') else '') }}">{{ row.status }}</span></h1>
+<div class="card">
+  <div class="grid">
+    <div><b>종류</b><br>{{ row.action }}</div><div><b>대상</b><br>{{ row.task or '-' }}</div>
+    <div><b>요청자</b><br>{{ row.requested_by }}</div><div><b>요청 시각 (UTC)</b><br>{{ row.created_at }}</div>
+  </div>
+  <p class="wrap">{{ row.note }}</p>
+  {% if row.status not in final_statuses %}<p class="muted">진행 중입니다. 이 화면을 새로 고치면 상태를 다시 읽습니다.</p>{% endif %}
+  {% if r.get('error') %}<div class="flash error">{{ r.error.message if r.error is mapping else r.error }}</div>{% endif %}
+  {% if r.get('urls') %}<p>{% for url in r.urls %}<a href="{{ url }}" target="_blank" rel="noopener">{{ url }}</a><br>{% endfor %}</p>{% endif %}
+  {% if r.get('image') is mapping and r.image.get('uri') %}<p><b>이미지</b><br><span class="wrap">{{ r.image.uri }}</span></p>{% endif %}
+  {% if r.get('build') %}<p><a href="{{ r.build.log_url }}" target="_blank" rel="noopener">빌드 로그</a> · {{ r.build.status }}</p>{% endif %}
+</div>
+{% if r.get('stages') %}
+<div class="card scroll"><h2 style="margin-top:0">단계</h2>
+  <table><tr><th>단계</th><th>상태</th><th>배포 이름</th></tr>
+  {% for stage in r.stages %}<tr><td>{{ stage.stage }}</td><td>{{ stage.state }}</td><td>{{ stage.deployment }}</td></tr>{% endfor %}</table></div>
+{% endif %}
+{% if r.get('tasks') and row.action == 'SCALE' %}
+<div class="card scroll"><h2 style="margin-top:0">과제별 결과</h2>
+  <table><tr><th>과제</th><th>결과</th><th>오류</th></tr>
+  {% for item in r.tasks %}<tr><td>{{ item.task }}</td><td>{{ item.result }}</td><td class="wrap">{{ item.get('error', '') }}</td></tr>{% endfor %}</table></div>
+{% endif %}
+<div class="card"><h2 style="margin-top:0">요청 JSON</h2><pre>{{ payload_json }}</pre></div>
+<div class="card"><h2 style="margin-top:0">응답</h2><pre>{{ result_json }}</pre></div>
+{% endblock %}

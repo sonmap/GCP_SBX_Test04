@@ -104,12 +104,12 @@ c.Authenticator.admin_users = ADMIN_USERS
 c.JupyterHub.spawner_class = "sudospawner.SudoSpawner"
 c.Spawner.pre_spawn_hook = create_user
 c.Spawner.default_url = "/lab"
+%{ if pip_target != "" ~}
 
 # Packages of workload.packages are installed on the data disk when the Pod
 # starts. Only notebooks see them; the Hub keeps its own libraries.
-PIP_TARGET = "${pip_target}"
-PIP_INDEX_URL = "${pip_index_url}"
-if PIP_TARGET:
-    c.Spawner.environment.update({"PYTHONPATH": PIP_TARGET})
-if PIP_INDEX_URL:
-    c.Spawner.environment.update({"PIP_INDEX_URL": PIP_INDEX_URL})
+c.Spawner.environment.update({"PYTHONPATH": "${pip_target}"})
+%{ if pip_index_url != "" ~}
+c.Spawner.environment.update({"PIP_INDEX_URL": "${pip_index_url}"})
+%{ endif ~}
+%{ endif ~}

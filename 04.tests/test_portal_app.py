@@ -1,0 +1,333 @@
+"""The portal on the infra VM: request documents it builds, the schedule rule,
+and the screens (with a fake Provisioner and a throwaway SQLite database)."""
+import copy
+import json
+import re
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timezone
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from request_fixtures import DIGEST, REGISTRY, make_request
+
+ROOT = Path(__file__).resolve().parents[1]
+PORTAL = ROOT / '06.portal'
+sys.path.insert(0, str(PORTAL))
+
+import documents  # noqa: E402
+import scheduler  # noqa: E402
+from app import create_app  # noqa: E402
+from db import Database  # noqa: E402
+from werkzeug.security import generate_password_hash  # noqa: E402
+
+from jsonschema import Draft202012Validator, FormatChecker  # noqa: E402
+
+REQUEST_DIR = ROOT / '03.sandbox_deploy/03.1.request'
+VALIDATORS = {
+    action: Draft202012Validator(json.loads((REQUEST_DIR / name).read_text(encoding='utf-8')), format_checker=FormatChecker())
+    for action, name in (('CREATE', 'sandbox-request.schema.json'), ('UPDATE', 'sandbox-request.schema.json'),
+                         ('SCALE', 'bulk-scale.schema.json'), ('BUILD_IMAGE', 'image-build.schema.json'))
+}
+CONFIG = json.loads((PORTAL / 'config.example.json').read_text(encoding='utf-8'))
+CONFIG.update(billing_account='AAAAAA-BBBBBB-CCCCCC', folder_id='123456789012')
+SOURCE = {'release_id': 'git-new', 'archive_uri': 'gs://gcp-sbx-gke01-sbxtest01-bundles/platform-releases/git-new/sandbox-source.zip',
+          'generation': 2, 'sha256': 'b' * 64}
+IMAGE = f'{REGISTRY}/sbxtest01-jupyter-test@{DIGEST}'
+NEW_FORM = {'task': 'task31', 'display_name': 'Churn analysis', 'area': 'general', 'expires_on': '2027-06-30',
+            'members': 'user01@sonmap.net\nuser02@sonmap.net', 'compute': 'gke', 'disk_gb': '100',
+            'zone': 'asia-northeast3-a', 'cpu': '4', 'memory_gib': '16', 'image': IMAGE,
+            'pip': 'pandas==2.2.2\nscikit-learn', 'upgrade_pip': 'on', 'schedule_stop': '21:00', 'day_MON': 'on', 'day_TUE': 'on'}
+
+
+def schema_errors(payload):
+    return [error.message for error in VALIDATORS[payload['action']].iter_errors(payload)]
+
+
+def summary_of(document):
+    workload = document['workload']
+    return {'task': document['task']['name'], 'area': workload['area'], 'display_name': document['task']['display_name'],
+            'compute': workload.get('compute', 'gke'), 'running': workload['running'],
+            'schedule': workload.get('schedule', {}), 'urls': ['https://sbx.sonmap.net/general/x/'],
+            'pods': [{'name': '', 'running': workload['running'], 'cpu': workload.get('cpu', 0),
+                      'memory_gib': workload.get('memory_gib', 0), 'owner': ''}]}
+
+
+class FakeProvisioner:
+    def __init__(self, tasks):
+        self.documents = {document['task']['name']: document for document in tasks}
+        self.submitted, self.answer = [], (202, {'status': 'ACCEPTED'})
+        self.statuses = {}
+
+    def get(self, path):
+        if path == '/tasks':
+            return {'tasks': [summary_of(document) for document in self.documents.values()]}
+        if path == '/images':
+            return {'images': [{'uri': IMAGE, 'name': 'sbxtest01-jupyter-test', 'tags': ['v1'], 'updated': '2026-11-30'}]}
+        if path.startswith('/requests/'):
+            return self.statuses.get(path.rsplit('/', 1)[1], {'status': 'RUNNING'})
+        match = re.fullmatch(r'/tasks/([a-z0-9-]+)(/resources)?', path)
+        document = self.documents[match.group(1)]
+        if match.group(2):
+            return {'task': match.group(1), 'compute': 'gke', 'pods': [], 'requested': {'cpu': 0, 'memory_gib': 0}}
+        return {'task': match.group(1), 'document': copy.deepcopy(document), 'summary': summary_of(document)}
+
+    def submit(self, payload):
+        self.submitted.append(payload)
+        return self.answer
+
+    def latest_release(self):
+        return SOURCE
+
+
+class DocumentTests(unittest.TestCase):
+    def test_new_task_document_is_a_valid_request(self):
+        document = documents.new_task_document(CONFIG, NEW_FORM, 'admin@sonmap.net', SOURCE)
+        self.assertEqual(schema_errors(document), [])
+        self.assertEqual(document['action'], 'CREATE')
+        self.assertEqual(document['workload']['namespace'], 'sbx-general-task31')
+        self.assertEqual(document['workload']['containers'][0]['base_path'], '/general/task31/')
+        self.assertEqual(document['identity']['group_email'], 'pgrp-gcp-dev-task31@sonmap.net')
+        self.assertEqual(document['workload']['packages'], {'pip': ['pandas==2.2.2', 'scikit-learn'], 'upgrade_pip': True})
+        self.assertEqual(document['workload']['schedule'], {'stop': '21:00', 'days': ['MON', 'TUE']})
+        self.assertRegex(document['request_id'], r'^REQ-[A-Z0-9-]{6,64}$')
+
+    def test_gpu_vm_form(self):
+        form = dict(NEW_FORM, compute='vm', gpu_type='nvidia-tesla-t4', gpu_count='1',
+                    machine_type='n1-standard-8', boot_image='sbx-gpu-jupyter-v1')
+        document = documents.new_task_document(CONFIG, form, 'admin@sonmap.net', SOURCE)
+        self.assertEqual(schema_errors(document), [])
+        self.assertEqual(document['workload']['compute'], 'vm')
+        self.assertNotIn('containers', document['workload'])
+        self.assertNotIn('packages', document['workload'])
+
+    def test_form_mistakes_are_reported(self):
+        for field, value, message in (('task', 'Bad Name', '과제 ID'), ('members', ' ', '과제원'),
+                                      ('image', 'repo/image:latest', 'digest'), ('schedule_stop', '8pm', 'HH:MM')):
+            with self.assertRaisesRegex(ValueError, message):
+                documents.new_task_document(CONFIG, dict(NEW_FORM, **{field: value}), 'a@sonmap.net', SOURCE)
+
+    def test_stop_keeps_the_release_so_it_is_applied_directly(self):
+        current = dict(make_request(), document_version=4)
+        changed = copy.deepcopy(current)
+        changed['workload']['running'] = False
+        update = documents.update_document(current, changed, 'user01@sonmap.net', SOURCE)
+        self.assertEqual(update['source'], current['source'])
+        self.assertEqual((update['action'], update['document_version'], update['schema_version']), ('UPDATE', 5, '2.1'))
+        self.assertEqual(schema_errors(update), [])
+        self.assertEqual(documents.changed_fields(update, current), ['workload.running'])
+
+    def test_a_size_change_moves_to_the_newest_release(self):
+        current = make_request()
+        changed = documents.apply_task_form(current, {'running': 'on', 'cpu': '16', 'memory_gib': '64', 'disk_gb': '200',
+                                                      'image': '', 'pip': 'numpy', 'members': 'tester01@sonmap.net'})
+        update = documents.update_document(current, changed, 'user01@sonmap.net', SOURCE)
+        self.assertEqual(update['source'], SOURCE)
+        self.assertEqual(schema_errors(update), [])
+        self.assertEqual(documents.changed_fields(update, current), [
+            'identity.members', 'source.archive_uri', 'source.generation', 'source.release_id', 'source.sha256',
+            'workload.cpu', 'workload.packages', 'workload.storage.size_gb'])
+
+    def test_scale_and_image_documents(self):
+        scale = documents.scale_document(['task11', 'task01', 'task01'], None, False, 'admin@sonmap.net', '20:00')
+        self.assertEqual(schema_errors(scale), [])
+        self.assertEqual(scale['tasks'], ['task01', 'task11'])
+        everything = documents.scale_document(None, {'all': True, 'exclude_exempt': True}, False, 'admin@sonmap.net', '')
+        self.assertEqual(schema_errors(everything), [])
+        image = documents.image_document({'name': 'jupyter-ml', 'tag': 'v1', 'base': IMAGE, 'pip': 'tensorflow==2.16.1',
+                                          'apt': 'openjdk-17-jre-headless', 'description': 'ML'}, 'user01@sonmap.net')
+        self.assertEqual(schema_errors(image), [])
+        with self.assertRaisesRegex(ValueError, 'pip 또는 apt'):
+            documents.image_document({'name': 'x1', 'tag': 'v1', 'base': IMAGE}, 'user01@sonmap.net')
+
+
+class ScheduleTests(unittest.TestCase):
+    def due(self, summaries, clock, done=lambda *_: False):
+        # 2026-11-30 is a Monday. `clock` is Seoul time.
+        hour, minute = (int(part) for part in clock.split(':'))
+        now = datetime(2026, 11, 30, hour, minute, tzinfo=ZoneInfo('Asia/Seoul'))
+        return documents.due_actions(summaries, now, '20:00', 'Asia/Seoul', done)
+
+    def task(self, name, running, **schedule):
+        return {'task': name, 'running': running, 'schedule': schedule}
+
+    def test_default_stop_time(self):
+        tasks = [self.task('a01', True), self.task('b01', False)]
+        self.assertEqual(self.due(tasks, '19:59'), {'start': [], 'stop': []})
+        self.assertEqual(self.due(tasks, '20:00'), {'start': [], 'stop': ['a01']})
+
+    def test_own_times_days_and_exemption(self):
+        tasks = [self.task('late', True, stop='22:00'), self.task('weekend', True, days=['SAT', 'SUN']),
+                 self.task('exempt', True, exempt_until='2026-12-01'), self.task('expired', True, exempt_until='2026-11-29'),
+                 self.task('morning', False, start='08:00')]
+        self.assertEqual(self.due(tasks, '21:00'), {'start': [], 'stop': ['expired']})
+        self.assertEqual(self.due(tasks, '22:30')['stop'], ['late', 'expired'])
+        self.assertEqual(self.due(tasks, '08:05'), {'start': ['morning'], 'stop': []})
+        self.assertEqual(self.due(tasks, '07:59')['start'], [])
+
+    def test_a_time_fires_once_a_day(self):
+        tasks = [self.task('a01', True)]
+        self.assertEqual(self.due(tasks, '21:00', lambda task, day, kind: (task, day, kind) == ('a01', '2026-11-30', 'stop')),
+                         {'start': [], 'stop': []})
+
+    def test_scheduler_submits_one_scale_request_and_remembers_it(self):
+        with tempfile.TemporaryDirectory() as folder:
+            db = Database(f'sqlite:///{folder}/portal.db')
+            db.init()
+            first, second = make_request(), make_request()
+            second['task']['name'] = 'sbx04'
+            backend = FakeProvisioner([first, second])
+            backend.answer = (200, {'status': 'PARTIAL', 'tasks': [{'task': 'sbx03', 'result': 'OK'},
+                                                                   {'task': 'sbx04', 'result': 'FAILED'}]})
+            now = datetime(2026, 11, 30, 12, 0, tzinfo=timezone.utc)  # 21:00 in Seoul
+            due = scheduler.run(CONFIG, db, backend, now)
+            self.assertEqual(due['stop'], ['sbx03', 'sbx04'])
+            self.assertEqual(backend.submitted[0]['action'], 'SCALE')
+            self.assertEqual(schema_errors(backend.submitted[0]), [])
+            # The failed task is due again; the stopped one is not asked twice.
+            self.assertEqual(scheduler.run(CONFIG, db, backend, now, dry_run=True)['stop'], ['sbx04'])
+            self.assertEqual(len(db.requests()), 1)
+
+
+class PortalScreenTests(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.db = Database(f'sqlite:///{self.folder.name}/portal.db')
+        self.db.init()
+        self.db.save_user('admin@sonmap.net', generate_password_hash('admin-password'), 'admin')
+        self.db.save_user('tester01@sonmap.net', generate_password_hash('member-password'), 'member')
+        self.db.save_user('other@sonmap.net', generate_password_hash('other-password'), 'member')
+        self.backend = FakeProvisioner([make_request()])
+        self.app = create_app(CONFIG, self.db, self.backend)
+        self.client = self.app.test_client()
+
+    def tearDown(self):
+        self.folder.cleanup()
+
+    def login(self, email='admin@sonmap.net', password='admin-password'):
+        response = self.client.post('/login', data={'email': email, 'password': password})
+        self.assertEqual(response.status_code, 302)
+        with self.client.session_transaction() as session:
+            self.csrf = session['csrf']
+
+    def post(self, path, **data):
+        return self.client.post(path, data={'csrf': self.csrf, **data})
+
+    def test_login_is_required_and_passwords_are_checked(self):
+        self.assertEqual(self.client.get('/').status_code, 302)
+        response = self.client.post('/login', data={'email': 'admin@sonmap.net', 'password': 'wrong'})
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('맞지 않습니다', response.get_data(as_text=True))
+
+    def test_forms_need_the_session_token(self):
+        self.login()
+        self.assertEqual(self.client.post('/sync', data={}).status_code, 400)
+
+    def test_task_list_after_sync(self):
+        self.login()
+        self.assertEqual(self.post('/sync').status_code, 302)
+        page = self.client.get('/').get_data(as_text=True)
+        self.assertIn('sbx03', page)
+        self.assertIn('일괄 종료', page)
+
+    def test_members_see_only_their_tasks(self):
+        self.login()
+        self.post('/sync')
+        self.client.post('/logout')
+        self.login('tester01@sonmap.net', 'member-password')
+        page = self.client.get('/').get_data(as_text=True)
+        self.assertIn('sbx03', page)
+        self.assertNotIn('일괄 종료', page)
+        self.assertEqual(self.client.get('/tasks/new').status_code, 403)
+        self.assertEqual(self.post('/scale', running='false', scope='all').status_code, 403)
+        self.client.post('/logout')
+        self.login('other@sonmap.net', 'other-password')
+        self.assertNotIn('sbx03', self.client.get('/').get_data(as_text=True))
+        self.assertEqual(self.client.get('/tasks/sbx03').status_code, 404)
+        self.assertEqual(self.post('/tasks/sbx03/running', running='false').status_code, 404)
+
+    def test_stop_button_submits_an_update(self):
+        self.login()
+        self.post('/sync')
+        self.backend.answer = (200, {'status': 'SUCCEEDED', 'mode': 'direct'})
+        response = self.post('/tasks/sbx03/running', running='false')
+        self.assertEqual(response.status_code, 302)
+        payload = self.backend.submitted[0]
+        self.assertEqual((payload['action'], payload['workload']['running']), ('UPDATE', False))
+        self.assertEqual(payload['source'], make_request()['source'])
+        self.assertEqual(payload['requested_by'], 'admin@sonmap.net')
+        self.assertEqual(self.db.requests()[0]['status'], 'SUCCEEDED')
+
+    def test_edit_form_and_detail_page(self):
+        self.login()
+        self.post('/sync')
+        page = self.client.get('/tasks/sbx03?resources=1').get_data(as_text=True)
+        self.assertIn('JSON 직접 수정', page)
+        self.assertIn('자원 현황', page)
+        response = self.post('/tasks/sbx03', mode='form', running='on', cpu='16', memory_gib='64', disk_gb='100',
+                             image='', pip='numpy', members='tester01@sonmap.net\ntester02@sonmap.net', schedule_stop='22:00')
+        self.assertEqual(response.status_code, 302)
+        payload = self.backend.submitted[0]
+        self.assertEqual(schema_errors(payload), [])
+        self.assertEqual(payload['workload']['cpu'], 16)
+        self.assertEqual(payload['workload']['schedule'], {'stop': '22:00'})
+        self.assertEqual(payload['source'], SOURCE)
+        self.assertIn('workload.cpu', self.db.requests()[0]['note'])
+
+    def test_unchanged_form_is_not_submitted(self):
+        self.login()
+        self.post('/sync')
+        self.post('/tasks/sbx03', mode='form', running='on', cpu='8', memory_gib='64', disk_gb='100', image='',
+                  members='tester01@sonmap.net\ntester02@sonmap.net')
+        self.assertEqual(self.backend.submitted, [])
+
+    def test_json_edit_is_for_operators(self):
+        self.login()
+        self.post('/sync')
+        document = make_request()
+        document['workload']['containers'][0]['hub_port'] = 8085
+        self.post('/tasks/sbx03', mode='json', document_json=json.dumps(document))
+        self.assertEqual(self.backend.submitted[0]['workload']['containers'][0]['hub_port'], 8085)
+        self.client.post('/logout')
+        self.login('tester01@sonmap.net', 'member-password')
+        self.assertEqual(self.post('/tasks/sbx03', mode='json', document_json=json.dumps(document)).status_code, 403)
+
+    def test_bulk_stop(self):
+        self.login()
+        self.post('/sync')
+        self.backend.answer = (200, {'status': 'SUCCEEDED', 'tasks': [{'task': 'sbx03', 'result': 'OK'}]})
+        self.post('/scale', running='false', scope='all', reason='night')
+        self.client.post('/scale', data={'csrf': self.csrf, 'running': 'false', 'scope': 'selected', 'task': ['sbx03']})
+        everything, selected = self.backend.submitted
+        self.assertEqual(everything['selector'], {'all': True, 'exclude_exempt': True})
+        self.assertEqual(selected['tasks'], ['sbx03'])
+        self.assertEqual([schema_errors(item) for item in self.backend.submitted], [[], []])
+        page = self.client.get(f"/requests/{selected['request_id']}").get_data(as_text=True)
+        self.assertIn('과제별 결과', page)
+
+    def test_new_task_and_rejection(self):
+        self.login()
+        self.assertEqual(self.client.get('/tasks/new').status_code, 200)
+        self.backend.answer = (400, {'error': 'workload.area must be one of [general]'})
+        response = self.post('/tasks/new', **NEW_FORM)
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(self.db.requests()[0]['status'], 'REJECTED')
+        page = self.client.get(response.headers['Location']).get_data(as_text=True)
+        self.assertIn('workload.area must be one of', page)
+
+    def test_image_build_and_status_refresh(self):
+        self.login()
+        self.assertIn('sbxtest01-jupyter-test', self.client.get('/images').get_data(as_text=True))
+        self.post('/images', name='jupyter-ml', tag='v1', base=IMAGE, pip='tensorflow==2.16.1')
+        request_id = self.backend.submitted[0]['request_id']
+        self.assertEqual(self.backend.submitted[0]['action'], 'BUILD_IMAGE')
+        self.backend.statuses[request_id] = {'status': 'SUCCEEDED', 'image': {'uri': f'{REGISTRY}/sbx-user-jupyter-ml@{DIGEST}'}}
+        page = self.client.get(f'/requests/{request_id}').get_data(as_text=True)
+        self.assertIn('sbx-user-jupyter-ml@sha256', page)
+        self.assertEqual(self.db.request(request_id)['status'], 'SUCCEEDED')
+        self.assertIn(request_id, self.client.get('/requests').get_data(as_text=True))
+
+
+if __name__ == '__main__':
+    unittest.main()

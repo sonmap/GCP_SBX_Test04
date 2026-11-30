@@ -1,12 +1,12 @@
 # 1차 인프라 구축
 
-관리 VM `infra-son01`의 Test03 저장소 루트에서 작업합니다. Sandbox 프로젝트팀은 플랫폼 프로젝트를 관리합니다. Shared VPC 운영팀은 기존 호스트의 네트워크와 IAM 변경 요청을 처리하고, 필요한 경우 Private Pool 최초 생성을 담당합니다. 각 터미널에서 로그인 계정과 대상 프로젝트를 확인하고 필요한 명령을 한 줄씩 실행합니다.
+관리 VM `infra-son01`의 Test04 저장소 루트에서 작업합니다. Sandbox 프로젝트팀은 플랫폼 프로젝트를 관리합니다. Shared VPC 운영팀은 기존 호스트의 네트워크와 IAM 변경 요청을 처리하고, 필요한 경우 Private Pool 최초 생성을 담당합니다. 각 터미널에서 로그인 계정과 대상 프로젝트를 확인하고 필요한 명령을 한 줄씩 실행합니다.
 
 **Private Pool** · 과제 자동화가 Private Pool 에서 GKE 로 접속하므로 3-17절에서 Pool 을 준비하고 접속을 확인합니다.
 
 | 범위 | 명령서의 기본값 |
 |---|---|
-| 실행 위치 | 관리 VM `infra-son01`의 Test03 저장소 루트 |
+| 실행 위치 | 관리 VM `infra-son01`의 Test04 저장소 루트 |
 | 플랫폼 프로젝트 | `SBX_GKE_PROJECT=gcp-sbx-gke01` · GKE, ALB, Cloud Build, Cloud Run, GCS |
 | 이미지 저장소 | `AR_PROJECT=gcp-prod-edp-edge-509423` 의 Artifact Registry (기존 자원 사용, 저장소 `AR_REPOSITORY`) |
 | Shared VPC 호스트 | `VPC_HOST_PROJECT=gcp-prod-edp-hub-vpchost` · VPC, 서브넷, 방화벽, PSA |
@@ -2394,10 +2394,10 @@ gcloud container clusters create-auto "${MAIN_CLUSTER}" --project="${SBX_GKE_PRO
 
 **1. 준비물** · Helm 차트는 쓰지 않습니다. Runner 이미지는 gcloud · kubectl · Python 만 담습니다. Terraform 은 Infrastructure Manager 가 실행합니다(4-1절).
 
-**2. AR 로그인 및 이미지 빌드** · `infra-son01`의 Test03 저장소 루트에서 실행합니다. Docker 가 설치되어 있어야 합니다. edge 저장소 쓰기 권한은 `tf-manager` 에만 있으므로(3-11) `user01` 이 `tf-manager` 를 가장해 로그인합니다. 로그인 토큰은 1시간 유효하므로, 빌드가 길어 업로드가 `unauthorized` 로 실패하면 로그인 블록을 다시 실행합니다.
+**2. AR 로그인 및 이미지 빌드** · `infra-son01`의 Test04 저장소 루트에서 실행합니다. Docker 가 설치되어 있어야 합니다. edge 저장소 쓰기 권한은 `tf-manager` 에만 있으므로(3-11) `user01` 이 `tf-manager` 를 가장해 로그인합니다. 로그인 토큰은 1시간 유효하므로, 빌드가 길어 업로드가 `unauthorized` 로 실패하면 로그인 블록을 다시 실행합니다.
 
 ```bash
-# 실행 위치: infra-son01, Test03 저장소 루트 | 대상: gcp-prod-edp-edge-509423 (AR) | 실행 계정: user01@sonmap.net | 가장: tf-manager
+# 실행 위치: infra-son01, Test04 저장소 루트 | 대상: gcp-prod-edp-edge-509423 (AR) | 실행 계정: user01@sonmap.net | 가장: tf-manager
 cd ~/GCP_SBX_Test04   # 저장소 루트에서 실행 (상대 경로 사용)
 export AR_ACCOUNT="user01@sonmap.net"
 export TF_MANAGER="tf-manager@gcp-sbx-gke01.iam.gserviceaccount.com"
@@ -2411,7 +2411,7 @@ gcloud auth print-access-token --account="$AR_ACCOUNT" --impersonate-service-acc
 로그인이 성공하면 두 이미지를 빌드합니다.
 
 ```bash
-# 실행 위치: infra-son01, Test03 저장소 루트 | 대상: gcp-prod-edp-edge-509423 (AR) | 실행 계정: VM 로그인 사용자
+# 실행 위치: infra-son01, Test04 저장소 루트 | 대상: gcp-prod-edp-edge-509423 (AR) | 실행 계정: VM 로그인 사용자
 cd ~/GCP_SBX_Test04   # 저장소 루트에서 실행 (상대 경로 사용)
 export AR_REPO="asia-northeast3-docker.pkg.dev/gcp-prod-edp-edge-509423/ar-sbxtest01-platform"
 docker build -f 03.sandbox_deploy/03.3.gke/Dockerfile \
@@ -2466,7 +2466,7 @@ cat ~/.docker/config.json
 
 #### 3-19-2. 자동 작업 · Cloud Build로 bootstrap 이미지 빌드 및 게시
 
-`infra-son01`의 Test03 저장소 루트에서 기존 Cloud Build 명령을 실행합니다. 이 명령은 bootstrap 이미지 2개를 게시합니다. 빌드가 `SUCCESS`이고 두 이미지의 `bootstrap` 태그가 확인되면 3-20절으로 진행합니다.
+`infra-son01`의 Test04 저장소 루트에서 기존 Cloud Build 명령을 실행합니다. 이 명령은 bootstrap 이미지 2개를 게시합니다. 빌드가 `SUCCESS`이고 두 이미지의 `bootstrap` 태그가 확인되면 3-20절으로 진행합니다.
 
 ```bash
 # 실행 위치: infra-son01 | 대상: gcp-sbx-gke01 | 실행 계정: user01@sonmap.net | 가장: tf-manager | 워크로드 실행: tf-manager
@@ -3706,3 +3706,102 @@ gcloud compute firewall-rules update fw-sbxtest01-ilb-proxy --project="${VPC_HOS
 Pod 에서 나가는 방향은 환경에 맞게 따로 엽니다 — 로그인 서버(443), 포털 구성원 조회 API, 패키지 다운로드 경로.
 
 </details>
+
+## 5. 규격 2.1 기능 준비 (직접 적용 · 이미지 빌드 · GPU VM · 포탈)
+
+Test04 에서 추가된 기능에 필요한 권한입니다. 3장·4장까지 끝난 환경에서 한 번 실행합니다. 5-1 ~ 5-3 은 포탈과 일괄 시작·종료를 쓰려면 필요하고, 5-4 는 GPU VM 을 쓸 때만 필요합니다.
+
+| 번호 | 대상 계정 | 권한 | 쓰이는 기능 |
+|---|---|---|---|
+| 5-1 | `sbx-manager` | GKE 프로젝트 `roles/container.developer` | 시작·종료를 Cloud Build 없이 GKE 에 바로 적용, 자원 현황 조회 |
+| 5-2 | `sbx-manager` | 번들 버킷 `roles/storage.objectUser` | 과제 문서(`tasks/<과제>/applied-request.json`) 갱신, 직접 적용 결과 저장 |
+| 5-3 | `sbx-manager` | Artifact Registry `roles/artifactregistry.reader` | 이미지 목록 조회(`GET /images`) |
+| 5-4 | `sbx-manager` · `tf-manager` | Compute 권한, 서브넷 사용 권한 | GPU VM 생성·시작·종료 |
+
+### 5-1. Provisioner 의 GKE 권한 — 시작·종료 직접 적용
+
+`sbx-manager` 가 GKE DNS 엔드포인트로 Deployment 의 replicas 를 바꿉니다. 이 권한이 없으면 시작·종료 요청은 실패하지 않고 예전처럼 Cloud Build 로 처리됩니다(느림). 일괄 시작·종료(`action=SCALE`)는 이 권한이 있어야만 동작합니다.
+
+```bash
+# 실행 위치: infra-son01 | 대상: gcp-sbx-gke01 | 실행 계정: user01@sonmap.net | 가장: tf-manager
+export SBX_GKE_PROJECT="gcp-sbx-gke01"
+export ADMIN_ACCOUNT="user01@sonmap.net"
+export TF_MANAGER="tf-manager@gcp-sbx-gke01.iam.gserviceaccount.com"
+export SBX_MANAGER="sbx-manager@gcp-sbx-gke01.iam.gserviceaccount.com"
+gcloud projects add-iam-policy-binding "${SBX_GKE_PROJECT}" --member="serviceAccount:${SBX_MANAGER}" \
+  --role=roles/container.developer --condition=None --account="${ADMIN_ACCOUNT}" \
+  --impersonate-service-account="${TF_MANAGER}"
+```
+
+### 5-2. Provisioner 의 번들 버킷 쓰기 권한
+
+```bash
+# 실행 위치: infra-son01 | 대상: gcp-sbx-gke01 | 실행 계정: user01@sonmap.net | 가장: tf-manager
+export SBX_GKE_PROJECT="gcp-sbx-gke01"
+export ADMIN_ACCOUNT="user01@sonmap.net"
+export TF_MANAGER="tf-manager@gcp-sbx-gke01.iam.gserviceaccount.com"
+export SBX_MANAGER="sbx-manager@gcp-sbx-gke01.iam.gserviceaccount.com"
+gcloud storage buckets add-iam-policy-binding "gs://${SBX_GKE_PROJECT}-sbxtest01-bundles" \
+  --member="serviceAccount:${SBX_MANAGER}" --role=roles/storage.objectUser --account="${ADMIN_ACCOUNT}" \
+  --impersonate-service-account="${TF_MANAGER}"
+```
+
+### 5-3. Provisioner 의 이미지 목록 조회 권한
+
+이미지 저장소가 있는 프로젝트(`gcp-prod-edp-edge-509423`)에 부여합니다. 이 프로젝트의 IAM 을 바꿀 수 있는 계정으로 실행합니다.
+
+```bash
+# 실행 위치: infra-son01 | 대상: gcp-prod-edp-edge-509423 | 실행 계정: admin@sonmap.net
+export AR_PROJECT="gcp-prod-edp-edge-509423"
+export REGION="asia-northeast3"
+export VPC_ADMIN_ACCOUNT="admin@sonmap.net"
+export SBX_MANAGER="sbx-manager@gcp-sbx-gke01.iam.gserviceaccount.com"
+gcloud artifacts repositories add-iam-policy-binding ar-sbxtest01-platform --project="${AR_PROJECT}" \
+  --location="${REGION}" --member="serviceAccount:${SBX_MANAGER}" --role=roles/artifactregistry.reader \
+  --account="${VPC_ADMIN_ACCOUNT}"
+```
+
+이미지 빌드(`action=BUILD_IMAGE`)는 `tf-manager` 가 Private Pool `pool-sbxtest01` 에서 실행하고 같은 저장소에 올립니다. 릴리스 게시가 이미 같은 계정으로 이 저장소에 올리고 있으므로 추가 권한은 없습니다.
+
+### 5-4. GPU VM 준비 (GPU VM 을 쓸 때만)
+
+> 이 절은 실제 환경에서 실행해 보지 않았습니다. GPU 할당량과 과제 서비스 계정의 프로젝트 간 사용 허용 여부에 따라 추가 조치가 필요할 수 있습니다.
+
+1. GPU 할당량을 신청합니다: 전역 `GPUs (all regions)` 와 리전 `asia-northeast3` 의 모델별 할당량.
+2. VM 을 붙일 서브넷을 정하고 `provisioner-env.yaml` 의 `GPU_VM_SUBNETWORK` 에 self link 를 넣은 뒤 릴리스를 게시합니다. 비어 있으면 GPU VM 요청은 거절됩니다.
+3. 아래 권한을 부여합니다.
+
+```bash
+# 실행 위치: infra-son01 | 대상: gcp-sbx-gke01 | 실행 계정: user01@sonmap.net | 가장: tf-manager
+export SBX_GKE_PROJECT="gcp-sbx-gke01"
+export ADMIN_ACCOUNT="user01@sonmap.net"
+export TF_MANAGER="tf-manager@gcp-sbx-gke01.iam.gserviceaccount.com"
+export SBX_MANAGER="sbx-manager@gcp-sbx-gke01.iam.gserviceaccount.com"
+# tf-manager: VM · 디스크 생성 (60-gpu-vm 단계)
+gcloud projects add-iam-policy-binding "${SBX_GKE_PROJECT}" --member="serviceAccount:${TF_MANAGER}" \
+  --role=roles/compute.instanceAdmin.v1 --condition=None --account="${ADMIN_ACCOUNT}" \
+  --impersonate-service-account="${TF_MANAGER}"
+# sbx-manager: VM 시작 · 종료 · 상태 조회
+gcloud projects add-iam-policy-binding "${SBX_GKE_PROJECT}" --member="serviceAccount:${SBX_MANAGER}" \
+  --role=roles/compute.instanceAdmin.v1 --condition=None --account="${ADMIN_ACCOUNT}" \
+  --impersonate-service-account="${TF_MANAGER}"
+```
+
+```bash
+# 실행 위치: infra-son01 | 대상: gcp-prod-edp-hub-vpchost | 실행 계정: admin@sonmap.net
+export VPC_HOST_PROJECT="gcp-prod-edp-hub-vpchost"
+export REGION="asia-northeast3"
+export VPC_ADMIN_ACCOUNT="admin@sonmap.net"
+export TF_MANAGER="tf-manager@gcp-sbx-gke01.iam.gserviceaccount.com"
+export GPU_VM_SUBNET="subnet-prod-edp-admin-an3"
+# tf-manager 가 이 서브넷에 VM 을 붙일 수 있게 한다. 서브넷 이름은 환경에 맞게 바꾼다.
+gcloud compute networks subnets add-iam-policy-binding "${GPU_VM_SUBNET}" --project="${VPC_HOST_PROJECT}" \
+  --region="${REGION}" --member="serviceAccount:${TF_MANAGER}" --role=roles/compute.networkUser \
+  --account="${VPC_ADMIN_ACCOUNT}"
+```
+
+VM 은 과제 서비스 계정(`identity.jupyter_gsa.email`)으로 실행됩니다. 이 계정은 과제 프로젝트에 있고 VM 은 GKE 프로젝트에 만들어지므로, `tf-manager` 에게 그 계정의 `roles/iam.serviceAccountUser` 가 있어야 하고 조직 정책이 프로젝트 간 서비스 계정 사용을 막지 않아야 합니다.
+
+### 5-5. 포탈 설치
+
+포탈은 `06.portal/README.md` 의 순서대로 infra-son01 에 설치합니다.
