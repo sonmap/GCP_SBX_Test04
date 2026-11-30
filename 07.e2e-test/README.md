@@ -32,12 +32,223 @@ T9 와 T10 은 각각 새 과제 프로젝트를 만듭니다. 프로젝트 수�
 | 스크립트 | 하는 일 | 포탈에서의 같은 동작 |
 |---|---|---|
 | `03.sandbox_deploy/provisioner-get.sh <경로>` | 조회 한 번 | 과제 목록 · 상세 · 자원 현황 화면 |
-| `03.sandbox_deploy/update-task.sh <과제> key=value …` | 기존 과제 변경 | 과제 상세의 변경 · 시작 · 종료 |
+| `03.sandbox_deploy/update-task.sh <과제> <항목>=<값> [<항목>=<값>] [--watch] [--dry-run]` | 기존 과제 변경. 항목: `running` `cpu` `memory_gib` `disk_gb` `image` `pip` `upgrade_pip` `stop` `start` `exempt_until` | 과제 상세의 변경 · 시작 · 종료 |
 | `03.sandbox_deploy/submit-request.sh <JSON 파일>` | 요청 JSON 1건 제출 | 일괄 시작 · 종료, 이미지 생성, 과제 신청 |
 | `03.sandbox_deploy/run-request.sh <JSON 파일>` | 2.0 예시로 과제 생성 | 과제 신청 |
 | `03.sandbox_deploy/request-status.sh <요청번호>` | 요청 결과 조회 | 요청 상세 화면 |
 
 모든 스크립트는 포탈과 똑같이 "요청 JSON 을 GCS 에 올리고 Cloud Run 을 부르는" 일만 합니다.
+
+## 단계별 명령어 전체 (복사용)
+
+각 단계의 핵심 명령만 모은 것입니다. 확인 명령과 해석은 아래 각 단계에 있습니다. 모든 블록은 그 블록 안에서 쓰는 변수를 직접 선언하므로 하나씩 그대로 붙여 넣으면 됩니다.
+
+```bash
+# [T0] 실행 위치: infra-son01 | 대상: gcp-sbx-gke01 (읽기 전용) | 실행 계정: user01@sonmap.net | 가장: tf-manager
+export SBX_GKE_PROJECT="gcp-sbx-gke01"
+export REGION="asia-northeast3"
+export ADMIN_ACCOUNT="user01@sonmap.net"
+export TF_MANAGER="tf-manager@gcp-sbx-gke01.iam.gserviceaccount.com"
+gcloud auth list --filter=status:ACTIVE --format="value(account)"
+gcloud container clusters describe gke-sbx-main-an3 --project="${SBX_GKE_PROJECT}" --region="${REGION}" --account="${ADMIN_ACCOUNT}" --impersonate-service-account="${TF_MANAGER}" --format="value(status)"
+gcloud compute forwarding-rules describe fr-alb-sbxtest01-shared-https --project="${SBX_GKE_PROJECT}" --region="${REGION}" --account="${ADMIN_ACCOUNT}" --impersonate-service-account="${TF_MANAGER}" --format="value(IPAddress)"
+kubectl -n sbx-general-task01 get deployment jupyter
+```
+
+```bash
+# [T1] 실행 위치: infra-son01 | 대상: 로컬 저장소 ~/GCP_SBX_Test04 | 실행 계정: VM 로그인 사용자 (Deploy key 등록 후)
+if [ -d ~/GCP_SBX_Test04/.git ]; then git -C ~/GCP_SBX_Test04 pull -q origin main; else git clone -q git@github-test04:sonmap/GCP_SBX_Test04.git ~/GCP_SBX_Test04; fi
+git -C ~/GCP_SBX_Test04 log --oneline -1
+```
+
+```bash
+# [T2-1·2] 실행 위치: infra-son01 | 대상: gcp-sbx-gke01 | 실행 계정: user01@sonmap.net | 가장: tf-manager
+export SBX_GKE_PROJECT="gcp-sbx-gke01"
+export ADMIN_ACCOUNT="user01@sonmap.net"
+export TF_MANAGER="tf-manager@gcp-sbx-gke01.iam.gserviceaccount.com"
+export SBX_MANAGER="sbx-manager@gcp-sbx-gke01.iam.gserviceaccount.com"
+gcloud projects add-iam-policy-binding "${SBX_GKE_PROJECT}" --member="serviceAccount:${SBX_MANAGER}" --role=roles/container.developer --condition=None --account="${ADMIN_ACCOUNT}" --impersonate-service-account="${TF_MANAGER}" --format="value(etag)"
+gcloud storage buckets add-iam-policy-binding "gs://${SBX_GKE_PROJECT}-sbxtest01-bundles" --member="serviceAccount:${SBX_MANAGER}" --role=roles/storage.objectUser --account="${ADMIN_ACCOUNT}" --impersonate-service-account="${TF_MANAGER}" --format="value(etag)"
+```
+
+```bash
+# [T2-3] 실행 위치: infra-son01 또는 Cloud Shell | 대상: gcp-prod-edp-edge-509423 | 실행 계정: admin@sonmap.net
+export AR_PROJECT="gcp-prod-edp-edge-509423"
+export REGION="asia-northeast3"
+export VPC_ADMIN_ACCOUNT="admin@sonmap.net"
+export SBX_MANAGER="sbx-manager@gcp-sbx-gke01.iam.gserviceaccount.com"
+gcloud artifacts repositories add-iam-policy-binding ar-sbxtest01-platform --project="${AR_PROJECT}" --location="${REGION}" --member="serviceAccount:${SBX_MANAGER}" --role=roles/artifactregistry.reader --account="${VPC_ADMIN_ACCOUNT}" --format="value(etag)"
+```
+
+```bash
+# [T3] 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: gcp-sbx-gke01 | 실행 계정: user01@sonmap.net | 가장: tf-manager
+cd ~/GCP_SBX_Test04
+git pull -q origin main
+export SBX_GKE_PROJECT="gcp-sbx-gke01"
+export REGION="asia-northeast3"
+export ADMIN_ACCOUNT="user01@sonmap.net"
+export TF_MANAGER="tf-manager@gcp-sbx-gke01.iam.gserviceaccount.com"
+export BUILD_STAGING_BUCKET="gcp-sbx-gke01-sbxtest01-build-source"
+export COMMIT_SHA="$(git rev-parse HEAD)"
+export RELEASE_ID="git-$(git rev-parse --short=12 HEAD)"
+echo "RELEASE_ID=${RELEASE_ID}"
+gcloud builds submit . --project="${SBX_GKE_PROJECT}" --region="${REGION}" --account="${ADMIN_ACCOUNT}" --impersonate-service-account="${TF_MANAGER}" --service-account="projects/${SBX_GKE_PROJECT}/serviceAccounts/${TF_MANAGER}" --gcs-source-staging-dir="gs://${BUILD_STAGING_BUCKET}/source" --config=03.sandbox_deploy/03.3.gke/cloudbuild/platform-release.yaml --substitutions="_RELEASE_ID=${RELEASE_ID},_COMMIT_SHA=${COMMIT_SHA}"
+./03.sandbox_deploy/provisioner-get.sh /healthz
+```
+
+```bash
+# [T4] 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: Cloud Run (읽기 전용) | 실행 계정: user01@sonmap.net | 가장: sbx-manager
+cd ~/GCP_SBX_Test04
+./03.sandbox_deploy/provisioner-get.sh /tasks
+./03.sandbox_deploy/provisioner-get.sh /tasks/task01
+./03.sandbox_deploy/provisioner-get.sh /tasks/task01/resources
+./03.sandbox_deploy/provisioner-get.sh /requests/REQ-TEST-TASK01-012
+```
+
+```bash
+# [T5] 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: 과제 task01 | 실행 계정: user01@sonmap.net | 가장: sbx-manager
+cd ~/GCP_SBX_Test04
+./03.sandbox_deploy/update-task.sh task01 running=false
+kubectl -n sbx-general-task01 get deployment jupyter
+./03.sandbox_deploy/update-task.sh task01 running=true
+kubectl -n sbx-general-task01 rollout status deployment/jupyter --timeout=600s
+curl -sk -o /dev/null -w "HTTP %{http_code}\n" --resolve sbx.sonmap.net:443:172.31.96.2 https://sbx.sonmap.net/general/task01/hub/login
+```
+
+```bash
+# [T6] 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: 과제 task01 | 실행 계정: user01@sonmap.net | 가장: sbx-manager
+cd ~/GCP_SBX_Test04
+./03.sandbox_deploy/update-task.sh task01 stop=22:00
+./03.sandbox_deploy/provisioner-get.sh /tasks/task01 | grep -A3 '"schedule"'
+```
+
+```bash
+# [T7] 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: 과제 task01 | 실행 계정: user01@sonmap.net | 가장: sbx-manager
+cd ~/GCP_SBX_Test04
+./03.sandbox_deploy/update-task.sh task01 cpu=4 memory_gib=16 --watch
+kubectl -n sbx-general-task01 get deployment jupyter -o jsonpath='{.spec.template.spec.containers[0].resources.requests}{"\n"}'
+kubectl -n sbx-general-task01 get pvc data -o jsonpath='{.metadata.creationTimestamp} {.status.phase}{"\n"}'
+./03.sandbox_deploy/update-task.sh task01 cpu=8 memory_gib=64 --watch
+```
+
+```bash
+# [T8] 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: 과제 task01 | 실행 계정: user01@sonmap.net | 가장: sbx-manager
+cd ~/GCP_SBX_Test04
+./03.sandbox_deploy/update-task.sh task01 pip=tabulate==0.9.0 --watch
+kubectl -n sbx-general-task01 rollout status deployment/jupyter --timeout=600s
+kubectl -n sbx-general-task01 exec deploy/jupyter -c jupyter -- tail -n 5 /home/jupyter/.sandbox/pip-install.log
+kubectl -n sbx-general-task01 exec deploy/jupyter -c jupyter -- ls /home/jupyter/.sandbox/site-packages
+```
+
+```bash
+# [T9] 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: 새 과제 task11 | 실행 계정: user01@sonmap.net | 가장: sbx-manager
+cd ~/GCP_SBX_Test04
+./03.sandbox_deploy/run-request.sh test-task11-sa.json --watch
+kubectl -n sbx-sa-task11 get deployment,service,pvc,resourcequota
+curl -sk -o /dev/null -w "HTTP %{http_code}\n" --resolve sbx.sonmap.net:443:172.31.96.2 https://sbx.sonmap.net/sa/task11/hub/login
+```
+
+```bash
+# [T10] 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: 새 과제 task31 | 실행 계정: user01@sonmap.net | 가장: sbx-manager
+cd ~/GCP_SBX_Test04
+./03.sandbox_deploy/submit-request.sh v21-task31-pods.json --watch
+kubectl -n sbx-general-task31 get deployment,service,pvc,configmap
+curl -sk -o /dev/null -w "user01-a HTTP %{http_code}\n" --resolve sbx.sonmap.net:443:172.31.96.2 https://sbx.sonmap.net/general/task31/user01-a/hub/login
+```
+
+```bash
+# [T11] 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: 모든 과제 · 과제 task01 | 실행 계정: user01@sonmap.net | 가장: sbx-manager
+cd ~/GCP_SBX_Test04
+./03.sandbox_deploy/submit-request.sh v21-scale-all.json
+kubectl get deployment -A | grep sbx-
+./03.sandbox_deploy/submit-request.sh v21-start-task01.json
+./03.sandbox_deploy/submit-request.sh v21-stop-task01.json
+```
+
+```bash
+# [T12] 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: Artifact Registry ar-sbxtest01-platform | 실행 계정: user01@sonmap.net | 가장: sbx-manager
+cd ~/GCP_SBX_Test04
+./03.sandbox_deploy/submit-request.sh v21-image-build.json --watch
+./03.sandbox_deploy/provisioner-get.sh /images
+```
+
+```bash
+# [T13] 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: infra-son01 (로컬) | 실행 계정: VM 로그인 사용자 (sudo 가능)
+cd ~/GCP_SBX_Test04
+./06.portal/install.sh
+export BILLING_ACCOUNT="019BE7-53DD39-AF5098"
+export FOLDER_ID="154455658682"
+export ADMIN_ACCOUNT="user01@sonmap.net"
+python3 -c 'import json,sys; p="06.portal/config.json"; c=json.load(open(p,encoding="utf-8")); c["billing_account"],c["folder_id"],c["gcloud_account"]=sys.argv[1:]; json.dump(c,open(p,"w",encoding="utf-8"),ensure_ascii=False,indent=2)' "${BILLING_ACCOUNT}" "${FOLDER_ID}" "${ADMIN_ACCOUNT}"
+sudo systemctl restart sandbox-portal.service
+cd 06.portal
+set -a && . ./.env && set +a
+.venv/bin/python manage.py add-user user01@sonmap.net admin
+.venv/bin/python manage.py sync
+curl -s -o /dev/null -w "HTTP %{http_code}\n" http://127.0.0.1:8088/login
+```
+
+```bash
+# [T13-PC] 실행 위치: PC (PowerShell 은 gcloud 대신 gcloud.cmd) | 대상: infra-son01:8088 | 실행 계정: admin@sonmap.net
+gcloud compute ssh infra-son01 --project=gcp-prod-edp-hub-vpchost --zone=asia-northeast3-b --account=admin@sonmap.net -- -L 8088:localhost:8088 -N
+```
+
+```bash
+# [T14] 실행 위치: infra-son01 · ~/GCP_SBX_Test04/06.portal | 대상: 포탈 예약 실행기 (읽기 전용) | 실행 계정: VM 로그인 사용자
+cd ~/GCP_SBX_Test04/06.portal
+set -a && . ./.env && set +a
+.venv/bin/python scheduler.py --dry-run
+systemctl list-timers sandbox-portal-scheduler.timer --no-pager
+```
+
+```bash
+# [T15] 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: 모든 과제 | 실행 계정: user01@sonmap.net | 가장: sbx-manager
+cd ~/GCP_SBX_Test04
+./03.sandbox_deploy/submit-request.sh v21-scale-all.json
+kubectl get pods -A | grep sbx- || echo "실행 중인 과제 Pod 없음"
+```
+
+### update-task.sh 항목 전체
+
+| 항목 | 예시 (풀텍스트) | 처리 방식 |
+|---|---|---|
+| `running` | `./03.sandbox_deploy/update-task.sh task01 running=false` | 바로 적용 |
+| `stop` | `./03.sandbox_deploy/update-task.sh task01 stop=22:00` | 바로 적용 |
+| `start` | `./03.sandbox_deploy/update-task.sh task01 start=08:00` | 바로 적용 |
+| `exempt_until` | `./03.sandbox_deploy/update-task.sh task01 exempt_until=2026-12-31` | 바로 적용 |
+| 일정 지우기 | `./03.sandbox_deploy/update-task.sh task01 stop= start= exempt_until=` | 바로 적용 |
+| `cpu` · `memory_gib` | `./03.sandbox_deploy/update-task.sh task01 cpu=4 memory_gib=16 --watch` | Cloud Build |
+| `disk_gb` | `./03.sandbox_deploy/update-task.sh task01 disk_gb=200 --watch` | Cloud Build (증설만) |
+| `image` | `./03.sandbox_deploy/update-task.sh task01 image=asia-northeast3-docker.pkg.dev/gcp-prod-edp-edge-509423/ar-sbxtest01-platform/sbxtest01-jupyter-test@sha256:ab684be5bf35eee8cbbcc0f84c005b0a36962b22aac16c4a4323be3c644937c1 --watch` | Cloud Build |
+| `pip` | `./03.sandbox_deploy/update-task.sh task01 pip=pandas==2.2.2,scikit-learn --watch` | Cloud Build |
+| `pip` 지우기 | `./03.sandbox_deploy/update-task.sh task01 pip= --watch` | Cloud Build |
+| `upgrade_pip` | `./03.sandbox_deploy/update-task.sh task01 upgrade_pip=true --watch` | Cloud Build |
+| 요청 파일만 만들기 | `./03.sandbox_deploy/update-task.sh task01 cpu=4 memory_gib=16 --dry-run` | 제출 안 함 (`.local/update-request.json` 확인용) |
+
+### submit-request.sh 예시 파일 전체
+
+| 명령 (풀텍스트) | 내용 |
+|---|---|
+| `./03.sandbox_deploy/submit-request.sh v21-stop-task01.json` | task01 중지 |
+| `./03.sandbox_deploy/submit-request.sh v21-start-task01.json` | task01 기동 |
+| `./03.sandbox_deploy/submit-request.sh v21-scale-tasks.json` | task01 · task11 · task21 중지 |
+| `./03.sandbox_deploy/submit-request.sh v21-scale-all.json` | 전체 중지 (예외 과제 제외) |
+| `./03.sandbox_deploy/submit-request.sh v21-task31-pods.json --watch` | Pod 2개짜리 새 과제 task31 |
+| `./03.sandbox_deploy/submit-request.sh v21-task01-packages-schedule.json --watch` | task01 에 컨테이너 1개 추가 + pip + 일정 (`document_version` 을 현재 값보다 크게 고친 뒤) |
+| `./03.sandbox_deploy/submit-request.sh v21-image-build.json --watch` | 새 이미지 빌드 |
+| `./03.sandbox_deploy/submit-request.sh v21-task41-gpu-vm.json --watch` | GPU VM 과제 task41 (1차 5-4 와 `boot_image` 준비 후) |
+
+### 조회 전체
+
+| 명령 (풀텍스트) | 내용 |
+|---|---|
+| `./03.sandbox_deploy/provisioner-get.sh /healthz` | Cloud Run 기동 확인 |
+| `./03.sandbox_deploy/provisioner-get.sh /tasks` | 과제 목록 · 실행 여부 · 규격 · 일정 · 접속 주소 |
+| `./03.sandbox_deploy/provisioner-get.sh /tasks/task01` | task01 의 현재 문서 전체 |
+| `./03.sandbox_deploy/provisioner-get.sh /tasks/task01/resources` | task01 의 실행 중인 Pod 와 요청 자원 |
+| `./03.sandbox_deploy/provisioner-get.sh /images` | 이미지 목록 |
+| `./03.sandbox_deploy/provisioner-get.sh /requests/REQ-TEST-TASK01-012` | 요청 결과 (요청 번호만 바꿈) |
+| `./03.sandbox_deploy/request-status.sh REQ-TEST-TASK01-012 --watch` | 요청 결과를 60초마다 다시 조회 |
 
 ---
 
@@ -223,12 +434,24 @@ cd ~/GCP_SBX_Test04
 
 | 호출 | 정상 출력 | 실패 시 |
 |---|---|---|
-| `/tasks` | `"task": "task01"` 이 든 목록, `HTTP 200` | `HTTP 500` → 번들 버킷 읽기 문제. T3 의 로그 명령 |
+| `/tasks` | `"task": "task01"` 이 든 목록, `HTTP 200` | `HTTP 500` → 번들 버킷 읽기 문제. 아래 Cloud Run 로그 명령 |
 | `/tasks/task01` | `"document"` 아래에 task01 의 전체 JSON | `HTTP 404` → task01 의 `applied-request.json` 이 없음 |
 | `/tasks/task01/resources` | `"pods"` 에 Pod 이름 · `phase` · `cpu` · `memory_gib` (중지 상태면 빈 목록) | `HTTP 500` → **Cloud Run 이 GKE 에 닿지 못함.** T2 의 5-1 과 `GKE_ENDPOINT_MODE: dns` 확인. 이 호출이 되어야 T5 가 됩니다 |
 | `/requests/REQ-TEST-TASK01-012` | `"status": "SUCCEEDED"` 와 단계 5개 | 단계가 비어 있으면 `sbx-manager` 의 `roles/config.viewer` (1차 3-24) |
 
 `/tasks/task01/resources` 가 Test04 에서 가장 먼저 검증되는 새 경로(Cloud Run → GKE)입니다.
+
+`HTTP 500` 이 나오면 Cloud Run 로그를 봅니다.
+
+```bash
+# 실행 위치: infra-son01 | 대상: Cloud Run 로그 (읽기 전용) | 실행 계정: user01@sonmap.net | 가장: tf-manager
+export SBX_GKE_PROJECT="gcp-sbx-gke01"
+export ADMIN_ACCOUNT="user01@sonmap.net"
+export TF_MANAGER="tf-manager@gcp-sbx-gke01.iam.gserviceaccount.com"
+gcloud logging read 'resource.type="cloud_run_revision" AND resource.labels.service_name="run-sbxtest01-provisioner" AND severity>=WARNING' \
+  --project="${SBX_GKE_PROJECT}" --account="${ADMIN_ACCOUNT}" --impersonate-service-account="${TF_MANAGER}" \
+  --freshness=30m --limit=20 --format="value(timestamp,textPayload)"
+```
 
 ## T5. 중지 · 기동
 
@@ -261,7 +484,17 @@ curl -sk -o /dev/null -w "HTTP %{http_code}\n" --resolve sbx.sonmap.net:443:172.
 |---|---|
 | `deployment "jupyter" successfully rolled out` | 노드를 새로 붙이느라 수 분 걸릴 수 있음 |
 | `HTTP 200` 또는 `HTTP 302` | `503` 이면 1 ~ 2분 뒤 다시. ALB 상태 확인이 통과해야 열림 |
-| (실패) `HTTP 202` 와 `"status": "ACCEPTED"` | 직접 적용에 실패해 Cloud Build 로 넘어간 것. 동작은 하지만 느림. T3 의 로그 명령으로 원인 확인 (대개 5-1 권한) |
+| (실패) `HTTP 202` 와 `"status": "ACCEPTED"` | 직접 적용에 실패해 Cloud Build 로 넘어간 것. 동작은 하지만 느림. 아래 로그 명령으로 원인 확인 (대개 5-1 권한) |
+
+```bash
+# 실행 위치: infra-son01 | 대상: Cloud Run 로그 (읽기 전용) | 실행 계정: user01@sonmap.net | 가장: tf-manager
+export SBX_GKE_PROJECT="gcp-sbx-gke01"
+export ADMIN_ACCOUNT="user01@sonmap.net"
+export TF_MANAGER="tf-manager@gcp-sbx-gke01.iam.gserviceaccount.com"
+gcloud logging read 'resource.type="cloud_run_revision" AND resource.labels.service_name="run-sbxtest01-provisioner" AND severity>=WARNING' \
+  --project="${SBX_GKE_PROJECT}" --account="${ADMIN_ACCOUNT}" --impersonate-service-account="${TF_MANAGER}" \
+  --freshness=30m --limit=20 --format="value(timestamp,textPayload)"
+```
 
 ## T6. 종료 시각 변경
 
@@ -419,7 +652,23 @@ curl -sk -o /dev/null -w "user01-a HTTP %{http_code}\n" --resolve sbx.sonmap.net
 | ConfigMap `hub-config-user01-a-jupyter`, `hub-config-user01-b-jupyter`, `pip-requirements-user01-a` |
 | `user01-a HTTP 200` 또는 `302` |
 
-이 단계는 `pods.tf` 가 처음 실행되는 곳이라 실패 가능성이 가장 높습니다. 실패하면 T7 의 로그 명령에서 `REQUEST_ID` 만 `.local/submit-request.json` 에서 읽도록 바꿔 실행하고 출력을 남깁니다.
+이 단계는 `pods.tf` 가 처음 실행되는 곳이라 실패 가능성이 가장 높습니다. 실패하면 빌드 로그를 뽑아 출력을 남깁니다.
+
+```bash
+# 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: Cloud Build 로그 (읽기 전용) | 실행 계정: user01@sonmap.net | 가장: tf-manager
+cd ~/GCP_SBX_Test04
+export SBX_GKE_PROJECT="gcp-sbx-gke01"
+export REGION="asia-northeast3"
+export ADMIN_ACCOUNT="user01@sonmap.net"
+export TF_MANAGER="tf-manager@gcp-sbx-gke01.iam.gserviceaccount.com"
+export REQUEST_ID="$(python3 -c 'import json; print(json.load(open(".local/submit-request.json"))["request_id"])')"
+export BUILD_ID="$(gcloud builds list --project="${SBX_GKE_PROJECT}" --region="${REGION}" --account="${ADMIN_ACCOUNT}" \
+  --impersonate-service-account="${TF_MANAGER}" --filter="tags=$(echo "${REQUEST_ID}" | tr '[:upper:]' '[:lower:]')" \
+  --limit=1 --format='value(id)')"
+echo "REQUEST_ID=${REQUEST_ID} BUILD_ID=${BUILD_ID}"
+gcloud builds log "${BUILD_ID}" --project="${SBX_GKE_PROJECT}" --region="${REGION}" --account="${ADMIN_ACCOUNT}" \
+  --impersonate-service-account="${TF_MANAGER}" | grep -n -i "error\|destroy\|pods\|Plan:" | head -40
+```
 
 ## T11. 일괄 중지 · 기동
 
@@ -462,7 +711,20 @@ cd ~/GCP_SBX_Test04
 | `status: SUCCEEDED`, `image: …/sbx-user-jupyter-ml@sha256:…` | `FAILED` → 빌드 로그(`log` 줄의 주소)에서 `apt-get` 또는 `pip` 오류 확인 |
 | `/images` 목록에 `sbx-user-jupyter-ml` | `HTTP 500` → T2 의 5-3 권한 |
 
-나온 `image` 주소를 과제에 적용하려면 `./03.sandbox_deploy/update-task.sh task01 image=<주소> --watch` 를 실행합니다.
+나온 이미지를 task01 에 적용하려면 아래를 실행합니다. 이미지 빌드 요청 번호로 결과를 읽어 digest 주소를 꺼낸 뒤 `UPDATE` 를 냅니다.
+
+```bash
+# 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: 과제 task01 | 실행 계정: user01@sonmap.net | 가장: sbx-manager
+cd ~/GCP_SBX_Test04
+export IMAGE_REQUEST_ID="$(python3 -c 'import json; print(json.load(open(".local/submit-request.json"))["request_id"])')"
+export NEW_IMAGE="$(./03.sandbox_deploy/provisioner-get.sh "/requests/${IMAGE_REQUEST_ID}" | sed '$d' \
+  | python3 -c 'import json,sys; print(json.load(sys.stdin)["image"]["uri"])')"
+echo "IMAGE_REQUEST_ID=${IMAGE_REQUEST_ID}"
+echo "NEW_IMAGE=${NEW_IMAGE}"
+./03.sandbox_deploy/update-task.sh task01 "image=${NEW_IMAGE}" --watch
+```
+
+`NEW_IMAGE` 가 비어 있으면 빌드가 아직 끝나지 않았거나 실패한 것입니다. `./03.sandbox_deploy/request-status.sh "${IMAGE_REQUEST_ID}"` 로 상태를 봅니다.
 
 ## T13. 포탈 설치와 화면 확인
 
@@ -496,7 +758,14 @@ curl -s -o /dev/null -w "HTTP %{http_code}\n" http://127.0.0.1:8088/login
 | `synced <과제 수> tasks` | gcloud 오류가 나오면 `config.json` 의 `gcloud_account` 와 VM 의 gcloud 로그인 확인 |
 | `HTTP 200` | 위 `journalctl` 출력을 남김 |
 
-PC 에서 `gcloud compute ssh infra-son01 --project=gcp-prod-edp-hub-vpchost --zone=asia-northeast3-b -- -L 8088:localhost:8088 -N` 으로 연 뒤 `http://localhost:8088` 에 로그인합니다.
+PC 에서 포트를 연결합니다. 창을 닫으면 연결이 끊기므로 열어 둔 채로 브라우저를 씁니다.
+
+```bash
+# 실행 위치: PC (PowerShell 은 gcloud 대신 gcloud.cmd) | 대상: infra-son01:8088 | 실행 계정: admin@sonmap.net
+gcloud compute ssh infra-son01 --project=gcp-prod-edp-hub-vpchost --zone=asia-northeast3-b --account=admin@sonmap.net -- -L 8088:localhost:8088 -N
+```
+
+브라우저에서 `http://localhost:8088` 을 열고 `user01@sonmap.net` 으로 로그인합니다.
 
 | 화면 | 할 일 | 같은 명령 단계 |
 |---|---|---|
