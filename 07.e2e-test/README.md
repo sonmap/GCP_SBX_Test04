@@ -899,7 +899,7 @@ cd ~/GCP_SBX_Test04
 | 정상 출력 | 실패 시 |
 |---|---|
 | `status: SUCCEEDED`, `image: …/sbx-user-jupyter-ml@sha256:…` | `FAILED` → 빌드 로그(`log` 줄의 주소)에서 `apt-get` 또는 `pip` 오류 확인 |
-| `/images` 목록에 `sbx-user-jupyter-ml` | `HTTP 500` → T2 의 5-3 권한 |
+| `/images` 목록에 `sbx-user-jupyter-ml` | `HTTP 500` → 응답의 `detail` 줄이 원인. `PERMISSION_DENIED` 면 T2 의 5-3 권한 |
 
 나온 이미지를 task01 에 적용하려면 아래를 실행합니다. 이미지 빌드 요청 번호로 결과를 읽어 digest 주소를 꺼낸 뒤 `UPDATE` 를 냅니다.
 
