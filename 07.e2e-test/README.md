@@ -1054,6 +1054,26 @@ flowchart LR
   POD --> ALB["ALB /general/mig01/"]
 ```
 
+### T16-0. 포탈 화면으로 이전 (권장)
+
+포탈 상단 **과제 이전** (`/tasks/migrate`, 운영자). 화면은 아래 T16-1 · T16-3 과 같은 점검 · 요청을 실행함 (`migrate-task.sh --check-only` 를 포탈 서버에서 실행하고, 점검한 요청을 포탈 이름으로 제출).
+
+| 순서 | 화면 | 넣을 값 · 확인 |
+|---|---|---|
+| 1 | ① 입력 | 과제 ID `mig01` · 데이터 디스크 `disk-20261201-123837` · 이미지 `…/cloud-run-source-deploy/base-notebook:latest` · 기존 프로젝트 `gcp-sbx-edp-task01` · 서비스 계정 `sa-sbx-task01-notebook-1-user@gcp-sbx-edp-task01.iam.gserviceaccount.com` · 과제원 `user01@sonmap.net` |
+| 2 | ② 점검 | 1 ~ 5분 (이미지 첫 받기). 결과 표: 디스크 영역 · 크기 · `연결된VM=0`, 이미지 digest, 이미지 안 사용자, 실행 방식. `통과` 이면 아래에 "③ 이전 신청" 버튼 |
+| 3 | ③ 이전 신청 | 요청 상세 화면으로 이동 → F5 로 `RUNNING` → `SUCCEEDED` (10 ~ 15분) |
+| 4 | 과제 → mig01 | "자원 현황 보기" 로 Pod `Running`, 실행 방식이 IMAGE 면 "로그인 토큰 보기" |
+| 5 | 브라우저 | `https://sbx.sonmap.net/general/mig01/` → 토큰 입력 |
+
+| 점검 실패 | 조치 |
+|---|---|
+| `디스크가 VM 에 연결되어 있습니다` | 원본 VM 에서 디스크 분리 후 다시 점검 |
+| `이미지 점검 실패 … ErrImagePull` | T16-2 권한 부여 후 다시 점검 |
+| `점검 시간이 420초를 넘었습니다` | 이미지 받는 중. 1 ~ 2분 뒤 다시 점검 (두 번째는 빠름) |
+
+아래 T16-1 ~ T16-4 는 같은 일을 명령으로 하는 방법 (화면이 안 될 때 · 원인 확인용).
+
 ### T16-1. 점검 (변경 없음 · 임시 점검 Pod 만 잠깐 실행)
 
 `migrate-task.sh --check-only` 가 ① 디스크 영역 · 크기 · VM 연결 여부 ② 이미지 digest ③ 이미지 안의 jupyterhub · jupyter · 실행 사용자 ④ 요청 JSON 을 확인함.

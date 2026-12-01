@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>과제 이전 <span class="muted">· 기존 VM 과제 → GKE</span></h1>
+
+<div class="card">
+  <div>
+    <b>① 입력</b> → <b>② 점검</b> (디스크 · 이미지 · 요청 내용 확인, 변경 없음) → <b>③ 이전 신청</b> (데이터 디스크를 PV 로 붙이고 Pod 실행)
+  </div>
+  <p class="muted">데이터 디스크는 스냅샷에서 복원해 GKE 프로젝트({{ portal.gke_project }})에 미리 만들어 둔 PD 를 씀. VM 에 붙어 있으면 안 됨. 그룹 · 프로젝트 · 서비스 계정은 기존 것을 그대로 씀.</p>
+</div>
+
+<form method="post" class="card">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <h2>① 입력</h2>
+  <div class="grid">
+    <div><label>과제 ID <span class="muted">(새 이름)</span></label><input type="text" name="task" value="{{ form.get('task', '') }}" required pattern="[a-z][a-z0-9-]{2,19}" placeholder="예: mig01"></div>
+    <div><label>과제 이름</label><input type="text" name="display_name" value="{{ form.get('display_name', '') }}" placeholder="비우면 '<과제 ID> (VM 이전)'"></div>
+    <div><label>종류</label><select name="area">{% for area in portal.areas %}<option {{ 'selected' if form.get('area') == area }}>{{ area }}</option>{% endfor %}</select></div>
+    <div><label>만료일</label><input type="date" name="expires" value="{{ form.get('expires', default_expires) }}" required></div>
+  </div>
+  <div class="grid">
+    <div><label>데이터 디스크 <span class="muted">({{ portal.gke_project }} 의 PD 이름)</span></label><input type="text" name="disk" value="{{ form.get('disk', '') }}" required placeholder="예: disk-20261201-123837"></div>
+    <div><label>이미지 <span class="muted">(태그 또는 digest)</span></label><input type="text" name="image" list="image-list" value="{{ form.get('image', '') }}" required placeholder="…/cloud-run-source-deploy/base-notebook:latest"></div>
+  </div>
+  <datalist id="image-list">{% for image in images %}<option value="{{ image.uri }}">{{ image.name }} {{ image.tags|join(',') }}</option>{% endfor %}</datalist>
+  <div class="grid">
+    <div><label>기존 프로젝트 ID</label><input type="text" name="project" value="{{ form.get('project', '') }}" required placeholder="예: gcp-sbx-edp-task01"></div>
+    <div><label>기존 노트북 서비스 계정</label><input type="text" name="gsa" value="{{ form.get('gsa', '') }}" required placeholder="sa-…@<프로젝트>.iam.gserviceaccount.com"></div>
+  </div>
+  <div class="grid">
+    <div><label>CPU</label><input type="number" name="cpu" min="1" max="64" value="{{ form.get('cpu', 4) }}"></div>
+    <div><label>메모리 (GiB)</label><input type="number" name="memory" min="1" max="512" value="{{ form.get('memory', 16) }}"></div>
+    <div><label>실행 방식</label><select name="mode">
+      {% for value, label in [('auto', '자동 (이미지를 보고 결정)'), ('MANAGED', '플랫폼 JupyterHub'), ('IMAGE', '이미지의 jupyter lab')] %}
+      <option value="{{ value }}" {{ 'selected' if form.get('mode', 'auto') == value }}>{{ label }}</option>{% endfor %}
+    </select></div>
+  </div>
+  <label>과제원 이메일 <span class="muted">(포탈에서 이 과제를 볼 사람 · 줄바꿈 또는 쉼표 · 선택)</span></label>
+  <textarea name="members">{{ form.get('members', '') }}</textarea>
+
+  <div class="row">
+    <button name="step" value="check">② 점검</button>
+    <span class="muted">이미지를 처음 받으면 몇 분 걸릴 수 있음 (화면이 멈춘 것처럼 보여도 기다림)</span>
+  </div>
+
+  {% if check %}
+  <h2>② 점검 결과 {% if check.ok %}<span class="tag on">통과</span>{% else %}<span class="tag bad">실패</span>{% endif %}</h2>
+  {% if check.summary %}
+  <table>
+    {% for label, value in check.summary %}<tr><td>{{ label }}</td><td class="wrap"><code>{{ value }}</code></td></tr>{% endfor %}
+  </table>
+  {% endif %}
+  <details {{ 'open' if not check.ok }}><summary>점검 로그</summary><pre>{{ check.log }}</pre></details>
+  {% if check.ok %}
+  <details><summary>보낼 요청 JSON</summary><pre>{{ check.request_json }}</pre></details>
+  <table class="muted">
+    <tr><th>만들어지는 것</th><th>내용</th></tr>
+    <tr><td>PV · PVC</td><td>pv-{{ check.request.workload.namespace }}-data → 디스크 {{ check.request.workload.storage.existing_disk }} ({{ check.request.workload.storage.zone }} · {{ check.request.workload.storage.size_gb }}GB · Retain)</td></tr>
+    <tr><td>Namespace · Pod</td><td>{{ check.request.workload.namespace }} · CPU {{ check.request.workload.cpu }} · 메모리 {{ check.request.workload.memory_gib }}GiB · 데이터는 /home/jupyter</td></tr>
+    <tr><td>접속 주소</td><td>https://{{ check.request.workload.containers[0].host }}{{ check.request.workload.containers[0].base_path }}</td></tr>
+    <tr><td>만들지 않는 것</td><td>그룹 · 프로젝트 · 서비스 계정 · BigQuery · GCS (기존 것 사용)</td></tr>
+  </table>
+  <div class="row">
+    <button name="step" value="submit">③ 이전 신청</button>
+    <span class="muted">입력을 바꿨다면 다시 점검한 뒤 신청</span>
+  </div>
+  {% endif %}
+  {% endif %}
+</form>
+
+<div class="card">
+  <h2>지켜야 할 것</h2>
+  <table>
+    <tr><td>원본 VM · 디스크</td><td>지우지 않음. 되돌리기는 과제 화면에서 종료 후 VM 기동</td></tr>
+    <tr><td>동시 실행</td><td>VM 과 Pod 를 동시에 켜지 않음 (복사본이 갈라짐)</td></tr>
+    <tr><td>디스크 보호</td><td>PV 는 Retain · 삭제 방지. 과제를 지워도 디스크는 남음</td></tr>
+    <tr><td>로그인</td><td>"이미지의 jupyter lab" 방식이면 토큰 로그인. 토큰은 과제 화면의 "로그인 토큰 보기" (운영자)</td></tr>
+  </table>
+</div>
+{% endblock %}

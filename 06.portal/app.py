@@ -6,6 +6,7 @@ Everything a member or an operator does here becomes one request JSON
   start and stop (one task, selected tasks, all tasks), build an image,
   request a GPU VM, and follow the result of every request."""
 import json
+from datetime import datetime, timedelta, timezone
 import os
 import re
 import secrets
@@ -17,6 +18,7 @@ from werkzeug.security import check_password_hash
 
 import api_spec
 import documents
+import migration
 from db import FINAL_STATUSES, SCHEMA as DB_SCHEMA_SQL, Database
 from provisioner import Provisioner, ProvisionerError
 
@@ -190,10 +192,16 @@ def create_app(config: dict | None = None, database: Database | None = None, pro
         document = current["document"]
         workload = document["workload"]
         simple = "containers" in workload and workload.get("compute", "gke") == "gke"
+        token = None
+        if request.args.get("token") and user["role"] == "admin" and workload.get("hub_config") == "IMAGE":
+            try:
+                token = migration.login_token(workload["namespace"])
+            except (ValueError, OSError) as error:
+                flash(str(error), "error")
         return render_template(
             "task_detail.html", task=task, document=document, summary=current["summary"], simple=simple,
             document_json=json.dumps(document, ensure_ascii=False, indent=2), resources=resources,
-            history=db.requests(20, task), images=images_or_empty() if simple else [])
+            history=db.requests(20, task), images=images_or_empty() if simple else [], token=token)
 
     @app.post("/tasks/<task>")
     @login_required
@@ -297,6 +305,33 @@ def create_app(config: dict | None = None, database: Database | None = None, pro
             "request_detail.html", row=row,
             payload_json=json.dumps(row["payload"], ensure_ascii=False, indent=2),
             result_json=json.dumps(row["result"], ensure_ascii=False, indent=2))
+
+    # ------------------------------------------------------------------ migration
+    @app.route("/tasks/migrate", methods=["GET", "POST"])
+    @admin_required
+    def task_migrate(user):
+        """Existing VM task -> GKE: check (read-only), then submit the checked request."""
+        default_expires = (datetime.now(timezone.utc) + timedelta(days=365)).strftime("%Y-%m-%d")
+        page = {"images": images_or_empty(), "default_expires": default_expires}
+        if request.method == "GET":
+            return render_template("migrate.html", form={}, check=None, **page)
+        form, check = request.form, None
+        try:
+            values = migration.checked_fields(form, config["areas"])
+            if values["task"] in {row["task"] for row in db.tasks()}:
+                raise ValueError(f"이미 있는 과제입니다: {values['task']}")
+            members = documents.checked_members(form.get("members", ""), documents.member_domains(config)) \
+                if form.get("members", "").strip() else []
+            if form.get("step") == "submit":
+                envelope = documents.envelope("CREATE", values["task"], user["email"])
+                payload = migration.final_request(values, values["display_name"], envelope, backend.latest_release())
+                return submit(payload, user, "과제 이전")
+            check = migration.run_check(config, values, members)
+            if check["request"]:
+                check["request_json"] = json.dumps(check["request"], ensure_ascii=False, indent=2)
+        except (ValueError, KeyError, ProvisionerError) as error:
+            flash(str(error), "error")
+        return render_template("migrate.html", form=form, check=check, **page)
 
     # ------------------------------------------------------------------ API docs
     # For portal developers: what the platform accepts and returns. Generated from

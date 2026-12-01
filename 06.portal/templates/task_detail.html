@@ -18,7 +18,14 @@
       <button class="{{ 'danger' if workload.running else '' }}">{{ '종료' if workload.running else '시작' }}</button>
     </form>
     <a class="button plain" href="{{ url_for('task_detail', task=task, resources=1) }}">자원 현황 보기</a>
+    {% if user.role == 'admin' and workload.get('hub_config') == 'IMAGE' %}
+    <a class="button plain" href="{{ url_for('task_detail', task=task, token=1) }}">로그인 토큰 보기</a>
+    {% endif %}
   </div>
+  {% if token %}
+  <p>JupyterLab 로그인 토큰: <code>{{ token }}</code>
+     <span class="muted">· 접속 주소의 토큰 입력 칸에 붙여 넣음 · Pod 가 다시 시작되면 바뀜</span></p>
+  {% endif %}
 </div>
 
 {% if resources %}
