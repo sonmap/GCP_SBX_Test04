@@ -578,3 +578,38 @@ class TaskViewTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class ImageRepositoryTests(unittest.TestCase):
+    OTHER = 'asia-northeast3-docker.pkg.dev/gcp-prod-edp-edge-509423/cloud-run-source-deploy'
+
+    def test_only_allowed_repositories(self):
+        with mock.patch.dict(os.environ, IMAGE_ENV):
+            self.assertEqual(p.allowed_image_repository(self.OTHER + '/'), self.OTHER)
+            for bad in ('asia-northeast3-docker.pkg.dev/other-project1/repo', 'gcr.io/x/y', '../etc'):
+                with self.assertRaises(ValueError):
+                    p.allowed_image_repository(bad)
+
+    def test_repository_listing_keeps_docker_and_falls_back(self):
+        listing = mock.Mock(status_code=200, json=lambda: {'repositories': [
+            {'name': 'projects/gcp-prod-edp-edge-509423/locations/asia-northeast3/repositories/cloud-run-source-deploy',
+             'format': 'DOCKER', 'mode': 'STANDARD_REPOSITORY'},
+            {'name': 'projects/gcp-prod-edp-edge-509423/locations/asia-northeast3/repositories/ar-sbxtest01-pypi',
+             'format': 'PYTHON'}]})
+        session = mock.Mock(get=mock.Mock(return_value=listing))
+        with mock.patch.dict(os.environ, IMAGE_ENV), mock.patch.object(p, 'google_session', return_value=session):
+            repositories, errors = p.list_image_repositories()
+        self.assertEqual([item['repository'] for item in repositories], [REGISTRY, self.OTHER])
+        self.assertTrue(repositories[0]['build'])
+        self.assertEqual(errors, [])
+        session.get.return_value = mock.Mock(status_code=403)
+        with mock.patch.dict(os.environ, IMAGE_ENV), mock.patch.object(p, 'google_session', return_value=session):
+            repositories, errors = p.list_image_repositories()
+        self.assertEqual([item['repository'] for item in repositories], [REGISTRY])
+        self.assertEqual(errors, ['gcp-prod-edp-edge-509423: HTTP 403'])
+
+    def test_unreadable_repository_says_which_role(self):
+        session = mock.Mock(get=mock.Mock(return_value=mock.Mock(status_code=403)))
+        with mock.patch.dict(os.environ, IMAGE_ENV), mock.patch.object(p, 'google_session', return_value=session):
+            with self.assertRaisesRegex(ValueError, 'artifactregistry.reader'):
+                p.list_built_images(self.OTHER)

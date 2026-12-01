@@ -9,8 +9,10 @@
   <p class="muted">데이터 디스크는 스냅샷에서 복원해 GKE 프로젝트({{ portal.gke_project }})에 미리 만들어 둔 PD 를 씀. VM 에 붙어 있으면 안 됨. 그룹 · 프로젝트 · 서비스 계정은 기존 것을 그대로 씀.</p>
 </div>
 
+{% include "_repository_picker.html" %}
 <form method="post" class="card">
   <input type="hidden" name="csrf" value="{{ csrf }}">
+  <input type="hidden" name="repository" value="{{ repository }}">
   <h2>① 입력</h2>
   <div class="grid">
     <div><label>과제 ID <span class="muted">(새 이름)</span></label><input type="text" name="task" value="{{ form.get('task', '') }}" required pattern="[a-z][a-z0-9-]{2,19}" placeholder="예: mig01"></div>
@@ -20,7 +22,7 @@
   </div>
   <div class="grid">
     <div><label>데이터 디스크 <span class="muted">({{ portal.gke_project }} 의 PD 이름)</span></label><input type="text" name="disk" value="{{ form.get('disk', '') }}" required placeholder="예: disk-20261201-123837"></div>
-    <div><label>이미지 <span class="muted">(태그 또는 digest)</span></label><input type="text" name="image" list="image-list" value="{{ form.get('image', '') }}" required placeholder="…/cloud-run-source-deploy/base-notebook:latest"></div>
+    <div><label>이미지 <span class="muted">(태그 또는 digest · 위 저장소의 이미지가 목록으로 뜸)</span></label><input type="text" name="image" list="image-list" value="{{ form.get('image', '') }}" required placeholder="…/cloud-run-source-deploy/base-notebook:latest"></div>
   </div>
   <datalist id="image-list">{% for image in images %}<option value="{{ image.uri }}">{{ image.name }} {{ image.tags|join(',') }}</option>{% endfor %}</datalist>
   <div class="grid">

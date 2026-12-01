@@ -113,7 +113,7 @@ bucket.blob(f"approved/{request_id}/request.json").upload_from_string(
   <div class="desc">{{ op.description }}</div>
 
   {% if op.params %}
-  <h3>경로 변수</h3>
+  <h3>변수 (경로 · 쿼리)</h3>
   <table><tr><th>이름</th><th>설명</th><th>예</th></tr>
   {% for name, where, text, example in op.params %}<tr><td class="path">{{ name }}</td><td>{{ text }}</td><td class="path">{{ example }}</td></tr>{% endfor %}
   </table>

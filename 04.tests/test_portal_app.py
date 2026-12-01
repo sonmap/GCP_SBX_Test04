@@ -35,6 +35,8 @@ CONFIG.update(billing_account='AAAAAA-BBBBBB-CCCCCC', folder_id='123456789012')
 SOURCE = {'release_id': 'git-new', 'archive_uri': 'gs://gcp-sbx-gke01-sbxtest01-bundles/platform-releases/git-new/sandbox-source.zip',
           'generation': 2, 'sha256': 'b' * 64}
 IMAGE = f'{REGISTRY}/sbxtest01-jupyter-test@{DIGEST}'
+OTHER_REPO = 'asia-northeast3-docker.pkg.dev/gcp-prod-edp-edge-509423/cloud-run-source-deploy'
+OTHER_REPO_IMAGE = f'{OTHER_REPO}/base-notebook@sha256:' + 'ef' * 32
 NEW_FORM = {'task': 'task31', 'display_name': 'Churn analysis', 'area': 'general', 'expires_on': '2027-06-30',
             'members': 'user01@sonmap.net\nuser02@sonmap.net', 'compute': 'gke', 'disk_gb': '100',
             'zone': 'asia-northeast3-a', 'cpu': '4', 'memory_gib': '16', 'image': IMAGE,
@@ -65,6 +67,13 @@ class FakeProvisioner:
             return {'tasks': [summary_of(document) for document in self.documents.values()]}
         if path == '/images':
             return {'images': [{'uri': IMAGE, 'name': 'sbxtest01-jupyter-test', 'tags': ['v1'], 'updated': '2026-11-30'}]}
+        if path.startswith('/images?repository='):
+            return {'images': [{'uri': OTHER_REPO_IMAGE, 'name': 'base-notebook', 'tags': ['latest'], 'updated': '2026-11-20'}]}
+        if path == '/image-repositories':
+            return {'repositories': [
+                {'repository': REGISTRY, 'name': 'ar-sbxtest01-platform', 'project': 'gcp-prod-edp-edge-509423', 'build': True},
+                {'repository': OTHER_REPO, 'name': 'cloud-run-source-deploy', 'project': 'gcp-prod-edp-edge-509423',
+                 'build': False}], 'errors': []}
         if path.startswith('/requests/'):
             return self.statuses.get(path.rsplit('/', 1)[1], {'status': 'RUNNING'})
         match = re.fullmatch(r'/tasks/([a-z0-9-]+)(/resources)?', path)
@@ -341,6 +350,11 @@ class PortalScreenTests(unittest.TestCase):
     def test_image_build_and_status_refresh(self):
         self.login()
         self.assertIn('sbxtest01-jupyter-test', self.client.get('/images').get_data(as_text=True))
+        other = self.client.get('/images', query_string={'repository': OTHER_REPO}).get_data(as_text=True)
+        self.assertIn('cloud-run-source-deploy/base-notebook@sha256', other)
+        self.assertIn(f'value="{OTHER_REPO}" selected', other)
+        migrate = self.client.get('/tasks/migrate', query_string={'repository': OTHER_REPO}).get_data(as_text=True)
+        self.assertIn('base-notebook@sha256', migrate)
         self.post('/images', name='jupyter-ml', tag='v1', base=IMAGE, pip='tensorflow==2.16.1')
         request_id = self.backend.submitted[0]['request_id']
         self.assertEqual(self.backend.submitted[0]['action'], 'BUILD_IMAGE')

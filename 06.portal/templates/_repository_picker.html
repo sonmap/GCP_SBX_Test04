@@ -1,0 +1,15 @@
+{# Picks the Artifact Registry repository whose images fill the image lists below.
+   Rendered outside other forms: it reloads the page with ?repository=… #}
+<form method="get" class="card row" style="margin-top:0">
+  <label class="inline" style="font-weight:600">이미지 저장소</label>
+  <select name="repository" onchange="this.form.submit()" style="max-width:640px">
+    {% for item in repositories %}
+    <option value="{{ item.repository }}" {{ 'selected' if item.repository == repository }}>{{ item.name }}{{ ' (빌드 저장소)' if item.build }} · {{ item.project }}</option>
+    {% else %}
+    <option value="">저장소 목록을 읽지 못함 (빌드 저장소만 표시)</option>
+    {% endfor %}
+  </select>
+  <noscript><button class="plain">보기</button></noscript>
+  <span class="muted">{{ images|length }}개 이미지{% if repository %} · {{ repository }}{% endif %}</span>
+  {% if repository_errors %}<span class="muted">· 일부 프로젝트 목록 조회 실패: {{ repository_errors|join(', ') }}</span>{% endif %}
+</form>

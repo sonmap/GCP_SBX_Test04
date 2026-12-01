@@ -3718,6 +3718,7 @@ Test04 에서 추가된 기능에 필요한 권한입니다. 3장·4장까지 �
 | 5-3 | `sbx-manager` | Artifact Registry `roles/artifactregistry.reader` | 이미지 목록 조회(`GET /images`) |
 | 5-4 | `sbx-manager` · `tf-manager` | Compute 권한, 서브넷 사용 권한 | GPU VM 생성·시작·종료 |
 | 5-6 | `tf-manager` | PyPI 원격 저장소 `roles/artifactregistry.admin` | 과제 Pod 의 pip 패키지 설치 (인터넷 없이) |
+| 5-7 | `sbx-manager` · GKE 노드 계정 | 이미지 프로젝트 `roles/artifactregistry.reader` | 포탈의 저장소 선택 (`GET /image-repositories`), 빌드 저장소 밖 이미지(예: 이전 과제 이미지) 받기 |
 
 ### 5-1. Provisioner 의 GKE 권한 — 시작·종료 직접 적용
 
@@ -3763,6 +3764,34 @@ gcloud artifacts repositories add-iam-policy-binding ar-sbxtest01-platform --pro
 ```
 
 이미지 빌드(`action=BUILD_IMAGE`)는 `tf-manager` 가 Private Pool `pool-sbxtest01` 에서 실행하고 같은 저장소에 올립니다. 릴리스 게시가 이미 같은 계정으로 이 저장소에 올리고 있으므로 추가 권한은 없습니다.
+
+### 5-7. 다른 이미지 저장소 보기 · 받기 (이전 과제 이미지 등)
+
+5-3 은 빌드 저장소 하나에만 읽기 권한을 줌. 포탈에서 프로젝트의 **모든 Docker 저장소**를 고르고(`GET /image-repositories`), 그 저장소의 이미지를 과제에 쓰려면(예: `cloud-run-source-deploy/base-notebook`) 프로젝트 단위 읽기 권한이 필요함.
+
+| 받는 계정 | 이유 |
+|---|---|
+| `sbx-manager` (Provisioner) | 저장소 목록 · 이미지 목록 조회 |
+| `402269387486-compute@developer.gserviceaccount.com` (GKE Autopilot 노드) | 그 저장소의 이미지 받기 (Pod 실행) |
+
+```bash
+# 실행 위치: infra-son01 | 대상: gcp-prod-edp-edge-509423 | 실행 계정: admin@sonmap.net
+export AR_PROJECT="gcp-prod-edp-edge-509423"
+export VPC_ADMIN_ACCOUNT="admin@sonmap.net"
+export SBX_MANAGER="sbx-manager@gcp-sbx-gke01.iam.gserviceaccount.com"
+export GKE_NODE_SA="402269387486-compute@developer.gserviceaccount.com"
+for MEMBER_SA in "${SBX_MANAGER}" "${GKE_NODE_SA}"; do
+  gcloud projects add-iam-policy-binding "${AR_PROJECT}" --member="serviceAccount:${MEMBER_SA}" \
+    --role=roles/artifactregistry.reader --condition=None --account="${VPC_ADMIN_ACCOUNT}" --format="value(etag)"
+done
+```
+
+| 확인 | 정상 |
+|---|---|
+| 포탈 이미지 화면의 "이미지 저장소" 목록 | `ar-sbxtest01-platform (빌드 저장소)` 외에 `cloud-run-source-deploy` 등이 보임 |
+| 권한이 없을 때 | 목록 옆에 `일부 프로젝트 목록 조회 실패: gcp-prod-edp-edge-509423: HTTP 403` |
+
+허용 범위는 Provisioner 환경 값 `IMAGE_REGISTRY_PREFIXES`(현재 `asia-northeast3-docker.pkg.dev/gcp-prod-edp-edge-509423/`) 안의 저장소로 제한됨. 다른 프로젝트 저장소를 쓰려면 이 값에 접두사를 추가하고 같은 권한을 그 프로젝트에 부여함.
 
 ### 5-4. GPU VM 준비 (GPU VM 을 쓸 때만)
 

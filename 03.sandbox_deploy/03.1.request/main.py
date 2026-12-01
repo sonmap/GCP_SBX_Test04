@@ -1373,9 +1373,54 @@ def built_image(build, target: str) -> dict:
     return {"name": target, "digest": digest, "uri": f"{target.rsplit(':', 1)[0]}@{digest}" if digest else ""}
 
 
-def list_built_images() -> list[dict]:
-    """Images in the build repository (Artifact Registry), newest first."""
-    host, project, repository = image_repository().split("/", 2)
+def allowed_image_repository(repository: str) -> str:
+    """A Docker repository path the portal may browse: inside IMAGE_REGISTRY_PREFIXES."""
+    repository = repository.strip().rstrip("/")
+    if not re.fullmatch(r"[a-z0-9-]+-docker\.pkg\.dev/[a-z][-a-z0-9]{4,28}[a-z0-9]/[a-z][-a-z0-9]{0,62}", repository):
+        raise ValueError("repository must look like <region>-docker.pkg.dev/<project>/<repository>")
+    if not any((repository + "/").startswith(prefix) for prefix in env_list("IMAGE_REGISTRY_PREFIXES")):
+        raise ValueError(f"repository is not allowed: {repository}")
+    return repository
+
+
+def list_image_repositories() -> tuple[list[dict], list[str]]:
+    """Docker repositories of the projects in IMAGE_REGISTRY_PREFIXES (location from the host).
+
+    Needs roles/artifactregistry.reader on those projects for the Provisioner account.
+    Without it, the build repository is still listed."""
+    session, found, errors = google_session(), {}, []
+    for prefix in env_list("IMAGE_REGISTRY_PREFIXES"):
+        host, _, rest = prefix.rstrip("/").partition("/")
+        project = rest.split("/", 1)[0]
+        location = host.removesuffix("-docker.pkg.dev")
+        if not project or location == host:
+            continue
+        response = session.get(
+            f"https://artifactregistry.googleapis.com/v1/projects/{project}/locations/{location}/repositories",
+            params={"pageSize": 500}, timeout=20)
+        if response.status_code != 200:
+            errors.append(f"{project}: HTTP {response.status_code}")
+            continue
+        for item in response.json().get("repositories", []):
+            if item.get("format") != "DOCKER":
+                continue
+            name = item["name"].rsplit("/", 1)[1]
+            path = f"{host}/{project}/{name}"
+            if any((path + "/").startswith(allowed) for allowed in env_list("IMAGE_REGISTRY_PREFIXES")):
+                found[path] = {"repository": path, "name": name, "project": project, "mode": item.get("mode", ""),
+                               "description": item.get("description", ""), "updated": item.get("updateTime", "")}
+    build = os.environ.get("IMAGE_BUILD_REPO", "").rstrip("/")
+    if build and build not in found:
+        found[build] = {"repository": build, "name": build.rsplit("/", 1)[1], "project": build.split("/")[1],
+                        "mode": "", "description": "", "updated": ""}
+    for item in found.values():
+        item["build"] = item["repository"] == build
+    return [found[key] for key in sorted(found, key=lambda key: (not found[key]["build"], key))], errors
+
+
+def list_built_images(repository: str = "") -> list[dict]:
+    """Images in a Docker repository (default: the build repository), newest first."""
+    host, project, repository = (allowed_image_repository(repository) if repository else image_repository()).split("/", 2)
     location = host.removesuffix("-docker.pkg.dev")
     session, images, token = google_session(), [], ""
     while True:
@@ -1384,6 +1429,9 @@ def list_built_images() -> list[dict]:
             f"/repositories/{repository}/dockerImages",
             params={"pageSize": 500, **({"pageToken": token} if token else {})}, timeout=20,
         )
+        if response.status_code in (403, 404):
+            raise ValueError(f"cannot read images of {host}/{project}/{repository} (HTTP {response.status_code}): "
+                             "grant roles/artifactregistry.reader on it to the Provisioner account")
         response.raise_for_status()
         body = response.json()
         for item in body.get("dockerImages", []):
@@ -1533,7 +1581,23 @@ def get_task_resources(task: str):
 
 @app.get("/images")
 def get_images():
-    return _view(lambda: {"repository": image_repository(), "images": list_built_images()})
+    """?repository=<region>-docker.pkg.dev/<project>/<repository> lists another allowed repository."""
+    repository = request.args.get("repository", "")
+
+    def view():
+        path = allowed_image_repository(repository) if repository else image_repository()
+        return {"repository": path, "images": list_built_images(path)}
+
+    return _view(view)
+
+
+@app.get("/image-repositories")
+def get_image_repositories():
+    def view():
+        repositories, errors = list_image_repositories()
+        return {"repositories": repositories, "errors": errors}
+
+    return _view(view)
 
 
 @app.post("/provision")

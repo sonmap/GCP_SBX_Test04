@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 import os
 import re
 import secrets
+from urllib.parse import quote
 from functools import wraps
 from pathlib import Path
 
@@ -160,19 +161,36 @@ def create_app(config: dict | None = None, database: Database | None = None, pro
                 payload = documents.new_task_document(config, request.form, user["email"], backend.latest_release())
             except (ValueError, KeyError, ProvisionerError) as error:
                 flash(str(error), "error")
-                return render_template("task_new.html", form=request.form, images=images_or_empty(),
+                return render_template("task_new.html", form=request.form, **image_browser(),
                                        member_domains=documents.member_domains(config),
                                layouts=documents.LAYOUTS)
             return submit(payload, user, "과제 생성")
-        return render_template("task_new.html", form={}, images=images_or_empty(),
+        return render_template("task_new.html", form={}, **image_browser(),
                                member_domains=documents.member_domains(config),
                                layouts=documents.LAYOUTS)
 
-    def images_or_empty() -> list[dict]:
+    def images_or_empty(repository: str = "") -> list[dict]:
+        path = "/images" + (f"?repository={quote(repository, safe='')}" if repository else "")
         try:
-            return backend.get("/images")["images"]
-        except ProvisionerError:
+            return backend.get(path)["images"]
+        except ProvisionerError as error:
+            if repository:
+                flash(f"이미지 목록을 읽지 못했습니다: {error}", "error")
             return []
+
+    def image_browser() -> dict:
+        """Repository picker values: every allowed Docker repository and the images of the chosen one."""
+        try:
+            listing = backend.get("/image-repositories")
+        except ProvisionerError:
+            listing = {"repositories": [], "errors": []}
+        repositories = listing.get("repositories", [])
+        chosen = request.args.get("repository") or request.form.get("repository", "")
+        if chosen not in {item["repository"] for item in repositories}:
+            chosen = next((item["repository"] for item in repositories if item.get("build")), "")
+        build = next((item["repository"] for item in repositories if item.get("build")), "")
+        return {"repositories": repositories, "repository": chosen, "repository_errors": listing.get("errors", []),
+                "images": images_or_empty("" if chosen == build else chosen)}
 
     @app.get("/tasks/<task>")
     @login_required
@@ -276,7 +294,7 @@ def create_app(config: dict | None = None, database: Database | None = None, pro
                 flash(str(error), "error")
                 return redirect(url_for("images"))
             return submit(payload, user, "이미지 생성")
-        return render_template("images.html", images=images_or_empty())
+        return render_template("images.html", **image_browser())
 
     # ------------------------------------------------------------------ requests
     @app.get("/requests")
@@ -312,7 +330,7 @@ def create_app(config: dict | None = None, database: Database | None = None, pro
     def task_migrate(user):
         """Existing VM task -> GKE: check (read-only), then submit the checked request."""
         default_expires = (datetime.now(timezone.utc) + timedelta(days=365)).strftime("%Y-%m-%d")
-        page = {"images": images_or_empty(), "default_expires": default_expires}
+        page = {**image_browser(), "default_expires": default_expires}
         if request.method == "GET":
             return render_template("migrate.html", form={}, check=None, **page)
         form, check = request.form, None

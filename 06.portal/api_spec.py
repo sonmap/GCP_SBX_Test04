@@ -135,11 +135,31 @@ OPERATIONS = [
     {
         "method": "get", "path": "/images", "tag": "조회", "id": "images",
         "summary": "이미지 목록",
-        "description": "이미지 저장소의 이미지 (최신순). 바탕 이미지 선택 · 과제 이미지 변경에 uri(digest) 를 그대로 사용.",
+        "description": ("이미지 저장소의 이미지 (최신순). 바탕 이미지 선택 · 과제 이미지 변경에 uri(digest) 를 그대로 사용. "
+                        "?repository=<region>-docker.pkg.dev/<project>/<저장소> 로 다른 허용 저장소 조회 "
+                        "(생략 = 빌드 저장소). 읽을 권한이 없으면 400 과 부여할 역할 안내."),
+        "params": [("repository", "query", "저장소 경로 (생략 가능)",
+                    "asia-northeast3-docker.pkg.dev/gcp-prod-edp-edge-509423/cloud-run-source-deploy")],
         "responses": {"200": ("이미지 목록", {
             "repository": "asia-northeast3-docker.pkg.dev/gcp-prod-edp-edge-509423/ar-sbxtest01-platform",
             "images": [{"name": "sbx-user-jupyter-ml", "tags": ["v1"], "updated": "2026-12-01T06:38:55Z",
                         "uri": "asia-northeast3-docker.pkg.dev/…/sbx-user-jupyter-ml@sha256:20237a2c…"}]})},
+    },
+    {
+        "method": "get", "path": "/image-repositories", "tag": "조회", "id": "image-repositories",
+        "summary": "이미지 저장소 목록",
+        "description": ("허용된 이미지 저장소(IMAGE_REGISTRY_PREFIXES 의 프로젝트)의 Docker 저장소. "
+                        "이미지 화면 · 과제 신청 · 과제 이전에서 저장소를 고를 때 사용. "
+                        "프로젝트 목록을 읽을 권한이 없으면 errors 에 표시하고 빌드 저장소만 돌려줌."),
+        "responses": {"200": ("저장소 목록", {
+            "repositories": [
+                {"repository": "asia-northeast3-docker.pkg.dev/gcp-prod-edp-edge-509423/ar-sbxtest01-platform",
+                 "name": "ar-sbxtest01-platform", "project": "gcp-prod-edp-edge-509423", "build": True,
+                 "mode": "STANDARD_REPOSITORY", "description": "", "updated": "2026-12-01T07:29:00Z"},
+                {"repository": "asia-northeast3-docker.pkg.dev/gcp-prod-edp-edge-509423/cloud-run-source-deploy",
+                 "name": "cloud-run-source-deploy", "project": "gcp-prod-edp-edge-509423", "build": False,
+                 "mode": "STANDARD_REPOSITORY", "description": "", "updated": "2026-11-20T02:10:00Z"}],
+            "errors": []})},
     },
     {
         "method": "get", "path": "/health", "tag": "조회", "id": "health",
@@ -151,7 +171,7 @@ OPERATIONS = [
 
 # GET endpoints a portal operator may run from the page (read-only).
 TRY_PATHS = {"tasks": "/tasks", "task": "/tasks/{task}", "task-resources": "/tasks/{task}/resources",
-             "images": "/images", "health": "/health", "request-status": "/requests/{request_id}"}
+             "images": "/images", "image-repositories": "/image-repositories", "health": "/health", "request-status": "/requests/{request_id}"}
 
 
 def load_schema(name: str) -> dict:
@@ -182,7 +202,7 @@ def openapi(server_url: str = "https://<Provisioner 주소>") -> dict:
                           for code, (text, example) in op["responses"].items()},
         }
         if op.get("params"):
-            item["parameters"] = [{"name": name, "in": where, "required": True, "description": text,
+            item["parameters"] = [{"name": name, "in": where, "required": where == "path", "description": text,
                                    "schema": {"type": "string"}, "example": example}
                                   for name, where, text, example in op["params"]]
         if op.get("body"):
