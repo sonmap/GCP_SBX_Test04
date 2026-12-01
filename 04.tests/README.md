@@ -14,6 +14,7 @@ GCP 접속 없이 코드와 설정이 서로 맞는지 확인합니다. 실제 �
 | `test_schema21.py` | 규격 2.1: Pod 여러 개, pip 패키지, 일정, GPU VM, 직접 적용, 일괄 시작·종료, 이미지 빌드, 과제 조회 |
 | `test_task_update.py` | `update-task.sh` 가 만드는 `UPDATE` 문서 (바로 적용 / 배포 구분 포함) |
 | `test_portal_contract.py` | 포탈 연동 규격: `source` · `gke` 생략 요청, 참조 코드(`08.portal-guide/portal_client.py`), 가이드의 JSON 예시 |
+| `test_pip_repository.py` | PyPI 저장소(Artifact Registry) 기본값, 설치 스크립트의 토큰 처리 · 결과 기록, 결과 보고(`packages` · `warnings`) |
 | `test_portal_app.py` | 포탈(06.portal): 요청 JSON 생성, 예약 규칙, 화면과 권한 (가짜 Provisioner · SQLite) |
 
 ```bash

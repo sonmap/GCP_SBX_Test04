@@ -297,6 +297,64 @@ def reconcile_url_map(project, url_map_name, routes, env):
     raise RuntimeError("URL map update kept conflicting with other changes; rerun the request")
 
 
+def parse_package_result(message):
+    """Termination message of the pip-packages init container: 'exit=<code>' then
+    the last ERROR / 'Successfully installed' lines."""
+    lines = (message or "").strip().splitlines()
+    if not lines or not lines[0].startswith("exit="):
+        return None
+    try:
+        code = int(lines[0][5:])
+    except ValueError:
+        return None
+    return {"exit_code": code, "ok": code == 0, "message": "\n".join(lines[1:])[:2000]}
+
+
+def package_results(request, env):
+    """pip install result of each running Pod that has packages. Best effort."""
+    workload = request["workload"]
+    if "pods" in workload:
+        wanted = {pod["name"]: workload["running"] and pod.get("running", True) and bool(pod.get("packages", workload.get("packages", {})).get("pip"))
+                  for pod in workload["pods"]}
+    else:
+        wanted = {"": workload["running"] and bool(workload.get("packages", {}).get("pip"))}
+    if not any(wanted.values()):
+        return []
+    try:
+        listing = json.loads(run(["kubectl", "get", "pods", f"--namespace={workload['namespace']}", "--output=json"],
+                                 env=env, quiet=True))
+    except RuntimeError as error:
+        print(f"[WARN] could not read Pods for package results: {error}", flush=True)
+        return []
+    results = []
+    for name, needed in wanted.items():
+        if not needed:
+            continue
+        pods = [item for item in listing.get("items", [])
+                if item["metadata"].get("labels", {}).get("sandbox/pod", "") == name
+                and item["metadata"].get("deletionTimestamp") is None]
+        pods.sort(key=lambda item: item["metadata"].get("creationTimestamp", ""), reverse=True)
+        result = None
+        for status in (pods[0]["status"].get("initContainerStatuses", []) if pods else []):
+            if status.get("name") == "pip-packages":
+                terminated = status.get("state", {}).get("terminated") or status.get("lastState", {}).get("terminated") or {}
+                result = parse_package_result(terminated.get("message", ""))
+        results.append({"pod": name, **(result or {"exit_code": None, "ok": None, "message": "result not found"})})
+        state = "OK" if result and result["ok"] else "FAILED" if result else "UNKNOWN"
+        print(f"[{'OK' if state == 'OK' else 'WARN'}] pip packages {name or 'jupyter'}: {state}", flush=True)
+    return results
+
+
+def record_postdeploy(source, results, env):
+    """requests/<id>/<release>/postdeploy.json, next to the approved request. The
+    Provisioner adds it to GET /requests/<id> (packages, warnings)."""
+    if not source.startswith("gs://"):
+        return
+    path = Path("/workspace/postdeploy.json")
+    path.write_text(json.dumps({"packages": results}, indent=2, ensure_ascii=False), encoding="utf-8")
+    gcloud("storage", "cp", str(path), source.rsplit("/", 1)[0] + "/postdeploy.json", env=env)
+
+
 def record_applied_request(request_path, request, env):
     """Mark this request as the task's applied state. The provisioner compares
     the next request against it (immutable fields, no disk shrink)."""
@@ -366,6 +424,7 @@ def main():
         else:
             print(f"[OK] {name}: stopped (replicas=0); health wait skipped", flush=True)
 
+    record_postdeploy(sys.argv[1], package_results(request, env), env)
     record_applied_request(request_path, request, env)
     print(f"[OK] Sandbox {task} reconcile complete", flush=True)
 

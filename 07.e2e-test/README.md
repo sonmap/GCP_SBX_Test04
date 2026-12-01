@@ -16,7 +16,7 @@ Test04 에서 추가한 기능을 infra-son01 에서 **명령어로** 하나씩 
 | T5 | 중지 · 기동 | task01 Pod | 5분 |
 | T6 | 종료 시각 변경 | task01 문서 | 2분 |
 | T7 | 자원 업데이트 (CPU · 메모리) | task01 Pod 재시작 | 15분 |
-| T8 | pip 패키지 적용 | task01 Pod 재시작 | 15분 |
+| T8 | pip 패키지 적용 (PyPI 저장소 · 릴리스 포함) | task01 Pod 재시작, AR 저장소 1개 | 30분 |
 | T9 | 신규 생성 (Pod 1개) | 새 과제 task11 | 20 ~ 30분 |
 | T10 | 신규 생성 (Pod 여러 개) | 새 과제 task31 | 20 ~ 30분 |
 | T11 | 일괄 중지 · 기동 | 모든 과제 Pod | 3분 |
@@ -133,10 +133,13 @@ kubectl -n sbx-general-task01 get pvc data -o jsonpath='{.metadata.creationTimes
 
 ```bash
 # [T8] 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: 과제 task01 | 실행 계정: user01@sonmap.net | 가장: sbx-manager
+# 먼저 T8-1 (PyPI 저장소 만들기) 과 T8-2 (릴리스 다시 게시) 를 실행함
 cd ~/GCP_SBX_Test04
-./03.sandbox_deploy/update-task.sh task01 pip=tabulate==0.9.0 --watch
+./03.sandbox_deploy/update-task.sh task01 pip=tabulate==0.9.0,six==1.16.0 --watch
+export REQUEST_ID="$(python3 -c 'import json; print(json.load(open(".local/update-request.json"))["request_id"])')"
+./03.sandbox_deploy/provisioner-get.sh "/requests/${REQUEST_ID}" | grep -A8 '"packages"'
 kubectl -n sbx-general-task01 rollout status deployment/jupyter --timeout=600s
-kubectl -n sbx-general-task01 exec deploy/jupyter -c jupyter -- tail -n 5 /home/jupyter/.sandbox/pip-install.log
+kubectl -n sbx-general-task01 exec deploy/jupyter -c jupyter -- tail -n 6 /home/jupyter/.sandbox/pip-install.log
 kubectl -n sbx-general-task01 exec deploy/jupyter -c jupyter -- ls /home/jupyter/.sandbox/site-packages
 ```
 
@@ -572,32 +575,105 @@ cd ~/GCP_SBX_Test04
 
 ## T8. pip 패키지 적용
 
-Pod 가 시작할 때 패키지를 데이터 디스크에 설치하는 기능입니다. 설치용 컨테이너가 패키지 저장소(PyPI)에 닿아야 합니다.
+Pod 가 시작할 때 패키지를 데이터 디스크에 설치하는 기능입니다. GKE 의 Pod 는 인터넷(pypi.org)에 나가지 못하므로 **Artifact Registry PyPI 원격 저장소**에서 받습니다.
+
+> 처음 시험(2026-12-01)에서는 저장소 없이 pypi.org 로 접속해 `Connection to pypi.org timed out` 으로 실패했고, 노트북은 정상 기동했습니다. 아래 T8-1 · T8-2 를 먼저 합니다.
+
+### T8-1. 저장소 만들기 (1차 5-6)
 
 ```bash
-# 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: 과제 task01 | 실행 계정: user01@sonmap.net | 가장: sbx-manager
-cd ~/GCP_SBX_Test04
-./03.sandbox_deploy/update-task.sh task01 pip=tabulate==0.9.0 --watch
-```
-
-```bash
-# 실행 위치: infra-son01 | 대상: 과제 task01 (읽기 전용) | 실행 계정: user01@sonmap.net
-kubectl -n sbx-general-task01 rollout status deployment/jupyter --timeout=600s
-kubectl -n sbx-general-task01 get configmap pip-requirements -o jsonpath='{.data.requirements\.txt}'
-kubectl -n sbx-general-task01 exec deploy/jupyter -c jupyter -- tail -n 5 /home/jupyter/.sandbox/pip-install.log
-kubectl -n sbx-general-task01 exec deploy/jupyter -c jupyter -- ls /home/jupyter/.sandbox/site-packages | head
-kubectl -n sbx-general-task01 exec deploy/jupyter -c jupyter -- grep -n PYTHONPATH /etc/jupyterhub/jupyterhub_config.py
+# 실행 위치: infra-son01 또는 Cloud Shell | 대상: gcp-prod-edp-edge-509423 | 실행 계정: admin@sonmap.net
+export AR_PROJECT="gcp-prod-edp-edge-509423"
+export REGION="asia-northeast3"
+export VPC_ADMIN_ACCOUNT="admin@sonmap.net"
+export TF_MANAGER="tf-manager@gcp-sbx-gke01.iam.gserviceaccount.com"
+export PIP_REPO="ar-sbxtest01-pypi"
+gcloud artifacts repositories create "${PIP_REPO}" --project="${AR_PROJECT}" --location="${REGION}" \
+  --repository-format=python --mode=remote-repository --remote-python-repo=PYPI \
+  --description="PyPI proxy for Sandbox task Pods" --account="${VPC_ADMIN_ACCOUNT}"
+gcloud artifacts repositories add-iam-policy-binding "${PIP_REPO}" --project="${AR_PROJECT}" --location="${REGION}" \
+  --member="serviceAccount:${TF_MANAGER}" --role=roles/artifactregistry.admin --account="${VPC_ADMIN_ACCOUNT}" \
+  --format="value(etag)"
+gcloud artifacts repositories describe "${PIP_REPO}" --project="${AR_PROJECT}" --location="${REGION}" \
+  --account="${VPC_ADMIN_ACCOUNT}" --format="value(format,mode)"
 ```
 
 | 정상 출력 | 실패 시 |
 |---|---|
-| `tabulate==0.9.0` | ConfigMap 이 없으면 배포가 적용되지 않은 것 |
-| 로그 끝에 `pip exit code: 0` | `0` 이 아니면 로그 위쪽에 원인이 있음. 저장소에 닿지 못하면 `index_url` 지정이 필요 (`update-task.sh` 는 지원하지 않으므로 포탈 또는 JSON 으로) |
-| `tabulate` 폴더가 보임 | 디스크에 설치됨 |
-| `PYTHONPATH` 줄이 보임 | 노트북에 경로가 전달됨. 경로가 다르면 파일 위치만 다른 것이므로 `find / -name jupyterhub_config.py` 로 찾음 |
-| Pod 가 `Init:Error` 로 멈춤 | `kubectl -n sbx-general-task01 logs deploy/jupyter -c pip-packages` 출력을 남김 |
+| 마지막 줄 `PYTHON  REMOTE_REPOSITORY` | `already exists` 는 이미 있는 것이므로 그대로 진행 |
+
+### T8-2. 릴리스 다시 게시
+
+`provisioner-env.yaml` 의 `PIP_REPOSITORY` 와 설치 방식 변경이 들어간 소스를 반영합니다. T3 과 같은 명령입니다.
+
+```bash
+# 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: gcp-sbx-gke01 | 실행 계정: user01@sonmap.net | 가장: tf-manager
+cd ~/GCP_SBX_Test04
+git pull -q origin main
+export SBX_GKE_PROJECT="gcp-sbx-gke01"
+export REGION="asia-northeast3"
+export ADMIN_ACCOUNT="user01@sonmap.net"
+export TF_MANAGER="tf-manager@gcp-sbx-gke01.iam.gserviceaccount.com"
+export BUILD_STAGING_BUCKET="gcp-sbx-gke01-sbxtest01-build-source"
+export COMMIT_SHA="$(git rev-parse HEAD)"
+export RELEASE_ID="git-$(git rev-parse --short=12 HEAD)"
+echo "RELEASE_ID=${RELEASE_ID}"
+gcloud builds submit . --project="${SBX_GKE_PROJECT}" --region="${REGION}" --account="${ADMIN_ACCOUNT}" \
+  --impersonate-service-account="${TF_MANAGER}" --service-account="projects/${SBX_GKE_PROJECT}/serviceAccounts/${TF_MANAGER}" \
+  --gcs-source-staging-dir="gs://${BUILD_STAGING_BUCKET}/source" \
+  --config=03.sandbox_deploy/03.3.gke/cloudbuild/platform-release.yaml \
+  --substitutions="_RELEASE_ID=${RELEASE_ID},_COMMIT_SHA=${COMMIT_SHA}"
+./03.sandbox_deploy/provisioner-get.sh /healthz
+```
+
+### T8-3. 패키지 적용
+
+같은 목록을 다시 보내면 바뀐 것이 없어 배포되지 않으므로, 패키지를 하나 더해 보냅니다.
+
+```bash
+# 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: 과제 task01 | 실행 계정: user01@sonmap.net | 가장: sbx-manager
+cd ~/GCP_SBX_Test04
+./03.sandbox_deploy/update-task.sh task01 pip=tabulate==0.9.0,six==1.16.0 --watch
+```
+
+| 정상 출력 | 뜻 |
+|---|---|
+| `처리 방식 예상: Cloud Build` | 패키지 목록이 바뀌어 배포 |
+| `[SUCCEEDED]` 와 warning 줄 없음 | 인프라 적용 + 설치 성공 |
+| (실패) `[SUCCEEDED]` 뒤에 `warning : pip install failed in jupyter: …` | 인프라는 적용, 설치만 실패. 아래 확인 명령으로 원인 확인 |
+
+### T8-4. 설치 결과 확인
+
+```bash
+# 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: 과제 task01 (읽기 전용) | 실행 계정: user01@sonmap.net | 가장: sbx-manager
+cd ~/GCP_SBX_Test04
+export REQUEST_ID="$(python3 -c 'import json; print(json.load(open(".local/update-request.json"))["request_id"])')"
+./03.sandbox_deploy/provisioner-get.sh "/requests/${REQUEST_ID}" | grep -A8 '"packages"'
+./03.sandbox_deploy/provisioner-get.sh /tasks/task01/resources | grep -A4 '"packages"'
+kubectl -n sbx-general-task01 rollout status deployment/jupyter --timeout=600s
+kubectl -n sbx-general-task01 exec deploy/jupyter -c jupyter -- tail -n 6 /home/jupyter/.sandbox/pip-install.log
+kubectl -n sbx-general-task01 exec deploy/jupyter -c jupyter -- ls /home/jupyter/.sandbox/site-packages
+kubectl -n sbx-general-task01 get pod -l '!sandbox/pod' -o jsonpath='{.items[0].status.initContainerStatuses[0].state.terminated.message}{"\n"}'
+```
+
+| 확인 | 정상 출력 | 실패 시 |
+|---|---|---|
+| `/requests/<번호>` 의 `packages` | `"ok": true`, `"exit_code": 0` | `"ok": false` 와 `message` 에 pip 오류 |
+| `/resources` 의 `pods[].packages` | `"ok": true` | 위와 같음 |
+| 설치 기록 끝 | `Successfully installed six-1.16.0 tabulate-0.9.0`, `pip exit code: 0` | 아래 표 |
+| `site-packages` | `tabulate` · `six` 폴더 | — |
+| Pod 상태의 결과 | `exit=0` 과 `Successfully installed …` | — |
+
+| 설치 기록의 오류 | 원인 | 조치 |
+|---|---|---|
+| `Connection to pypi.org timed out` | 새 릴리스가 반영되지 않아 아직 pypi.org 로 접속 | T8-2 다시, `/healthz` 확인 |
+| `401` · `403` (`python.pkg.dev`) | 과제 서비스 계정에 저장소 읽기 권한이 없음 | 빌드 로그에서 `google_artifact_registry_repository_iam_member` 오류 확인. T8-1 의 tf-manager 권한 |
+| `404` · `No matching distribution` (`python.pkg.dev`) | 저장소 이름 · 위치가 다름, 또는 패키지 이름 오타 | `PIP_REPOSITORY` 와 T8-1 의 저장소 비교 |
+| `metadata.google.internal` 관련 오류 | 토큰을 받지 못함 (Workload Identity) | `kubectl -n sbx-general-task01 get sa ksa-jupyter-task01 -o yaml` 의 annotation 확인 |
 
 브라우저에서 노트북을 열어 `import tabulate` 가 되는지 확인하면 끝까지 검증됩니다.
+
+> 노트북 안에서 과제원이 직접 `pip install` 하는 것은 아직 이 저장소를 쓰지 않습니다(인증 토큰 처리 없음). 이미지에 `keyrings.google-artifactregistry-auth` 를 넣는 후속 작업이 필요합니다.
 
 ## T9. 신규 생성 (Pod 1개)
 

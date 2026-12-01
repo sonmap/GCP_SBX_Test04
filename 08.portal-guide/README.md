@@ -200,6 +200,16 @@ Authorization: Bearer <ID 토큰>
 }
 ```
 
+pip 패키지가 있는 요청은 설치 결과가 붙음. 인프라는 성공했고 설치만 실패하면 `status` 는 `SUCCEEDED` 이고 `warnings` 가 붙으므로, 포탈은 **`warnings` 가 있으면 경고로 표시**함.
+
+```json
+{
+  "status": "SUCCEEDED",
+  "packages": [{"pod": "", "ok": false, "exit_code": 1, "message": "ERROR: No matching distribution found for tabulate==0.9.0"}],
+  "warnings": ["pip install failed in jupyter: ERROR: No matching distribution found for tabulate==0.9.0"]
+}
+```
+
 실패하면 `"status": "FAILED"` 와 함께 `"error": {"step": "<실패한 빌드 단계>", "stage": "<실패한 배포 단계>", "message": "<사유>"}` 가 붙음.
 
 | `status` | 화면 표시 | 다음 동작 |
@@ -266,7 +276,7 @@ flowchart LR
 |---|---|
 | 호출 | `GET /tasks` (전체 목록), `GET /tasks/<task>` (현재 문서), `GET /tasks/<task>/resources` (실행 중인 자원) |
 | `/tasks` 응답 항목 | `task`, `area`, `display_name`, `running`, `compute`, `urls[]`, `schedule`, `document_version`, `pods[]`(이름 · 실행 여부 · CPU · 메모리 · 사용자) |
-| `/resources` 응답 항목 | GKE: `pods[]`(이름 · `phase` · 시작 시각 · CPU · 메모리), `requested` 합계. GPU VM: `vm.status` · `machine_type` · `internal_ip` |
+| `/resources` 응답 항목 | GKE: `pods[]`(이름 · `phase` · 시작 시각 · CPU · 메모리 · `packages` 설치 결과), `requested` 합계. GPU VM: `vm.status` · `machine_type` · `internal_ip` |
 | 권한 처리 | 포탈이 로그인 사용자를 `document.identity.members` 와 대조해 자기 과제만 보여 줌 |
 | 갱신 | 목록은 포탈 DB 에 사본 저장, 주기적으로 `GET /tasks` 로 갱신 |
 | 주의 | `/resources` 는 과제마다 1번 호출. 300개 전체 합산은 호출 수가 많음 (6장 참고) |
@@ -374,10 +384,11 @@ flowchart LR
 
 | 항목 | 내용 |
 |---|---|
-| 수정 항목 | `workload.packages.pip[]` (예: `pandas==2.2.2`), `upgrade_pip`, `index_url` (사내 저장소 주소) |
+| 수정 항목 | `workload.packages.pip[]` (예: `pandas==2.2.2`), `upgrade_pip`, `index_url` (생략하면 플랫폼 PyPI 저장소) |
 | 적용 | `UPDATE` → Pod 재시작 시 데이터 디스크에 설치, 노트북에서 바로 import |
 | 입력 검사 | 패키지 이름 형식만 허용 (공백 · `;` · `$` 등 거절). 100개 이하 |
-| 결과 | 요청은 배포 성공으로 끝남. **패키지별 설치 성공 여부는 현재 플랫폼이 돌려주지 않음** (6장) |
+| 결과 | `GET /requests/<번호>` 의 `packages[]` (`ok`, `exit_code`, `message`) 와 `warnings[]`. 현재 상태는 `GET /tasks/<task>/resources` 의 `pods[].packages` |
+| 저장소 | Pod 는 인터넷에 나가지 못함. 플랫폼 PyPI 저장소(Artifact Registry 원격 저장소) 또는 사내 미러(`index_url`)에서 설치 |
 | 유지 | 목록에서 빼도 이미 설치된 패키지는 남음 |
 
 ### 5-8. 이미지 생성 (관리자 패키지 · 파이썬 버전)
@@ -450,7 +461,7 @@ flowchart LR
 | 9 | 시작 · 종료 시각, 예외 입력 | 포탈 단독 | 하 | `UPDATE` (`schedule`) | 없음 |
 | 10 | 예약 실행 (시각이 되면 시작 · 종료) | 포탈 단독 (결정 필요) | 중 | `GET /tasks` + `SCALE` | 플랫폼으로 옮기면 포탈 개발 없음 |
 | 11 | pip 패키지 입력 | 포탈 단독 | 하 | `UPDATE` (`packages`) | 없음 |
-| 12 | pip 설치 결과 표시 | 플랫폼 선행 | 하 | (미제공) | 설치 결과 조회 API |
+| 12 | pip 설치 결과 표시 | 포탈 단독 | 하 | `GET /requests/<번호>` (`packages`, `warnings`), `/resources` (`pods[].packages`) | 없음 (Test04 에 추가됨) |
 | 13 | 이미지 생성 · 목록 | 포탈 단독 | 중 | `BUILD_IMAGE`, `GET /images` | 없음 |
 | 14 | 이미지 설명 · 파이썬 버전 · 포함 패키지 표시 | 플랫폼 선행 | 하 | `GET /images` | 이미지 정보(라벨) 제공 |
 | 15 | 개인별 Pod (생성 · Pod 별 시작 · 종료 · 규격) | 포탈 단독 | 중 | `UPDATE` (`pods[]`) | 없음 |
@@ -463,7 +474,7 @@ flowchart LR
 
 난이도: 하 = 기존 화면에 항목 · 버튼 추가, 중 = 새 화면 또는 업무 흐름, 상 = 없음.
 
-**포탈 단독으로 바로 개발 가능한 범위: 3 ~ 11, 13, 15, 16, 17.**
+**포탈 단독으로 바로 개발 가능한 범위: 3 ~ 13, 15, 16, 17.**
 신규 생성 · 자원 업데이트 · 중지 · 기동 · 상태 확인은 모두 이 범위에 들어감.
 
 ---

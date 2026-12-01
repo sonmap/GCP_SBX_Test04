@@ -98,6 +98,12 @@ variable "pip_packages" {
   description = "requirements lines installed on the data disk each time the Pod starts (containers mode)."
 }
 
+variable "pip_repository" {
+  type        = string
+  default     = ""
+  description = "projects/<p>/locations/<l>/repositories/<r>: Artifact Registry PyPI repository the task's service account may read. Empty = none."
+}
+
 variable "pip_index_url" {
   type    = string
   default = ""

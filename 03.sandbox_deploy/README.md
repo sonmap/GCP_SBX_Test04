@@ -526,7 +526,7 @@ gcloud builds log "${BUILD_ID}" --project="${SBX_GKE_PROJECT}" --region="${REGIO
 | `document_version` | 과제 문서 버전. 마지막으로 적용된 값보다 커야 함 | 두 사람이 같은 과제를 동시에 고치면 늦은 쪽이 거절됨 |
 | `requested_by` | 요청한 사람 | 이력용 |
 | `workload.containers[].cpu` · `memory_gib` | 컨테이너별 규격 | 모든 컨테이너에 지정하고 합이 Pod 값과 같아야 함. 없으면 균등 분할 |
-| `workload.packages.pip[]` · `upgrade_pip` · `index_url` | pip 패키지 | Pod 가 시작할 때 데이터 디스크의 `.sandbox/site-packages` 에 설치하고 노트북의 `PYTHONPATH` 에 넣음. 설치 기록은 `.sandbox/pip-install.log` |
+| `workload.packages.pip[]` · `upgrade_pip` · `index_url` | pip 패키지 | Pod 가 시작할 때 데이터 디스크의 `.sandbox/site-packages` 에 설치하고 노트북의 `PYTHONPATH` 에 넣음. 설치 기록은 `.sandbox/pip-install.log`. `index_url` 이 없으면 플랫폼 PyPI 저장소(`PIP_REPOSITORY`, 1차 5-6)를 씀. 설치 결과는 `GET /requests/<번호>` 의 `packages` · `warnings` 와 `GET /tasks/<과제>/resources` 의 `pods[].packages` 로 나옴 |
 | `workload.schedule.start` · `stop` · `days[]` · `timezone` | 자동 시작 · 종료 시각 | 포탈의 예약 실행기가 읽어 `SCALE` 요청을 냄 |
 | `workload.schedule.exempt_until` · `exempt_reason` | 자동 종료 예외 | 이 날짜까지 자동 종료와 "전체 종료" 대상에서 빠짐 |
 | `workload.pods[]` | Pod 여러 개 | Pod 마다 Deployment `jupyter-<pod>` · Service `jupyter-<pod>` · 디스크 `data-<pod>` · 백엔드 `bes-sbx-<과제>-<pod>-<컨테이너>` |
@@ -635,3 +635,4 @@ cd ~/GCP_SBX_Test04
 | 17 | 이미지 빌드가 Private Pool 에서 바탕 이미지를 받고 올리는지 | `IMAGE_BUILD_WORKER_POOL: default` 또는 권한 추가 |
 | 18 | `60-gpu-vm` 이 실제로 VM 을 만드는지 (할당량 · 서브넷 권한 · 과제 서비스 계정 사용) | 1차 5-4 보완 |
 | 19 | `GET /images` · `GET /tasks/<과제>/resources` 가 실제 API 응답을 읽는지 | 응답 필드 이름 수정 |
+| 20 | 과제 Pod 가 Artifact Registry PyPI 원격 저장소에서 토큰으로 설치하는지 (1차 5-6) | `index_url` 로 다른 저장소 지정 |

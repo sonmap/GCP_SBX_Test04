@@ -115,6 +115,26 @@ def all_containers(workload: dict) -> list[dict]:
     return [item for pod in pods_of(workload) for item in pod["containers"]]
 
 
+def pip_repository_index_url() -> str:
+    """Simple index of the platform's Artifact Registry PyPI repository, if any.
+    PIP_REPOSITORY = projects/<project>/locations/<location>/repositories/<repository>."""
+    repository = os.environ.get("PIP_REPOSITORY", "")
+    if not repository:
+        return ""
+    match = re.fullmatch(r"projects/([a-z0-9-]+)/locations/([a-z0-9-]+)/repositories/([a-z0-9-]+)", repository)
+    if not match:
+        raise ValueError("PIP_REPOSITORY must be projects/<project>/locations/<location>/repositories/<repository>")
+    project, location, name = match.groups()
+    return f"https://{location}-python.pkg.dev/{project}/{name}/simple/"
+
+
+def pip_index_url(packages: dict) -> str:
+    """The request's index_url, else the platform repository (only when there is something to install)."""
+    if packages.get("index_url"):
+        return packages["index_url"]
+    return pip_repository_index_url() if pip_requirements(packages) else ""
+
+
 def pip_requirements(packages: dict) -> list[str]:
     """Lines of the requirements file installed when the Pod starts."""
     lines = list(packages.get("pip", []))
@@ -193,14 +213,15 @@ def workload_variables(payload: dict) -> dict:
         **_storage_variables(single["storage"]),
         "containers": _container_variables(single["containers"]),
         "pip_packages": pip_requirements(single["packages"]),
-        "pip_index_url": single["packages"].get("index_url", ""),
+        "pip_index_url": pip_index_url(single["packages"]),
+        "pip_repository": os.environ.get("PIP_REPOSITORY", ""),
         "pods": [
             {
                 "name": pod["name"], "running": pod["running"], "cpu": pod["cpu"],
                 "memory_gib": pod["memory_gib"], **_storage_variables(pod["storage"]),
                 "containers": _container_variables(pod["containers"]),
                 "pip_packages": pip_requirements(pod["packages"]),
-                "pip_index_url": pod["packages"].get("index_url", ""),
+                "pip_index_url": pip_index_url(pod["packages"]),
             }
             for pod in (pods if multi else [])
         ],
@@ -953,6 +974,17 @@ def request_status(request_id: str) -> tuple[dict, int]:
             result["error"] = {"step": "build-image", "stage": "", "message": f"build {build_status.lower()}"}
         return result, 200
     result["stages"] = stage_states(payload)
+    postdeploy = bucket.get_blob(f"{prefix}/postdeploy.json")
+    if postdeploy is not None:
+        # The infrastructure is in place; a failed package install is a warning.
+        packages = json.loads(postdeploy.download_as_bytes()).get("packages", [])
+        result["packages"] = packages
+        warnings = [
+            f"pip install failed in {item['pod'] or 'jupyter'}: {item.get('message') or 'see .sandbox/pip-install.log'}"
+            for item in packages if item.get("ok") is False
+        ]
+        if warnings:
+            result["warnings"] = warnings
     if result["status"] == "FAILED":
         failed_step = next((step["id"] for step in steps if step["status"] not in ("SUCCESS", "QUEUED")), "")
         failed_stage = next((item["stage"] for item in result["stages"] if item["state"] == "FAILED"), "")
@@ -1360,12 +1392,23 @@ def task_resources(document: dict) -> dict:
     pods = []
     for item in response.json().get("items", []):
         requests_ = [container.get("resources", {}).get("requests", {}) for container in item["spec"]["containers"]]
+        package_status = next((status for status in item["status"].get("initContainerStatuses", [])
+                               if status.get("name") == "pip-packages"), None)
+        packages = None
+        if package_status is not None:
+            terminated = package_status.get("state", {}).get("terminated") or {}
+            lines = (terminated.get("message") or "").strip().splitlines()
+            if lines and lines[0].startswith("exit=") and lines[0][5:].lstrip("-").isdigit():
+                packages = {"ok": lines[0] == "exit=0", "exit_code": int(lines[0][5:]), "message": "\n".join(lines[1:])}
+            else:
+                packages = {"ok": None, "exit_code": None, "message": "installing" if not terminated else ""}
         pods.append({
             "name": item["metadata"]["name"],
             "pod": item["metadata"].get("labels", {}).get("sandbox/pod", ""),
             "phase": item["status"].get("phase", ""),
             "started": item["status"].get("startTime", ""),
             "node": item["spec"].get("nodeName", ""),
+            "packages": packages,
             "cpu": round(sum(_quantity(r.get("cpu", "0"), {"m": 0.001}) for r in requests_), 3),
             "memory_gib": round(sum(
                 _quantity(r.get("memory", "0"), {"Gi": 1, "Mi": 1 / 1024, "Ki": 1 / 1024 ** 2}) for r in requests_), 3),

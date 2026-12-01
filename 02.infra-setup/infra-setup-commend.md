@@ -3717,6 +3717,7 @@ Test04 에서 추가된 기능에 필요한 권한입니다. 3장·4장까지 �
 | 5-2 | `sbx-manager` | 번들 버킷 `roles/storage.objectUser` | 과제 문서(`tasks/<과제>/applied-request.json`) 갱신, 직접 적용 결과 저장 |
 | 5-3 | `sbx-manager` | Artifact Registry `roles/artifactregistry.reader` | 이미지 목록 조회(`GET /images`) |
 | 5-4 | `sbx-manager` · `tf-manager` | Compute 권한, 서브넷 사용 권한 | GPU VM 생성·시작·종료 |
+| 5-6 | `tf-manager` | PyPI 원격 저장소 `roles/artifactregistry.admin` | 과제 Pod 의 pip 패키지 설치 (인터넷 없이) |
 
 ### 5-1. Provisioner 의 GKE 권한 — 시작·종료 직접 적용
 
@@ -3801,6 +3802,52 @@ gcloud compute networks subnets add-iam-policy-binding "${GPU_VM_SUBNET}" --proj
 ```
 
 VM 은 과제 서비스 계정(`identity.jupyter_gsa.email`)으로 실행됩니다. 이 계정은 과제 프로젝트에 있고 VM 은 GKE 프로젝트에 만들어지므로, `tf-manager` 에게 그 계정의 `roles/iam.serviceAccountUser` 가 있어야 하고 조직 정책이 프로젝트 간 서비스 계정 사용을 막지 않아야 합니다.
+
+### 5-6. pip 패키지 저장소 (Artifact Registry PyPI 원격 저장소)
+
+GKE 의 과제 Pod 는 인터넷(pypi.org)에 나가지 못함. 대신 Google 이 pypi.org 를 대신 받아 주는 Artifact Registry 원격 저장소를 만들고, Pod 는 Private Google Access 경로로 이 저장소에서 설치함.
+
+| 항목 | 값 |
+|---|---|
+| 저장소 | `ar-sbxtest01-pypi` (프로젝트 `gcp-prod-edp-edge-509423`, `asia-northeast3`) |
+| 설치 주소 | `https://asia-northeast3-python.pkg.dev/gcp-prod-edp-edge-509423/ar-sbxtest01-pypi/simple/` |
+| 읽기 권한 | 과제마다 `50-workload` 가 과제 서비스 계정에 `roles/artifactregistry.reader` 를 부여 |
+| 인증 | 설치용 컨테이너가 과제 서비스 계정 토큰을 받아 pip 에 넘김 |
+| 설정 | `provisioner-env.yaml` 의 `PIP_REPOSITORY` (이미 들어 있음, 릴리스 게시로 반영) |
+
+```bash
+# 실행 위치: infra-son01 또는 Cloud Shell | 대상: gcp-prod-edp-edge-509423 | 실행 계정: admin@sonmap.net
+export AR_PROJECT="gcp-prod-edp-edge-509423"
+export REGION="asia-northeast3"
+export VPC_ADMIN_ACCOUNT="admin@sonmap.net"
+export TF_MANAGER="tf-manager@gcp-sbx-gke01.iam.gserviceaccount.com"
+export PIP_REPO="ar-sbxtest01-pypi"
+gcloud artifacts repositories create "${PIP_REPO}" --project="${AR_PROJECT}" --location="${REGION}" \
+  --repository-format=python --mode=remote-repository --remote-python-repo=PYPI \
+  --description="PyPI proxy for Sandbox task Pods" --account="${VPC_ADMIN_ACCOUNT}"
+# tf-manager 가 과제마다 읽기 권한을 붙일 수 있게 함 (이 저장소에만)
+gcloud artifacts repositories add-iam-policy-binding "${PIP_REPO}" --project="${AR_PROJECT}" --location="${REGION}" \
+  --member="serviceAccount:${TF_MANAGER}" --role=roles/artifactregistry.admin --account="${VPC_ADMIN_ACCOUNT}" \
+  --format="value(etag)"
+```
+
+확인함.
+
+```bash
+# 실행 위치: infra-son01 또는 Cloud Shell | 대상: gcp-prod-edp-edge-509423 (읽기 전용) | 실행 계정: admin@sonmap.net
+export AR_PROJECT="gcp-prod-edp-edge-509423"
+export REGION="asia-northeast3"
+export VPC_ADMIN_ACCOUNT="admin@sonmap.net"
+export PIP_REPO="ar-sbxtest01-pypi"
+gcloud artifacts repositories describe "${PIP_REPO}" --project="${AR_PROJECT}" --location="${REGION}" \
+  --account="${VPC_ADMIN_ACCOUNT}" --format="value(format,mode)"
+```
+
+| 정상 출력 | 실패 시 |
+|---|---|
+| `PYTHON  REMOTE_REPOSITORY` | `already exists` 는 이미 만든 것이므로 그대로 진행 |
+
+> 운영(폐쇄망)에서 Artifact Registry 원격 저장소가 pypi.org 를 받는 것도 허용되지 않으면, 사내 PyPI 미러 주소를 요청 JSON 의 `workload.packages.index_url` 에 넣거나 `PIP_REPOSITORY` 를 비움. 같은 설치 기능이 그 주소를 씀.
 
 ### 5-5. 포탈 설치
 

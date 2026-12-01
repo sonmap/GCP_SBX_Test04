@@ -33,16 +33,44 @@ locals {
   pip_script = <<-EOT
     target="${local.pip_target}"
     log="${var.data_mount_path}/.sandbox/pip-install.log"
+    out=/tmp/pip-install.out
     mkdir -p "$target"
+    # Artifact Registry needs a token: take the one of the task's service account
+    # (Workload Identity) from the metadata server. pip masks it in its output.
+    case "$${PIP_INDEX_URL:-}" in
+      https://*-python.pkg.dev/*)
+        token="$(python3 -c 'import json,urllib.request as u; r=u.Request("http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token",headers={"Metadata-Flavor":"Google"}); print(json.load(u.urlopen(r,timeout=10))["access_token"])' 2>>"$out")"
+        [ -n "$token" ] && export PIP_INDEX_URL="https://oauth2accesstoken:$token@$${PIP_INDEX_URL#https://}"
+        ;;
+    esac
+    python3 -m pip install --upgrade --no-warn-script-location --target "$target" -r /etc/sandbox/pip/requirements.txt >> "$out" 2>&1
+    code=$?
     {
       echo "== $(date -u +%Y-%m-%dT%H:%M:%SZ) request ${var.request_id}"
-      python3 -m pip install --upgrade --no-warn-script-location --target "$target" -r /etc/sandbox/pip/requirements.txt
-      echo "pip exit code: $?"
-    } >> "$log" 2>&1
+      cat "$out"
+      echo "pip exit code: $code"
+    } >> "$log"
+    # The result goes to the Pod status (termination message) for the platform to report.
+    { echo "exit=$code"; grep -E "^(ERROR|Successfully installed)" "$out" | tail -n 5; } | head -c 3500 > /dev/termination-log
     chmod -R a+rX "${var.data_mount_path}/.sandbox"
     # A failed install must not keep the notebook from starting; the log tells why.
     exit 0
   EOT
+}
+
+# The task's service account may read the platform PyPI repository (Artifact
+# Registry), so Pods install packages without internet access.
+locals {
+  pip_repository = var.pip_repository == "" ? null : regex("^projects/([^/]+)/locations/([^/]+)/repositories/([^/]+)$", var.pip_repository)
+}
+
+resource "google_artifact_registry_repository_iam_member" "pip" {
+  count      = local.pip_repository == null ? 0 : 1
+  project    = local.pip_repository[0]
+  location   = local.pip_repository[1]
+  repository = local.pip_repository[2]
+  role       = "roles/artifactregistry.reader"
+  member     = "serviceAccount:${var.jupyter_gsa_email}"
 }
 
 # Resource addresses of the single Pod gained an index when pods mode was added.

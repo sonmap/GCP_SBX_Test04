@@ -40,6 +40,10 @@ for item in r.get("stages", []):
     print("  stage  : {:12} {}".format(item["stage"], item["state"]))
 for url in r.get("urls", []):
     print("  url    : " + url)
+for item in r.get("packages", []):
+    print("  pip    : {} {}".format(item.get("pod") or "jupyter", "OK" if item.get("ok") else "FAILED"))
+for warning in r.get("warnings", []):
+    print("  warning: " + warning.replace("\n", " / "))
 image = r.get("image")
 if isinstance(image, dict):
     print("  image  : {}".format(image.get("uri") or image.get("name")))

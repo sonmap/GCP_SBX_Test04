@@ -40,6 +40,10 @@ WI_IMPERSONATE_SA: ""
 # true = running·schedule 만 바뀐 UPDATE 와 SCALE 을 Cloud Build 없이 GKE 에 바로 적용.
 # sbx-manager 에 GKE 권한(1차 3-25)과 GKE_ENDPOINT_MODE=dns 가 필요하다.
 DIRECT_RUNTIME_UPDATES: "true"
+# --- pip 패키지 저장소 (workload.packages) -------------------------------------
+# Artifact Registry PyPI 원격 저장소. index_url 이 없는 요청은 이 저장소에서 설치한다.
+# 과제 서비스 계정에 읽기 권한을 준다 (50-workload). 비우면 이미지 기본값(pypi.org).
+PIP_REPOSITORY: projects/gcp-prod-edp-edge-509423/locations/asia-northeast3/repositories/ar-sbxtest01-pypi
 # --- 이미지 빌드 (action=BUILD_IMAGE) -----------------------------------------
 # 새 이미지를 올릴 저장소와 이름 접두사. 비우면 이미지 빌드 요청을 거절한다.
 IMAGE_BUILD_REPO: asia-northeast3-docker.pkg.dev/gcp-prod-edp-edge-509423/ar-sbxtest01-platform
