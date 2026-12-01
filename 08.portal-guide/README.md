@@ -7,6 +7,7 @@
 | 문서 · 파일 | 내용 |
 |---|---|
 | 이 문서 | 역할 분담, 연동 방법, 기능별 개발 방법, 개발 수준 |
+| [`openapi.json`](openapi.json) | API 명세 (OpenAPI 3.1). Swagger UI · Postman 으로 가져와 사용. 시험 포탈 `/api-docs` 화면과 같은 내용 |
 | [`portal_client.py`](portal_client.py) | 연동 참조 코드 (Python). 다른 언어로 옮길 때 기준 |
 | [`../03.sandbox_deploy/03.1.request/sandbox-request.schema.json`](../03.sandbox_deploy/03.1.request/sandbox-request.schema.json) | 과제 문서 JSON 규격 (JSON Schema) |
 | [`../03.sandbox_deploy/03.1.request/bulk-scale.schema.json`](../03.sandbox_deploy/03.1.request/bulk-scale.schema.json) | 일괄 시작 · 종료 JSON 규격 |

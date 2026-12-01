@@ -1,0 +1,212 @@
+{% extends "base.html" %}
+{% block content %}
+<style>
+  .api-layout { display:grid; grid-template-columns:220px 1fr; gap:18px; align-items:start; }
+  .api-layout > div { min-width:0; }
+  .api-layout td, .api-layout th { white-space:normal; word-break:break-word; }
+  .api-layout td.path, .api-layout td.code, .api-layout td.nw, .api-layout th { white-space:nowrap; word-break:normal; }
+  .api-layout pre { white-space:pre-wrap; word-break:break-all; }
+  .api-nav { position:sticky; top:12px; background:#fff; border:1px solid var(--line); border-radius:8px; padding:12px; font-size:14px; }
+  .api-nav a { display:block; padding:3px 0; color:var(--ink); text-decoration:none; }
+  .api-nav a:hover { color:var(--accent); }
+  .api-nav .group { margin-top:10px; font-weight:600; color:var(--muted); font-size:12px; }
+  .method { display:inline-block; min-width:52px; text-align:center; padding:2px 8px; border-radius:5px; font:600 12px Consolas,monospace; color:#fff; }
+  .method.GET { background:#1c7c3c; } .method.POST { background:#1a56b0; }
+  .endpoint { font:600 15px Consolas,monospace; }
+  .op h2 { margin-top:0; display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+  .desc { white-space:pre-line; }
+  details { margin:8px 0; }
+  details > summary { cursor:pointer; font-weight:600; }
+  td.path { font-family:Consolas,monospace; font-size:13px; }
+  .code { font:600 13px Consolas,monospace; }
+  .req { color:var(--bad); font-weight:600; }
+  .flow { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:10px; }
+  .flow div { border:1px solid var(--line); border-radius:8px; padding:10px; background:#fafbfc; }
+  .flow b { color:var(--accent); }
+  .try { border-top:1px dashed var(--line); margin-top:10px; padding-top:10px; }
+  .try input { width:220px; display:inline-block; }
+  .try pre { margin-top:8px; }
+  @media (max-width: 860px) { .api-layout { grid-template-columns:1fr; } .api-nav { position:static; } }
+</style>
+
+<h1>API 명세 <span class="muted">· 포탈 개발용 · 규격 2.1</span></h1>
+<div class="row" style="margin:-6px 0 14px">
+  <a class="button" href="{{ url_for('api_docs_openapi') }}">OpenAPI 파일 받기 (JSON)</a>
+  <span class="muted">Swagger UI · Postman 으로 가져와 쓸 수 있음 · 같은 파일이 저장소 <code>08.portal-guide/openapi.json</code> 에 있음</span>
+</div>
+
+<div class="api-layout">
+<nav class="api-nav">
+  <a href="#overview">처리 순서</a>
+  <a href="#auth">인증 · 연결 값</a>
+  <a href="#upload">① 업로드</a>
+  <div class="group">API</div>
+  {% for op in operations %}<a href="#{{ op.id }}"><span class="code">{{ op.method }}</span> {{ op.path }}</a>{% endfor %}
+  <div class="group">요청 JSON 규격</div>
+  {% for s in schemas %}<a href="#schema-{{ s.name }}">{{ s.title }}</a>{% endfor %}
+  <div class="group">기타</div>
+  <a href="#status">상태 값</a>
+</nav>
+
+<div>
+<section class="card" id="overview">
+  <h2>처리 순서</h2>
+  <div class="flow">
+    <div><b>① 업로드</b><br>요청 JSON 을 GCS 요청 버킷에 올림<br><span class="muted">덮어쓰기 금지 (ifGenerationMatch=0)</span></div>
+    <div><b>② POST /provision</b><br><code>{"request_id": "…"}</code><br><span class="muted">200 바로 적용 · 202 배포 접수 · 400 거절</span></div>
+    <div><b>③ GET /requests/{id}</b><br>202 를 받은 요청만 30 ~ 60초마다 조회<br><span class="muted">SUCCEEDED · FAILED · PARTIAL 이면 종료</span></div>
+  </div>
+  <p class="muted">포탈 담당: 화면 · 권한 · 승인 · 요청번호 발급 · 요청 JSON 작성 · 결과 표시 / 플랫폼 담당: JSON 을 받아 인프라 생성 · 변경 후 결과 반환</p>
+  <table>
+    <tr><th>하고 싶은 일</th><th>action</th><th>요청 JSON</th><th>②의 응답</th></tr>
+    <tr><td>과제 신규 생성</td><td>CREATE</td><td>과제 문서</td><td>202 → ③ 조회</td></tr>
+    <tr><td>자원 · 이미지 · pip · 과제원 변경</td><td>UPDATE</td><td>현재 과제 문서를 고쳐서</td><td>202 → ③ 조회</td></tr>
+    <tr><td>종료 · 시작 · 일정 변경</td><td>UPDATE</td><td>현재 과제 문서의 running · schedule 만 바꿔서</td><td>200 (바로 적용)</td></tr>
+    <tr><td>여러 과제 일괄 종료 · 시작</td><td>SCALE</td><td>일괄 요청</td><td>200 (바로 적용)</td></tr>
+    <tr><td>새 이미지 만들기</td><td>BUILD_IMAGE</td><td>이미지 요청</td><td>202 → ③ 조회</td></tr>
+  </table>
+</section>
+
+<section class="card" id="auth">
+  <h2>인증 · 연결 값</h2>
+  <table>
+    <tr><th>항목</th><th>값</th></tr>
+    <tr><td>Provisioner 주소</td><td class="wrap"><code>{{ server_url }}</code> <span class="muted">(Cloud Run, 내부 전용)</span></td></tr>
+    <tr><td>인증</td><td class="wrap"><code>Authorization: Bearer &lt;ID 토큰&gt;</code> · audience = Provisioner 주소 · 토큰 유효 1시간</td></tr>
+    <tr><td>호출 계정</td><td class="wrap"><code>{{ caller }}</code> <span class="muted">(roles/run.invoker)</span></td></tr>
+    <tr><td>요청 버킷</td><td class="wrap"><code>gs://{{ request_bucket }}</code> <span class="muted">(호출 계정에 객체 생성 권한)</span></td></tr>
+    <tr><td>본문 형식</td><td>UTF-8 JSON · <code>Content-Type: application/json</code></td></tr>
+  </table>
+  <details><summary>ID 토큰 받기 예 (Python · gcloud)</summary>
+<pre># 서비스 계정 키 없이, 포탈 서버의 계정이 호출 계정을 가장
+gcloud auth print-identity-token --impersonate-service-account={{ caller }} --audiences={{ server_url }}
+
+# Python (google-auth) · 포탈 서버가 그 서비스 계정으로 실행될 때
+import google.auth.transport.requests, google.oauth2.id_token
+token = google.oauth2.id_token.fetch_id_token(google.auth.transport.requests.Request(), "{{ server_url }}")</pre>
+  </details>
+</section>
+
+<section class="card" id="upload">
+  <h2>① 업로드 (GCS)</h2>
+  <table>
+    <tr><th>항목</th><th>값</th></tr>
+    <tr><td>경로</td><td class="wrap"><code>gs://{{ request_bucket }}/approved/&lt;request_id&gt;/request.json</code></td></tr>
+    <tr><td>조건</td><td><code>ifGenerationMatch=0</code> · 이미 있으면 실패 (같은 번호 재사용 방지)</td></tr>
+    <tr><td>본문</td><td>아래 "요청 JSON 규격" 중 하나</td></tr>
+    <tr><td>request_id</td><td><code>^REQ-[A-Z0-9-]{6,64}$</code> · 한 번 쓴 번호는 재사용 불가 · 실패해도 새 번호로 재신청</td></tr>
+  </table>
+<pre>gcloud storage cp --if-generation-match=0 request.json gs://{{ request_bucket }}/approved/REQ-TASK01-20261201093000/request.json
+
+# Python (google-cloud-storage)
+bucket.blob(f"approved/{request_id}/request.json").upload_from_string(
+    body, content_type="application/json", if_generation_match=0)</pre>
+</section>
+
+{% for op in operations %}
+<section class="card op" id="{{ op.id }}">
+  <h2><span class="method {{ op.method }}">{{ op.method }}</span><span class="endpoint">{{ op.path }}</span><span>{{ op.summary }}</span></h2>
+  <div class="desc">{{ op.description }}</div>
+
+  {% if op.params %}
+  <h3>경로 변수</h3>
+  <table><tr><th>이름</th><th>설명</th><th>예</th></tr>
+  {% for name, where, text, example in op.params %}<tr><td class="path">{{ name }}</td><td>{{ text }}</td><td class="path">{{ example }}</td></tr>{% endfor %}
+  </table>
+  {% endif %}
+
+  {% if op.body_rows %}
+  <h3>요청 본문</h3>
+  <table><tr><th>필드</th><th>형식</th><th>필수</th><th>설명</th></tr>
+  {% for r in op.body_rows %}<tr><td class="path">{{ r.path }}</td><td>{{ r.type }}{% if r.rule %} <span class="muted">{{ r.rule }}</span>{% endif %}</td>
+    <td class="nw">{% if r.required %}<span class="req">필수</span>{% endif %}</td><td class="wrap">{{ r.description }}</td></tr>{% endfor %}
+  </table>
+  <pre>{{ op.body_example_json }}</pre>
+  {% endif %}
+
+  <h3>응답</h3>
+  <table><tr><th>코드</th><th>의미 · 포탈 처리</th></tr>
+  {% for r in op.response_rows %}<tr><td class="code">{{ r.code }}</td><td class="wrap">{{ r.text }}</td></tr>{% endfor %}
+  </table>
+  {% for r in op.response_rows if r.json %}
+  <details{% if loop.first %} open{% endif %}><summary>{{ r.code }} 응답 예</summary><pre>{{ r.json }}</pre></details>
+  {% endfor %}
+
+  {% if op.status_table %}
+  <p class="muted">status 값과 화면 처리는 <a href="#status">상태 값</a> 참고.</p>
+  {% endif %}
+
+  {% if op.try and user.role == 'admin' %}
+  <form class="try" data-operation="{{ op.id }}">
+    <b>실행해 보기</b> <span class="muted">(운영자 · 읽기 전용 · 실제 플랫폼에 호출)</span><br>
+    {% if '{task}' in op.path %}<input type="text" name="task" placeholder="과제 이름 예: task01">{% endif %}
+    {% if '{request_id}' in op.path %}<input type="text" name="request_id" placeholder="REQ-…">{% endif %}
+    <button type="submit" class="plain">GET 실행</button>
+    <pre hidden></pre>
+  </form>
+  {% endif %}
+</section>
+{% endfor %}
+
+{% for s in schemas %}
+<section class="card" id="schema-{{ s.name }}">
+  <h2>요청 JSON 규격 · {{ s.title }}</h2>
+  <p>{{ s.summary }} <span class="muted">원본: <code>03.sandbox_deploy/03.1.request/{{ s.file }}</code> (Provisioner 가 이 파일로 검사)</span></p>
+  {% if s.conditions %}<p class="muted">조건: {{ s.conditions | join(' · ') }}</p>{% endif %}
+  <div class="scroll">
+  <table><tr><th>필드</th><th>형식</th><th>필수</th><th>규칙</th><th>설명</th></tr>
+  {% for r in s.rows %}<tr><td class="path" style="padding-left:{{ 9 + r.depth * 14 }}px">{{ r.path }}</td><td class="nw">{{ r.type }}</td>
+    <td class="nw">{% if r.required %}<span class="req">필수</span>{% endif %}</td><td class="wrap muted">{{ r.rule }}</td><td class="wrap">{{ r.description }}</td></tr>{% endfor %}
+  </table>
+  </div>
+  {% for e in s.examples %}
+  <details><summary>예: {{ e.label }} <span class="muted">({{ e.file }})</span></summary><pre>{{ e.json }}</pre></details>
+  {% endfor %}
+</section>
+{% endfor %}
+
+<section class="card" id="status">
+  <h2>상태 값 (GET /requests/{request_id} 의 status)</h2>
+  <table>
+    <tr><th>status</th><th>화면 표시</th><th>포탈 다음 동작</th></tr>
+    <tr><td class="code">UPLOADED</td><td>접수 대기</td><td>② 호출이 안 되었거나 400 거절됨</td></tr>
+    <tr><td class="code">ACCEPTED · QUEUED</td><td>대기 중</td><td>계속 조회 (배포는 한 번에 1건, 나머지 대기)</td></tr>
+    <tr><td class="code">RUNNING</td><td>진행 중 (stages 로 단계 표시)</td><td>계속 조회</td></tr>
+    <tr><td class="code">SUCCEEDED</td><td>완료 · urls 안내 · warnings 있으면 경고</td><td>조회 종료</td></tr>
+    <tr><td class="code">FAILED</td><td>실패 · error.message 표시</td><td>조회 종료 · 원인 수정 후 새 번호로 재신청</td></tr>
+    <tr><td class="code">PARTIAL</td><td>일부 실패 (SCALE)</td><td>tasks[] 의 과제별 result 표시</td></tr>
+    <tr><td class="code">NOT_FOUND</td><td>—</td><td>요청번호 확인 (HTTP 404)</td></tr>
+  </table>
+  <table style="margin-top:12px">
+    <tr><th>처리 시간 (시험 환경)</th><th>값</th></tr>
+    <tr><td>종료 · 시작 · 일정 · 일괄</td><td>수 초 (200 바로 적용)</td></tr>
+    <tr><td>자원 변경 · pip</td><td>10 ~ 15분</td></tr>
+    <tr><td>이미지 생성</td><td>4 ~ 15분</td></tr>
+    <tr><td>신규 생성</td><td>20 ~ 30분</td></tr>
+  </table>
+</section>
+</div>
+</div>
+
+{% if user.role == 'admin' %}
+<script>
+document.querySelectorAll("form.try").forEach(function (form) {
+  form.addEventListener("submit", function (event) {
+    event.preventDefault();
+    var output = form.querySelector("pre");
+    var data = new FormData(form);
+    data.append("operation", form.dataset.operation);
+    data.append("csrf", "{{ csrf }}");
+    output.hidden = false;
+    output.textContent = "호출 중…";
+    fetch("{{ url_for('api_docs_try') }}", {method: "POST", body: data, credentials: "same-origin"})
+      .then(function (response) { return response.json(); })
+      .then(function (result) {
+        output.textContent = "GET " + (result.path || "") + "  →  HTTP " + result.code + "\n\n" + JSON.stringify(result.body, null, 2);
+      })
+      .catch(function (error) { output.textContent = "오류: " + error; });
+  });
+});
+</script>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,1536 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Sandbox Provisioner API",
+    "version": "2.1",
+    "description": "포탈이 플랫폼에 요청하고 결과를 받는 API. 처리 순서: ① 요청 JSON 을 GCS gs://<요청 버킷>/approved/<request_id>/request.json 에 업로드 (ifGenerationMatch=0) → ② POST /provision → ③ GET /requests/{request_id}. 요청 JSON 규격은 components/schemas 의 TaskDocument · BulkScale · ImageBuild."
+  },
+  "servers": [
+    {
+      "url": "https://<Provisioner 주소>",
+      "description": "Cloud Run run-sbxtest01-provisioner (내부 전용)"
+    }
+  ],
+  "tags": [
+    {
+      "name": "요청 처리"
+    },
+    {
+      "name": "조회"
+    }
+  ],
+  "paths": {
+    "/provision": {
+      "post": {
+        "operationId": "provision",
+        "tags": [
+          "요청 처리"
+        ],
+        "summary": "② 처리 요청 (모든 신청 · 변경)",
+        "description": "① 요청 JSON 을 `gs://<요청 버킷>/approved/<request_id>/request.json` 에 업로드(ifGenerationMatch=0)한 뒤 호출. JSON 의 action 에 따라 처리 방식이 정해짐.\n- 시작 · 종료 · 일정만 바뀐 UPDATE, SCALE → 바로 적용, 200\n- CREATE, 그 밖의 UPDATE, BUILD_IMAGE → 배포 접수, 202 → ③ GET /requests/{request_id} 로 조회\n- 같은 request_id 재호출은 안전 (duplicate=true, 다시 실행되지 않음)",
+        "security": [
+          {
+            "idToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "바로 적용됨 (종료 · 시작 · 일정 · SCALE)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                },
+                "example": {
+                  "request_id": "REQ-SCALE-20261201061530",
+                  "action": "SCALE",
+                  "running": false,
+                  "status": "SUCCEEDED",
+                  "mode": "direct",
+                  "applied_at": "2026-12-01T06:15:33Z",
+                  "tasks": [
+                    {
+                      "task": "task01",
+                      "result": "OK"
+                    }
+                  ],
+                  "counts": {
+                    "ok": 1,
+                    "failed": 0,
+                    "other": 0
+                  },
+                  "status_path": "/requests/REQ-SCALE-20261201061530"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "배포 접수 (CREATE · UPDATE · BUILD_IMAGE)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                },
+                "example": {
+                  "request_id": "REQ-IMG-20261201063449",
+                  "status": "ACCEPTED",
+                  "duplicate": false,
+                  "operation": "operations/build/gcp-sbx-gke01/OWUy…",
+                  "image": "asia-northeast3-docker.pkg.dev/…/ar-sbxtest01-platform/sbx-user-jupyter-ml:v1",
+                  "status_path": "/requests/REQ-IMG-20261201063449"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "거절. 아무것도 만들어지지 않음. error 를 화면에 표시하고 새 request_id 로 재신청",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "example": {
+                  "error": "document_version must be greater than 11; reload the task document and apply the change again",
+                  "request_id": "REQ-TASK01-…"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "ID 토큰 없음 · 만료 (audience = Provisioner 주소)"
+          },
+          "403": {
+            "description": "호출 계정에 roles/run.invoker 없음"
+          },
+          "500": {
+            "description": "플랫폼 오류. 같은 request_id 로 다시 호출해도 안전. detail 을 플랫폼 담당에게 전달",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "example": {
+                  "error": "internal provisioning error",
+                  "request_id": "REQ-…",
+                  "detail": "InvalidArgument: …"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "request_id"
+                ],
+                "properties": {
+                  "request_id": {
+                    "type": "string",
+                    "pattern": "^REQ-[A-Z0-9-]{6,64}$",
+                    "description": "업로드한 JSON 의 request_id"
+                  },
+                  "approved_json_uri": {
+                    "type": "string",
+                    "description": "생략 가능. gs://<요청 버킷>/approved/<request_id>/request.json"
+                  },
+                  "generation": {
+                    "type": "string",
+                    "description": "생략 가능. 업로드 응답의 generation (다른 내용으로 바뀌지 않았는지 확인)"
+                  },
+                  "sha256": {
+                    "type": "string",
+                    "description": "생략 가능. 업로드한 파일의 SHA-256 (hex)"
+                  }
+                }
+              },
+              "example": {
+                "request_id": "REQ-TASK01-20261201093000"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/requests/{request_id}": {
+      "get": {
+        "operationId": "request-status",
+        "tags": [
+          "요청 처리"
+        ],
+        "summary": "③ 결과 조회",
+        "description": "202 를 받은 요청은 30 ~ 60초마다 조회. status 가 SUCCEEDED · FAILED · PARTIAL 이면 조회 종료.\n- 인프라는 성공했지만 pip 설치가 실패하면 status=SUCCEEDED 와 warnings[] → 경고로 표시\n- FAILED 이면 error.message 표시",
+        "security": [
+          {
+            "idToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "현재 상태",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                },
+                "example": {
+                  "request_id": "REQ-TASK01-20261201093000",
+                  "status": "SUCCEEDED",
+                  "action": "UPDATE",
+                  "task": "task01",
+                  "origin": "NEW",
+                  "project_id": "gcp-sbx-edp-task01",
+                  "group_email": "pgrp-gcp-dev-task01@sonmap.net",
+                  "namespace": "sbx-general-task01",
+                  "running": true,
+                  "compute": "gke",
+                  "urls": [
+                    "https://sbx.sonmap.net/general/task01/"
+                  ],
+                  "build": {
+                    "id": "9e236854-…",
+                    "status": "SUCCESS",
+                    "log_url": "https://console.cloud.google.com/…",
+                    "steps": [
+                      {
+                        "id": "terraform",
+                        "status": "SUCCESS"
+                      },
+                      {
+                        "id": "alb",
+                        "status": "SUCCESS"
+                      }
+                    ]
+                  },
+                  "stages": [
+                    {
+                      "stage": "workload",
+                      "deployment": "sbxtest01-task01-…-50-workload",
+                      "state": "ACTIVE"
+                    }
+                  ],
+                  "packages": [
+                    {
+                      "pod": "",
+                      "ok": true,
+                      "exit_code": 0,
+                      "message": "Successfully installed tabulate-0.9.0"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "요청번호 없음",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "example": {
+                  "request_id": "REQ-…",
+                  "status": "NOT_FOUND"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "request_id",
+            "in": "path",
+            "required": true,
+            "description": "요청번호",
+            "schema": {
+              "type": "string"
+            },
+            "example": "REQ-TASK01-20261201093000"
+          }
+        ]
+      }
+    },
+    "/tasks": {
+      "get": {
+        "operationId": "tasks",
+        "tags": [
+          "조회"
+        ],
+        "summary": "과제 목록 (환경 상태)",
+        "description": "적용된 모든 과제의 요약. 포탈 과제 목록 화면 · 예약 실행기가 사용.",
+        "security": [
+          {
+            "idToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "과제 요약 목록",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                },
+                "example": {
+                  "tasks": [
+                    {
+                      "task": "task01",
+                      "action": "UPDATE",
+                      "area": "general",
+                      "display_name": "시험 과제 01",
+                      "project_id": "gcp-sbx-edp-task01",
+                      "namespace": "sbx-general-task01",
+                      "running": true,
+                      "compute": "gke",
+                      "urls": [
+                        "https://sbx.sonmap.net/general/task01/"
+                      ],
+                      "expires_on": "2027-06-30",
+                      "document_version": 11,
+                      "request_id": "REQ-TASK01-…",
+                      "schedule": {
+                        "stop": "20:00",
+                        "timezone": "Asia/Seoul"
+                      },
+                      "pods": [
+                        {
+                          "name": "",
+                          "running": true,
+                          "cpu": 6,
+                          "memory_gib": 48,
+                          "owner": ""
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/tasks/{task}": {
+      "get": {
+        "operationId": "task",
+        "tags": [
+          "조회"
+        ],
+        "summary": "과제 문서 (변경의 출발점)",
+        "description": "현재 적용된 과제 문서 전체. 변경할 때는 document 를 고치고 document_version 을 1 올리고 request_id · approval 을 새로 넣어 action=UPDATE 로 제출.",
+        "security": [
+          {
+            "idToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "문서와 요약",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                },
+                "example": {
+                  "task": "task01",
+                  "document": {
+                    "schema_version": "2.1",
+                    "document_version": 11,
+                    "action": "UPDATE",
+                    "…": "…"
+                  },
+                  "summary": {
+                    "task": "task01",
+                    "running": true,
+                    "…": "…"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "적용된 적 없는 과제",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "example": {
+                  "error": "no applied state for this task",
+                  "task": "task99"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "task",
+            "in": "path",
+            "required": true,
+            "description": "과제 이름",
+            "schema": {
+              "type": "string"
+            },
+            "example": "task01"
+          }
+        ]
+      }
+    },
+    "/tasks/{task}/resources": {
+      "get": {
+        "operationId": "task-resources",
+        "tags": [
+          "조회"
+        ],
+        "summary": "실행 중인 자원 (Pod · VM)",
+        "description": "지금 떠 있는 Pod 와 요청 CPU · 메모리, pip 설치 결과. GPU VM 과제는 VM 상태.",
+        "security": [
+          {
+            "idToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "현재 자원",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                },
+                "example": {
+                  "task": "task01",
+                  "compute": "gke",
+                  "namespace": "sbx-general-task01",
+                  "pods": [
+                    {
+                      "name": "jupyter-7d9c…",
+                      "pod": "",
+                      "phase": "Running",
+                      "started": "2026-12-01T06:16:02Z",
+                      "node": "gk3-…",
+                      "packages": {
+                        "ok": true,
+                        "exit_code": 0,
+                        "message": "…"
+                      },
+                      "cpu": 6.0,
+                      "memory_gib": 48.0
+                    }
+                  ],
+                  "requested": {
+                    "cpu": 6.0,
+                    "memory_gib": 48.0
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "task",
+            "in": "path",
+            "required": true,
+            "description": "과제 이름",
+            "schema": {
+              "type": "string"
+            },
+            "example": "task01"
+          }
+        ]
+      }
+    },
+    "/images": {
+      "get": {
+        "operationId": "images",
+        "tags": [
+          "조회"
+        ],
+        "summary": "이미지 목록",
+        "description": "이미지 저장소의 이미지 (최신순). 바탕 이미지 선택 · 과제 이미지 변경에 uri(digest) 를 그대로 사용.",
+        "security": [
+          {
+            "idToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "이미지 목록",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                },
+                "example": {
+                  "repository": "asia-northeast3-docker.pkg.dev/gcp-prod-edp-edge-509423/ar-sbxtest01-platform",
+                  "images": [
+                    {
+                      "name": "sbx-user-jupyter-ml",
+                      "tags": [
+                        "v1"
+                      ],
+                      "updated": "2026-12-01T06:38:55Z",
+                      "uri": "asia-northeast3-docker.pkg.dev/…/sbx-user-jupyter-ml@sha256:20237a2c…"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/health": {
+      "get": {
+        "operationId": "health",
+        "tags": [
+          "조회"
+        ],
+        "summary": "상태 확인",
+        "description": "연결 · 인증 확인용. (/healthz 는 Cloud Run 예약 경로라 쓰지 않음)",
+        "security": [
+          {
+            "idToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "정상",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                },
+                "example": {
+                  "status": "ok"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "idToken": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "Google ID token",
+        "description": "호출 서비스 계정의 ID 토큰. audience = Provisioner 주소. 계정에 roles/run.invoker 필요."
+      }
+    },
+    "schemas": {
+      "TaskDocument": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": "https://sonmap.net/schemas/sandbox-request-v2.1.schema.json",
+        "title": "Sandbox task request (full state)",
+        "description": "과제 1개 = 문서 1개. 신규는 CREATE, 이후 변경은 현재 문서를 읽어 고친 뒤 UPDATE.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "schema_version",
+          "request_id",
+          "approval",
+          "action",
+          "task",
+          "identity",
+          "project",
+          "data",
+          "workload"
+        ],
+        "properties": {
+          "schema_version": {
+            "enum": [
+              "2.0",
+              "2.1"
+            ]
+          },
+          "request_id": {
+            "type": "string",
+            "pattern": "^REQ-[A-Z0-9-]{6,64}$"
+          },
+          "document_version": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "과제 문서의 버전. 마지막으로 적용된 문서의 값보다 커야 한다(동시 수정 방지). 생략하면 검사하지 않는다."
+          },
+          "requested_by": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$",
+            "description": "포탈에서 요청한 사람. 이력용."
+          },
+          "approval": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "status",
+              "approval_id",
+              "approved_at"
+            ],
+            "properties": {
+              "status": {
+                "const": "APPROVED"
+              },
+              "approval_id": {
+                "type": "string",
+                "minLength": 3,
+                "maxLength": 128
+              },
+              "approved_at": {
+                "type": "string",
+                "format": "date-time"
+              }
+            }
+          },
+          "action": {
+            "enum": [
+              "CREATE",
+              "UPDATE"
+            ],
+            "description": "CREATE=최초 적용, UPDATE=기존 과제의 전체 상태 재적용. 일괄 시작·종료(SCALE)와 이미지 빌드(BUILD_IMAGE)는 별도 문서 규격을 쓴다. 삭제는 지원하지 않는다."
+          },
+          "task": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "display_name",
+              "expires_on",
+              "origin"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{2,19}$"
+              },
+              "display_name": {
+                "type": "string",
+                "minLength": 3,
+                "maxLength": 80
+              },
+              "expires_on": {
+                "type": "string",
+                "format": "date"
+              },
+              "origin": {
+                "enum": [
+                  "NEW",
+                  "MIGRATED"
+                ],
+                "description": "MIGRATED=기존 VM 과제. 그룹·프로젝트·데이터는 건드리지 않고 기존 디스크를 PV 로 붙인다."
+              }
+            }
+          },
+          "identity": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "group_email",
+              "manage_group",
+              "jupyter_gsa"
+            ],
+            "properties": {
+              "group_email": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$"
+              },
+              "manage_group": {
+                "type": "boolean",
+                "description": "true 면 05-group 단계가 그룹·멤버십을 관리한다."
+              },
+              "members": {
+                "type": "array",
+                "maxItems": 50,
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$"
+                }
+              },
+              "group_resource_name": {
+                "type": "string",
+                "pattern": "^groups/[A-Za-z0-9_-]+$"
+              },
+              "membership_resource_names": {
+                "type": "object",
+                "propertyNames": {
+                  "pattern": "^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$"
+                },
+                "additionalProperties": {
+                  "type": "string",
+                  "pattern": "^groups/[A-Za-z0-9_-]+/memberships/[A-Za-z0-9_-]+$"
+                }
+              },
+              "jupyter_gsa": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "email",
+                  "create"
+                ],
+                "properties": {
+                  "email": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9-]{4,28}[a-z0-9]@[a-z][a-z0-9-]{4,28}[a-z0-9]\\.iam\\.gserviceaccount\\.com$",
+                    "description": "Pod 이 Workload Identity 로 사용할 과제 프로젝트의 서비스 계정."
+                  },
+                  "create": {
+                    "type": "boolean",
+                    "description": "true 면 40-data 단계가 생성. 기존 VM SA 재사용은 false."
+                  }
+                }
+              }
+            }
+          },
+          "project": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "manage",
+              "project_id"
+            ],
+            "properties": {
+              "manage": {
+                "type": "boolean",
+                "description": "true 면 10-project · 30-project-iam 단계를 실행."
+              },
+              "create_project": {
+                "type": "boolean",
+                "default": false
+              },
+              "project_id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{4,28}[a-z0-9]$"
+              },
+              "project_name": {
+                "type": "string",
+                "minLength": 3,
+                "maxLength": 30
+              },
+              "folder_id": {
+                "type": "string",
+                "pattern": "^[0-9]+$"
+              },
+              "billing_account": {
+                "type": "string",
+                "pattern": "^[0-9A-F]{6}-[0-9A-F]{6}-[0-9A-F]{6}$"
+              },
+              "org_id": {
+                "type": "string",
+                "pattern": "^[0-9]+$"
+              }
+            },
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "manage": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "manage"
+                  ]
+                },
+                "then": {
+                  "required": [
+                    "create_project",
+                    "project_name"
+                  ]
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "create_project": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "create_project"
+                  ]
+                },
+                "then": {
+                  "required": [
+                    "billing_account"
+                  ],
+                  "properties": {
+                    "manage": {
+                      "const": true
+                    }
+                  },
+                  "oneOf": [
+                    {
+                      "required": [
+                        "folder_id"
+                      ],
+                      "not": {
+                        "required": [
+                          "org_id"
+                        ]
+                      }
+                    },
+                    {
+                      "required": [
+                        "org_id"
+                      ],
+                      "not": {
+                        "required": [
+                          "folder_id"
+                        ]
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          "data": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "manage"
+            ],
+            "properties": {
+              "manage": {
+                "type": "boolean",
+                "description": "true 면 40-data 단계(BQ·GCS·데이터 IAM)를 실행."
+              },
+              "bigquery_dataset": {
+                "type": "string",
+                "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,1023}$"
+              },
+              "gcs_bucket": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]$"
+              },
+              "adopt_existing_resources": {
+                "type": "boolean",
+                "default": false
+              },
+              "datalake_datasets": {
+                "type": "array",
+                "maxItems": 10,
+                "uniqueItems": true,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "project_id",
+                    "dataset_id"
+                  ],
+                  "properties": {
+                    "project_id": {
+                      "type": "string"
+                    },
+                    "dataset_id": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,1023}$"
+                    }
+                  }
+                }
+              }
+            },
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "manage": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "manage"
+                  ]
+                },
+                "then": {
+                  "required": [
+                    "bigquery_dataset",
+                    "gcs_bucket"
+                  ]
+                }
+              }
+            ]
+          },
+          "gke": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "project_id",
+              "cluster_name",
+              "location"
+            ],
+            "properties": {
+              "project_id": {
+                "type": "string"
+              },
+              "cluster_name": {
+                "type": "string"
+              },
+              "location": {
+                "type": "string",
+                "pattern": "^[a-z]+-[a-z]+[0-9]$"
+              }
+            },
+            "description": "플랫폼 클러스터. 생략하면 Provisioner 가 환경 값(SBX_GKE_PROJECT, GKE_CLUSTER_NAME, GCP_REGION)으로 채움."
+          },
+          "workload": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "area",
+              "namespace",
+              "running"
+            ],
+            "properties": {
+              "area": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9]{1,15}$",
+                "description": "영역. 허용값은 ALLOWED_AREAS 환경변수."
+              },
+              "namespace": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{2,62}$"
+              },
+              "running": {
+                "type": "boolean",
+                "description": "false 면 replicas=0 (중지). 디스크는 유지된다."
+              },
+              "cpu": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 64
+              },
+              "memory_gib": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 512
+              },
+              "ephemeral_storage_gib": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 500,
+                "default": 10
+              },
+              "compute_class": {
+                "type": "string",
+                "pattern": "^[A-Za-z][A-Za-z0-9-]{0,62}$",
+                "default": "Balanced"
+              },
+              "gpu": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "type",
+                  "count"
+                ],
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "pattern": "^nvidia-[a-z0-9-]+$"
+                  },
+                  "count": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 8
+                  }
+                }
+              },
+              "hub_config": {
+                "enum": [
+                  "MANAGED",
+                  "IMAGE"
+                ],
+                "default": "MANAGED",
+                "description": "MANAGED=저장소의 jupyterhub_config 템플릿을 마운트. IMAGE=이미지 안의 설정을 그대로 사용."
+              },
+              "storage": {
+                "$ref": "#/$defs/storage"
+              },
+              "containers": {
+                "$ref": "#/$defs/containers"
+              },
+              "compute": {
+                "enum": [
+                  "gke",
+                  "vm"
+                ],
+                "default": "gke",
+                "description": "gke=GKE Pod, vm=Compute Engine VM(GPU 과제). 최초 적용 후 바꿀 수 없다."
+              },
+              "vm": {
+                "$ref": "#/$defs/vm"
+              },
+              "pods": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 20,
+                "items": {
+                  "$ref": "#/$defs/pod"
+                },
+                "description": "Pod 여러 개. containers 와 함께 쓸 수 없다. Pod 는 추가·중지만 되고 삭제는 지원하지 않는다."
+              },
+              "packages": {
+                "$ref": "#/$defs/packages"
+              },
+              "schedule": {
+                "$ref": "#/$defs/schedule"
+              }
+            },
+            "description": "구성 방식은 셋 중 하나: (1) containers+cpu+memory_gib+storage = Pod 1개, (2) pods = Pod 여러 개, (3) compute=vm+vm+gpu+storage = GPU VM."
+          },
+          "source": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "release_id",
+              "archive_uri",
+              "generation",
+              "sha256"
+            ],
+            "properties": {
+              "release_id": {
+                "type": "string",
+                "pattern": "^[a-z0-9-]{3,64}$"
+              },
+              "archive_uri": {
+                "type": "string",
+                "pattern": "^gs://[a-z0-9._-]+/.+\\.zip$"
+              },
+              "generation": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            },
+            "description": "플랫폼 릴리스. 생략하면 Provisioner 가 현재 배포된 릴리스(PLATFORM_RELEASE_ID)로 채움. 포탈은 보통 생략함."
+          }
+        },
+        "$defs": {
+          "storage": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "size_gb",
+              "zone"
+            ],
+            "properties": {
+              "size_gb": {
+                "type": "integer",
+                "minimum": 10,
+                "maximum": 4000
+              },
+              "zone": {
+                "type": "string",
+                "pattern": "^[a-z]+-[a-z]+[0-9]-[a-z]$"
+              },
+              "existing_disk": {
+                "type": "string",
+                "pattern": "^[a-z]([-a-z0-9]{0,61}[a-z0-9])?$",
+                "description": "GKE 프로젝트에 이미 만들어 둔 PD 이름(스냅샷에서 복원). 있으면 정적 PV 로 붙인다."
+              },
+              "storage_class": {
+                "type": "string",
+                "pattern": "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$"
+              }
+            }
+          },
+          "container": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "image",
+              "hub_port",
+              "host",
+              "base_path"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "pattern": "^[a-z]([-a-z0-9]{0,30}[a-z0-9])?$"
+              },
+              "image": {
+                "type": "string",
+                "pattern": "^[a-z0-9./_:-]+@sha256:[0-9a-f]{64}$",
+                "description": "digest 고정 이미지."
+              },
+              "hub_port": {
+                "type": "integer",
+                "minimum": 8080,
+                "maximum": 8089
+              },
+              "host": {
+                "type": "string",
+                "pattern": "^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$"
+              },
+              "base_path": {
+                "type": "string",
+                "pattern": "^/([a-z0-9-]+/)*$",
+                "description": "'/' 면 호스트 방식, 그 외는 경로 방식 (JupyterHub base_url)."
+              },
+              "command": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "args": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "cpu": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 64,
+                "description": "컨테이너별 CPU. 지정하려면 Pod 안의 모든 컨테이너에 지정하고 합이 Pod cpu 와 같아야 한다. 생략하면 균등 분할."
+              },
+              "memory_gib": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 512,
+                "description": "컨테이너별 메모리(GiB). 규칙은 cpu 와 같다."
+              }
+            }
+          },
+          "containers": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 10,
+            "items": {
+              "$ref": "#/$defs/container"
+            }
+          },
+          "packages": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "Pod 시작 시 데이터 디스크의 .sandbox/site-packages 에 설치하고 노트북의 PYTHONPATH 에 넣는다. 목록에서 빼도 이미 설치된 것은 지우지 않는다.",
+            "properties": {
+              "pip": {
+                "type": "array",
+                "maxItems": 100,
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._\\[\\],<>=!~-]{0,119}$"
+                },
+                "description": "pip 요구 사항. 예: pandas==2.2.2"
+              },
+              "upgrade_pip": {
+                "type": "boolean",
+                "default": false,
+                "description": "true 면 pip 자체도 최신으로 설치한다."
+              },
+              "index_url": {
+                "type": "string",
+                "pattern": "^https?://[A-Za-z0-9._~:/?#@!$&'()*+,;=%-]{1,300}$",
+                "description": "패키지 저장소. 생략하면 이미지 기본값."
+              }
+            }
+          },
+          "schedule": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "자동 시작·종료 일정. 포탈의 예약 실행기가 이 값을 읽어 SCALE 요청을 낸다.",
+            "properties": {
+              "start": {
+                "type": "string",
+                "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                "description": "자동 시작 시각 HH:MM. 생략하면 자동 시작 안 함."
+              },
+              "stop": {
+                "type": "string",
+                "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                "description": "자동 종료 시각 HH:MM. 생략하면 플랫폼 기본값."
+              },
+              "days": {
+                "type": "array",
+                "uniqueItems": true,
+                "minItems": 1,
+                "items": {
+                  "enum": [
+                    "MON",
+                    "TUE",
+                    "WED",
+                    "THU",
+                    "FRI",
+                    "SAT",
+                    "SUN"
+                  ]
+                },
+                "description": "적용 요일. 생략하면 매일."
+              },
+              "timezone": {
+                "type": "string",
+                "pattern": "^[A-Za-z_]+(/[A-Za-z0-9_+-]+){0,2}$",
+                "default": "Asia/Seoul"
+              },
+              "exempt_until": {
+                "type": "string",
+                "format": "date",
+                "description": "이 날짜까지 자동 종료하지 않는다(예외)."
+              },
+              "exempt_reason": {
+                "type": "string",
+                "maxLength": 200
+              }
+            }
+          },
+          "pod": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "cpu",
+              "memory_gib",
+              "storage",
+              "containers"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "pattern": "^[a-z]([-a-z0-9]{0,18}[a-z0-9])?$",
+                "description": "Pod 이름. 과제 안에서 유일하며 바꿀 수 없다. 자원 이름에 들어간다."
+              },
+              "owner": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$",
+                "description": "이 Pod 를 쓰는 과제원."
+              },
+              "running": {
+                "type": "boolean",
+                "description": "Pod 별 실행 여부. 생략하면 workload.running. workload.running=false 이면 모든 Pod 가 중지된다."
+              },
+              "cpu": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 64
+              },
+              "memory_gib": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 512
+              },
+              "storage": {
+                "$ref": "#/$defs/storage"
+              },
+              "containers": {
+                "$ref": "#/$defs/containers"
+              },
+              "packages": {
+                "$ref": "#/$defs/packages"
+              }
+            }
+          },
+          "vm": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "machine_type",
+              "boot_image"
+            ],
+            "description": "compute=vm 일 때의 Compute Engine VM. 영역은 workload.storage.zone.",
+            "properties": {
+              "machine_type": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+){1,3}$"
+              },
+              "boot_image": {
+                "type": "string",
+                "pattern": "^(projects/[a-z0-9-]+/global/images/(family/)?)?[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$",
+                "description": "부팅 이미지 이름 또는 projects/<p>/global/images/[family/]<이름>."
+              },
+              "boot_disk_gb": {
+                "type": "integer",
+                "minimum": 20,
+                "maximum": 2000,
+                "default": 100
+              }
+            }
+          }
+        }
+      },
+      "BulkScale": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": "https://sonmap.net/schemas/sandbox-scale-v2.1.schema.json",
+        "title": "Sandbox bulk start/stop request",
+        "description": "과제 목록(tasks) 또는 선택 조건(selector) 중 하나로 여러 과제를 한 번에 시작 · 종료.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "schema_version",
+          "request_id",
+          "approval",
+          "action",
+          "workload"
+        ],
+        "properties": {
+          "schema_version": {
+            "const": "2.1"
+          },
+          "request_id": {
+            "type": "string",
+            "pattern": "^REQ-[A-Z0-9-]{6,64}$"
+          },
+          "requested_by": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$",
+            "description": "포탈에서 요청한 사람. 이력용."
+          },
+          "approval": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "status",
+              "approval_id",
+              "approved_at"
+            ],
+            "properties": {
+              "status": {
+                "const": "APPROVED"
+              },
+              "approval_id": {
+                "type": "string",
+                "minLength": 3,
+                "maxLength": 128
+              },
+              "approved_at": {
+                "type": "string",
+                "format": "date-time"
+              }
+            }
+          },
+          "action": {
+            "const": "SCALE"
+          },
+          "tasks": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 1000,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{2,19}$"
+            },
+            "description": "대상 과제. selector 와 둘 중 하나."
+          },
+          "selector": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "area": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9]{1,15}$",
+                "description": "영역. 허용값은 ALLOWED_AREAS 환경변수."
+              },
+              "all": {
+                "const": true
+              },
+              "exclude_exempt": {
+                "type": "boolean",
+                "default": true,
+                "description": "true 면 자동 종료 예외(schedule.exempt_until 이 오늘 이후) 과제는 종료 대상에서 뺀다."
+              }
+            }
+          },
+          "workload": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "running"
+            ],
+            "properties": {
+              "running": {
+                "type": "boolean"
+              }
+            }
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 200
+          }
+        }
+      },
+      "ImageBuild": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": "https://sonmap.net/schemas/sandbox-image-build-v2.1.schema.json",
+        "title": "Sandbox image build request",
+        "description": "바탕 이미지 위에 pip · apt 패키지를 얹어 새 이미지를 만듦.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "schema_version",
+          "request_id",
+          "approval",
+          "action",
+          "image"
+        ],
+        "properties": {
+          "schema_version": {
+            "const": "2.1"
+          },
+          "request_id": {
+            "type": "string",
+            "pattern": "^REQ-[A-Z0-9-]{6,64}$"
+          },
+          "requested_by": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$",
+            "description": "포탈에서 요청한 사람. 이력용."
+          },
+          "approval": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "status",
+              "approval_id",
+              "approved_at"
+            ],
+            "properties": {
+              "status": {
+                "const": "APPROVED"
+              },
+              "approval_id": {
+                "type": "string",
+                "minLength": 3,
+                "maxLength": 128
+              },
+              "approved_at": {
+                "type": "string",
+                "format": "date-time"
+              }
+            }
+          },
+          "action": {
+            "const": "BUILD_IMAGE"
+          },
+          "image": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "tag",
+              "base"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "pattern": "^[a-z]([-a-z0-9]{0,38}[a-z0-9])?$",
+                "description": "새 이미지 이름. 저장소에는 IMAGE_BUILD_NAME_PREFIX 가 앞에 붙는다."
+              },
+              "tag": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,62}$"
+              },
+              "base": {
+                "type": "string",
+                "pattern": "^[a-z0-9./_:-]+@sha256:[0-9a-f]{64}$",
+                "description": "바탕 이미지(digest 고정). IMAGE_REGISTRY_PREFIXES 안의 이미지만 허용."
+              },
+              "pip": {
+                "type": "array",
+                "maxItems": 100,
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._\\[\\],<>=!~-]{0,119}$"
+                },
+                "description": "pip 요구 사항. 예: pandas==2.2.2"
+              },
+              "index_url": {
+                "type": "string",
+                "pattern": "^https?://[A-Za-z0-9._~:/?#@!$&'()*+,;=%-]{1,300}$",
+                "description": "패키지 저장소. 생략하면 이미지 기본값."
+              },
+              "apt": {
+                "type": "array",
+                "maxItems": 50,
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9+.-]{0,79}(=[A-Za-z0-9.:~+-]{1,60})?$"
+                },
+                "description": "OS 패키지(관리자 권한 패키지)."
+              },
+              "description": {
+                "type": "string",
+                "maxLength": 200
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "x-upload": {
+    "step": "①",
+    "target": "gs://<요청 버킷>/approved/<request_id>/request.json",
+    "condition": "ifGenerationMatch=0 (이미 있으면 실패, 같은 번호 재사용 방지)",
+    "content_type": "application/json; charset=utf-8",
+    "body": "components/schemas 의 TaskDocument · BulkScale · ImageBuild 중 하나"
+  },
+  "x-status": [
+    "UPLOADED",
+    "ACCEPTED",
+    "QUEUED",
+    "RUNNING",
+    "SUCCEEDED",
+    "FAILED",
+    "PARTIAL",
+    "NOT_FOUND"
+  ]
+}

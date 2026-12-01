@@ -7,13 +7,15 @@ Everything a member or an operator does here becomes one request JSON
   request a GPU VM, and follow the result of every request."""
 import json
 import os
+import re
 import secrets
 from functools import wraps
 from pathlib import Path
 
-from flask import Flask, abort, flash, redirect, render_template, request, session, url_for
+from flask import Flask, abort, flash, jsonify, redirect, render_template, request, session, url_for
 from werkzeug.security import check_password_hash
 
+import api_spec
 import documents
 from db import FINAL_STATUSES, Database
 from provisioner import Provisioner, ProvisionerError
@@ -287,6 +289,52 @@ def create_app(config: dict | None = None, database: Database | None = None, pro
             "request_detail.html", row=row,
             payload_json=json.dumps(row["payload"], ensure_ascii=False, indent=2),
             result_json=json.dumps(row["result"], ensure_ascii=False, indent=2))
+
+    # ------------------------------------------------------------------ API docs
+    # For portal developers: what the platform accepts and returns. Generated from
+    # the same JSON Schemas the Provisioner validates with.
+    def provisioner_url() -> str:
+        try:
+            return backend.url()
+        except (ProvisionerError, KeyError, AttributeError):
+            return config.get("provisioner_url") or "https://<Provisioner 주소>"
+
+    @app.get("/api-docs")
+    @login_required
+    def api_docs(user):
+        return render_template(
+            "api_docs.html", operations=api_spec.operations_for_page(), schemas=api_spec.schema_sections(),
+            statuses=api_spec.STATUS_VALUES, request_bucket=config.get("request_bucket", "<요청 버킷>"),
+            server_url=provisioner_url(), caller=config.get("caller_service_account", "<호출 서비스 계정>"))
+
+    @app.get("/api-docs/openapi.json")
+    @login_required
+    def api_docs_openapi(user):
+        response = app.response_class(
+            json.dumps(api_spec.openapi(provisioner_url()), ensure_ascii=False, indent=2),
+            mimetype="application/json")
+        response.headers["Content-Disposition"] = "attachment; filename=sandbox-provisioner-openapi.json"
+        return response
+
+    @app.post("/api-docs/try")
+    @admin_required
+    def api_docs_try(user):
+        """Runs one read-only GET against the Provisioner and shows the raw answer."""
+        operation = request.form.get("operation", "")
+        if operation not in api_spec.TRY_PATHS:
+            return jsonify(code=400, body={"error": "only the GET lookups can be run here"}), 400
+        values = {"task": request.form.get("task", "").strip(), "request_id": request.form.get("request_id", "").strip()}
+        path = api_spec.TRY_PATHS[operation]
+        for key, value in values.items():
+            if "{" + key + "}" in path:
+                if not re.fullmatch(r"[A-Za-z0-9-]{1,80}", value):
+                    return jsonify(code=400, body={"error": f"{key} 를 입력하세요"}), 400
+                path = path.replace("{" + key + "}", value)
+        try:
+            code, body = backend.call("GET", path)
+        except ProvisionerError as error:
+            code, body = 0, {"error": str(error)}
+        return jsonify(code=code, path=path, body=body)
 
     return app
 

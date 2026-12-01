@@ -161,3 +161,16 @@ journalctl -u sandbox-portal-scheduler.service -n 20 --no-pager
 | 사내 인증 연동 | 없음. 포탈 자체 계정(이메일 + 비밀번호)만 지원 |
 | HTTPS | 없음. 8088 포트 HTTP. 실제 사용 전에는 앞단에 TLS 가 필요 |
 | 승인 절차 | 없음. 포탈에서 낸 요청은 바로 승인된 것으로 처리 |
+
+## API 명세 화면
+
+상단 메뉴 **API 명세** (`/api-docs`). 포탈 개발자가 플랫폼에 요청할 수 있는 API · 요청 JSON 규격 · 응답 예 · 상태 값을 보여 줌.
+
+| 기능 | 대상 |
+|---|---|
+| 화면 보기 · OpenAPI 파일 받기 (`/api-docs/openapi.json`) | 로그인한 모든 계정 |
+| 조회 API 실행해 보기 (GET 만, 실제 플랫폼 호출) | 운영자 (`admin`) |
+
+개발자 계정 추가: `.venv/bin/python manage.py add-user <이메일> member`
+
+명세 원본은 `api_spec.py` 이며 요청 JSON 규격은 Provisioner 가 검사에 쓰는 `*.schema.json` 을 그대로 읽음. 바꾼 뒤 `python3 06.portal/api_spec.py` 로 `08.portal-guide/openapi.json` 을 다시 만듦.
