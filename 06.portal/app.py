@@ -159,10 +159,12 @@ def create_app(config: dict | None = None, database: Database | None = None, pro
             except (ValueError, KeyError, ProvisionerError) as error:
                 flash(str(error), "error")
                 return render_template("task_new.html", form=request.form, images=images_or_empty(),
-                                       member_domains=documents.member_domains(config))
+                                       member_domains=documents.member_domains(config),
+                               layouts=documents.LAYOUTS)
             return submit(payload, user, "과제 생성")
         return render_template("task_new.html", form={}, images=images_or_empty(),
-                               member_domains=documents.member_domains(config))
+                               member_domains=documents.member_domains(config),
+                               layouts=documents.LAYOUTS)
 
     def images_or_empty() -> list[dict]:
         try:

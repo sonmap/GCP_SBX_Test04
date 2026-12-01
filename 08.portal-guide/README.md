@@ -627,3 +627,22 @@ erDiagram
 | `schedule_runs` | 예약 실행기가 같은 날 같은 시작 · 종료를 두 번 하지 않도록 남기는 기록 |
 
 컬럼별 설명은 시험 포탈 `/api-docs#db` 화면 참고. 외래 키 제약은 걸지 않음 (`tasks` 는 다시 채우는 사본).
+
+---
+
+## 10. 신청 형식 3종 · 이전 과제 (포탈 화면 → JSON)
+
+시험 포탈 `06.portal` 의 과제 신청 화면이 만드는 JSON. 실제 포탈도 같은 구조로 만들면 됨. 화면 · JSON 검사는 `04.tests/test_portal_formats.py` 가 플랫폼 규격 · 검사로 확인함.
+
+| 신청 | `task.origin` | `workload` | 접속 주소 · 포트 | 디스크 |
+|---|---|---|---|---|
+| A. 1 Pod · 1 컨테이너 | NEW · MIGRATED | `cpu` · `memory_gib` · `storage` · `containers[1]` | `/<area>/<task>/` · 8081 | `storage` 1개 |
+| B. 1 Pod · 여러 컨테이너 | NEW · MIGRATED | `cpu` · `memory_gib` · `storage` · `containers[n]` (CPU · 메모리는 모두 지정해 합을 맞추거나 모두 생략) | `/<area>/<task>/<컨테이너>/` · 8081, 8082 … (최대 8089) | `storage` 1개를 함께 씀 |
+| C. 사용자별 Pod | NEW · MIGRATED | `pods[n]` (`name` · `owner` · `cpu` · `memory_gib` · `storage` · `containers[1]`) · 최상위 `cpu` · `storage` · `containers` 없음 | `/<area>/<task>/<pod>/` · 8081 | Pod 마다 `storage` |
+
+| 이전 과제 (MIGRATED) | 값 |
+|---|---|
+| `identity.manage_group` · `project.manage` · `data.manage` | `false` (기존 것 사용 · 실행 단계는 `50-workload` 하나) |
+| `identity.jupyter_gsa` | 기존 서비스 계정, `create: false` |
+| `storage.existing_disk` | GKE 프로젝트에 만들어 둔 PD 이름 (C 는 Pod 마다) → 플랫폼이 정적 PV · PVC 생성 |
+| `workload.hub_config` | 이미지에 JupyterHub 가 없으면 `IMAGE` + `containers[].command` · `args` (예: `jupyter lab --port=8081 --ServerApp.base_url=/<area>/<task>/`) |

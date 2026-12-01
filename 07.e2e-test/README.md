@@ -24,6 +24,8 @@ Test04 에서 추가한 기능을 infra-son01 에서 **명령어로** 하나씩 
 | T13 | 포탈 설치와 화면 확인 | infra-son01 | 20분 |
 | T14 | 예약 실행기 | 없음 (dry-run) | 2분 |
 | T15 | 마무리 (비용 절감) | 모든 과제 중지 | 2분 |
+| T16 | 기존 VM 과제 이전 (데이터 디스크 → PV) | 새 과제 mig01 (기존 디스크 · 기존 프로젝트) | 20분 |
+| T17 | 포탈 신청 형식 3종 · 이전 신청 화면 | 포탈 | 10분 |
 
 T9 와 T10 은 각각 새 과제 프로젝트를 만들고 결제 계정에 연결합니다. 시험 환경의 결제 계정은 연결 한도(5개)가 차 있고 결제 권한이 없어 **보류**합니다. 한도 증설 후 T9 "실패 사례" ③ ~ ⑤ 로 이어서 진행합니다. 나머지 단계는 새 프로젝트가 필요 없어 그대로 진행합니다.
 
@@ -36,6 +38,7 @@ T9 와 T10 은 각각 새 과제 프로젝트를 만들고 결제 계정에 연�
 | `03.sandbox_deploy/submit-request.sh <JSON 파일>` | 요청 JSON 1건 제출 | 일괄 시작 · 종료, 이미지 생성, 과제 신청 |
 | `03.sandbox_deploy/run-request.sh <JSON 파일>` | 2.0 예시로 과제 생성 | 과제 신청 |
 | `03.sandbox_deploy/request-status.sh <요청번호>` | 요청 결과 조회 | 요청 상세 화면 |
+| `03.sandbox_deploy/migrate-task.sh --task … --disk … --image … --project … --gsa … [--check-only] [--watch]` | 기존 VM 과제 이전 (점검 · JSON · 제출) | 과제 신청 · 이전 과제 |
 
 모든 스크립트는 포탈과 똑같이 "요청 JSON 을 GCS 에 올리고 Cloud Run 을 부르는" 일만 합니다.
 
@@ -1030,6 +1033,146 @@ cd ~/GCP_SBX_Test04
 kubectl get pods -A | grep sbx- || echo "실행 중인 과제 Pod 없음"
 ```
 
+## T16. 기존 VM 과제 이전 (MIGRATED · 데이터 디스크 → PV)
+
+스냅샷에서 복원해 `gcp-sbx-gke01` 에 만들어 둔 데이터 디스크를 **정적 PV · PVC** 로 붙이고, 기존 이미지로 Pod 를 띄움. 그룹 · 프로젝트 · 데이터 단계는 건너뛰고 `50-workload` 만 실행함 (결제 한도와 무관).
+
+| 항목 | 시험 값 |
+|---|---|
+| 과제 이름 | `mig01` (새 이름 · 접속 주소 `https://sbx.sonmap.net/general/mig01/`) |
+| 데이터 디스크 | `disk-20261201-123837` (gcp-sbx-gke01) |
+| 이미지 | `…/cloud-run-source-deploy/base-notebook:latest` → digest 로 고정 |
+| 기존 프로젝트 · 서비스 계정 | 시험은 task01 것을 빌려 씀: `gcp-sbx-edp-task01` · `sa-sbx-task01-notebook-1-user@…` (실제 이전은 과제 자기 프로젝트) |
+
+```mermaid
+flowchart LR
+  S["스냅샷"] --> D["PD disk-20261201-123837<br/>gcp-sbx-gke01 · 같은 영역"]
+  D --> PV["PV pv-sbx-general-mig01-data<br/>StorageClass sbx-static-pd · Retain"]
+  PV --> PVC["PVC data (sbx-general-mig01)"]
+  PVC --> POD["Pod jupyter<br/>/home/jupyter 에 마운트"]
+  IMG["base-notebook@sha256"] --> POD
+  POD --> ALB["ALB /general/mig01/"]
+```
+
+### T16-1. 점검 (변경 없음 · 임시 점검 Pod 만 잠깐 실행)
+
+`migrate-task.sh --check-only` 가 ① 디스크 영역 · 크기 · VM 연결 여부 ② 이미지 digest ③ 이미지 안의 jupyterhub · jupyter · 실행 사용자 ④ 요청 JSON 을 확인함.
+
+```bash
+# 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: 디스크 · 이미지 점검 (default Namespace 에 임시 Pod) | 실행 계정: user01@sonmap.net | 가장: tf-manager
+cd ~/GCP_SBX_Test04
+git fetch -q origin main && git reset -q --hard origin/main
+export MIGRATION_TASK="mig01"
+export MIGRATION_DISK="disk-20261201-123837"
+export MIGRATION_IMAGE="asia-northeast3-docker.pkg.dev/gcp-prod-edp-edge-509423/cloud-run-source-deploy/base-notebook:latest"
+export MIGRATION_PROJECT="gcp-sbx-edp-task01"
+export MIGRATION_GSA="sa-sbx-task01-notebook-1-user@gcp-sbx-edp-task01.iam.gserviceaccount.com"
+./03.sandbox_deploy/migrate-task.sh --task "${MIGRATION_TASK}" --disk "${MIGRATION_DISK}" --image "${MIGRATION_IMAGE}" \
+  --project "${MIGRATION_PROJECT}" --gsa "${MIGRATION_GSA}" --members user01@sonmap.net --check-only
+```
+
+| 정상 출력 | 실패 시 |
+|---|---|
+| `zone=asia-northeast3-? size=…GB status=READY … 연결된VM=0` | `연결된VM` 이 1 이상: 디스크를 VM 에서 분리 (`gcloud compute instances detach-disk`) |
+| `…/base-notebook@sha256:…` | `이미지를 찾지 못했습니다`: 주소 · 태그 확인 |
+| `uid=1000 …`, `jupyter=/opt/conda/bin/jupyter` 등 | `이미지 점검 실패 … ErrImagePull`: 아래 T16-2 권한 부여 후 다시 |
+| `실행 방식: IMAGE` (jupyterhub 없는 이미지) 또는 `MANAGED` | `jupyterhub 도 jupyter 도 없습니다`: 이미지 실행 명령을 알려 주면 맞춰 줌 |
+| 요청 JSON 출력 · `--check-only: 제출하지 않았습니다` | |
+
+| 실행 방식 | 언제 | Pod 안에서 |
+|---|---|---|
+| `MANAGED` | 이미지에 jupyterhub · configurable-http-proxy · sudospawner 가 모두 있음 | 플랫폼 JupyterHub 설정 (`hub/login`) |
+| `IMAGE` | 위가 없고 jupyter 만 있음 (base-notebook 계열) | `jupyter lab --port=8081 --ServerApp.base_url=/general/mig01/ --ServerApp.root_dir=/home/jupyter` · 로그인은 토큰 |
+
+### T16-2. (필요할 때만) GKE 노드에 이미지 저장소 읽기 권한
+
+T16-1 에서 `ErrImagePull` · `403` 이 나올 때만 실행. GKE Autopilot 노드는 프로젝트 기본 Compute 서비스 계정으로 이미지를 받음.
+
+```bash
+# 실행 위치: infra-son01 | 대상: Artifact Registry cloud-run-source-deploy (gcp-prod-edp-edge-509423) | 실행 계정: admin@sonmap.net
+export AR_PROJECT="gcp-prod-edp-edge-509423"
+export AR_REPOSITORY="cloud-run-source-deploy"
+export REGION="asia-northeast3"
+export VPC_ADMIN_ACCOUNT="admin@sonmap.net"
+export GKE_NODE_SA="402269387486-compute@developer.gserviceaccount.com"
+gcloud artifacts repositories add-iam-policy-binding "${AR_REPOSITORY}" --project="${AR_PROJECT}" --location="${REGION}" \
+  --member="serviceAccount:${GKE_NODE_SA}" --role=roles/artifactregistry.reader --account="${VPC_ADMIN_ACCOUNT}"
+```
+
+### T16-3. 이전 실행
+
+T16-1 과 같은 인자에서 `--check-only` 를 `--watch` 로 바꿈.
+
+```bash
+# 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: 이전 과제 mig01 (PV · PVC · Pod · ALB 경로) | 실행 계정: user01@sonmap.net | 가장: tf-manager · sbx-manager
+cd ~/GCP_SBX_Test04
+./03.sandbox_deploy/migrate-task.sh --task "${MIGRATION_TASK}" --disk "${MIGRATION_DISK}" --image "${MIGRATION_IMAGE}" \
+  --project "${MIGRATION_PROJECT}" --gsa "${MIGRATION_GSA}" --members user01@sonmap.net --watch
+```
+
+| 정상 출력 | 실패 시 |
+|---|---|
+| `HTTP 202` → `[RUNNING]` → `[SUCCEEDED]` (10 ~ 15분, `50-workload` 한 단계) | `HTTP 400`: `error` 줄 |
+| 단계 `workload ACTIVE` | `[FAILED]`: 출력 전체 |
+
+### T16-4. 확인
+
+```bash
+# 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: 과제 mig01 (읽기 전용) | 실행 계정: user01@sonmap.net
+export MIGRATION_NAMESPACE="sbx-general-mig01"
+kubectl get pv pv-${MIGRATION_NAMESPACE}-data -o custom-columns=NAME:.metadata.name,STATUS:.status.phase,RECLAIM:.spec.persistentVolumeReclaimPolicy,DISK:.spec.csi.volumeHandle
+kubectl get pvc,pods -n "${MIGRATION_NAMESPACE}"
+kubectl get events -n "${MIGRATION_NAMESPACE}" --sort-by=.lastTimestamp | tail -8
+kubectl exec -n "${MIGRATION_NAMESPACE}" deploy/jupyter -- sh -c 'id; df -h /home/jupyter; ls -ln /home/jupyter | head -15'
+kubectl logs -n "${MIGRATION_NAMESPACE}" deploy/jupyter | grep -o 'token=[0-9a-f]*' | tail -1
+```
+
+| 정상 출력 | 문제 · 조치 |
+|---|---|
+| PV `Bound` · `Retain` · `…/disks/disk-20261201-123837` | PVC `Pending`: 디스크 영역과 `storage.zone` 이 같은지 |
+| Pod `1/1 Running` | 이벤트 `MountVolume … wrong fs type`: 디스크에 파티션이 있거나 ext4 가 아님 → 디스크 구성 알려 주기 |
+| `df` 에 디스크 크기, `ls` 에 기존 데이터 | `Permission denied` 로 쓰기 실패: 파일 소유자(UID)가 이미지 사용자(`id` 의 uid)와 다름 → 소유자 맞추기 필요 |
+| `token=…` (IMAGE 방식) | |
+
+브라우저: `https://sbx.sonmap.net/general/mig01/` → IMAGE 방식이면 토큰 입력 화면에 위 `token=` 값 입력.
+
+| 지켜야 할 것 | 내용 |
+|---|---|
+| 원본 VM · 디스크 | 지우지 않음. 되돌리기는 `update-task.sh mig01 running=false` 후 VM 기동 |
+| 동시 실행 | VM 과 Pod 를 동시에 켜지 않음 (복사본이 갈라짐) |
+| 디스크 보호 | PV 는 `Retain` · Terraform `prevent_destroy`. 과제를 지워도 디스크는 남음 |
+
+## T17. 포탈 신청 형식 3종 · 이전 신청 화면
+
+포탈 과제 신청 화면에서 **신청 유형**(신규 · 이전)과 **신청 형식**(1 Pod · 1 컨테이너 / 1 Pod · 여러 컨테이너 / 사용자별 Pod)을 고름. 화면이 만든 JSON 은 플랫폼 규격 · 검사와 같은 테스트로 확인됨.
+
+| 형식 | 화면 입력 | 만들어지는 JSON |
+|---|---|---|
+| 1 Pod · 1 컨테이너 | CPU · 메모리 · 이미지 1개 | `workload.containers[1]` |
+| 1 Pod · 여러 컨테이너 | 컨테이너 행 (이름 · 이미지 · CPU · 메모리) "컨테이너 추가" | `workload.containers[n]` · 포트 8081, 8082 … · 주소 `/<종류>/<과제>/<컨테이너>/` |
+| 사용자별 Pod | Pod 행 (이름 · 사용자 · CPU · 메모리 · 디스크 · 기존 디스크 · 이미지) "Pod 추가" | `workload.pods[n]` · 주소 `/<종류>/<과제>/<Pod>/` · Pod 별 디스크 |
+| 이전 과제 | 기존 프로젝트 · 서비스 계정 · 기존 디스크 · 실행 방식(고급) | `origin: MIGRATED` · `manage: false` · `existing_disk` |
+
+```bash
+# 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: 포탈 (sandbox-portal.service) | 실행 계정: VM 로그인 사용자 (sudo 가능)
+cd ~/GCP_SBX_Test04
+git fetch -q origin main && git reset -q --hard origin/main
+sudo systemctl restart sandbox-portal.service
+sleep 5
+curl -s -o /dev/null -w "HTTP %{http_code}\n" http://127.0.0.1:8088/login
+```
+
+브라우저 `http://localhost:18088/tasks/new` 에서 확인할 것:
+
+| 순서 | 동작 | 정상 |
+|---|---|---|
+| 1 | 신청 유형 "이전 과제" 선택 | 기존 프로젝트 · 서비스 계정 · 기존 디스크 칸이 나타나고, 자원 표가 "기존 것 사용" 으로 바뀜 |
+| 2 | 신청 형식 "1 Pod · 여러 컨테이너" | 컨테이너 행 2개 · "컨테이너 추가" 버튼 |
+| 3 | 신청 형식 "사용자별 Pod" | Pod 행 · "Pod 추가" 버튼, CPU · 메모리 칸은 Pod 행으로 이동 |
+| 4 | 컨테이너 이름을 같게 넣고 신청 | "컨테이너 이름이 중복되었습니다", 입력값 유지, 요청 이력 없음 |
+
+새 프로젝트가 필요한 신규 신청(2 · 3번 형식)의 실제 생성은 결제 한도 상황에 따라 진행. 이전 과제는 새 프로젝트를 만들지 않으므로 T16 과 같은 값으로 화면에서 신청해도 됨 (T16 을 이미 했으면 과제 이름을 바꿔서).
+
 ## 결과 기록표
 
 | 단계 | 결과 (성공 / 실패) | 요청 번호 또는 비고 |
@@ -1046,11 +1189,13 @@ kubectl get pods -A | grep sbx- || echo "실행 중인 과제 Pod 없음"
 | T12 이미지 빌드 | | |
 | T13 포탈 | | |
 | T14 예약 실행기 | | |
+| T16 기존 VM 과제 이전 | | |
+| T17 포탈 신청 형식 | | |
 
 ## 이 절차에 없는 것
 
 | 항목 | 이유 |
 |---|---|
 | GPU VM (`v21-task41-gpu-vm.json`) | GPU 할당량, VM 서브넷, 부팅 이미지 준비(1차 5-4)가 먼저 필요 |
-| 기존 VM 과제 이관 | `05.migration/README.md` 의 별도 절차 |
+| 여러 과제 일괄 이관 (VM 중지 · 스냅샷 · 디스크 생성) | `05.migration/README.md` 의 별도 절차. 1건 이전은 T16 |
 | 브라우저에서의 노트북 사용 | 접속 주소로 직접 확인 |

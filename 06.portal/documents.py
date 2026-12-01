@@ -103,58 +103,230 @@ def packages_from_form(form: dict) -> dict:
     return packages
 
 
+LAYOUTS = {
+    "single": "1 Pod · 1 컨테이너",
+    "multi": "1 Pod · 여러 컨테이너",
+    "pods": "사용자별 Pod",
+}
+CONTAINER_NAME_RE = re.compile(r"[a-z]([-a-z0-9]{0,30}[a-z0-9])?")
+POD_NAME_RE = re.compile(r"[a-z]([-a-z0-9]{0,18}[a-z0-9])?")
+PROJECT_RE = re.compile(r"[a-z][-a-z0-9]{4,28}[a-z0-9]")
+DISK_RE = re.compile(r"[a-z]([-a-z0-9]{0,61}[a-z0-9])?")
+MAX_HUB_PORT = 8089
+
+
+def form_list(form, key: str) -> list[str]:
+    """All values of a repeated field (rows added on the form)."""
+    if hasattr(form, "getlist"):
+        values = form.getlist(key)
+    else:
+        value = form.get(key, [])
+        values = value if isinstance(value, list) else [value]
+    return [str(item).strip() for item in values]
+
+
+def form_rows(form, fields: tuple[str, ...]) -> list[dict]:
+    """Rows of repeated fields; a row left completely empty is ignored."""
+    columns = {field: form_list(form, field) for field in fields}
+    count = max((len(values) for values in columns.values()), default=0)
+    rows = []
+    for index in range(count):
+        row = {field: (values[index] if index < len(values) else "") for field, values in columns.items()}
+        if any(row.values()):
+            rows.append(row)
+    return rows
+
+
+def plain_lines(text: str) -> list[str]:
+    """One item per line (commas kept: command arguments can contain them)."""
+    return [line.strip() for line in (text or "").splitlines() if line.strip()]
+
+
+def digest_image(value: str, where: str) -> str:
+    image = (value or "").strip()
+    if "@sha256:" not in image:
+        raise ValueError(f"{where}: 이미지는 digest(@sha256:…)로 지정해야 합니다")
+    return image
+
+
+def positive_int(value: str, where: str) -> int:
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        raise ValueError(f"{where}: 숫자를 입력하세요") from None
+    if number < 1:
+        raise ValueError(f"{where}: 1 이상이어야 합니다")
+    return number
+
+
+def container_spec(config: dict, name: str, image: str, base_path: str, port: int,
+                   command: list[str], args: list[str]) -> dict:
+    """One container behind the shared ALB. {base_path} and {port} in the command or
+    arguments become this container's values (an image that runs its own server)."""
+    item = {"name": name, "image": image, "hub_port": port, "host": config["host"], "base_path": base_path}
+
+    def fill(values: list[str]) -> list[str]:
+        return [value.replace("{base_path}", base_path).replace("{port}", str(port)) for value in values]
+
+    if command:
+        item["command"] = fill(command)
+    if args:
+        item["args"] = fill(args)
+    return item
+
+
+def gke_workload(config: dict, form, names: dict, members: list[str], migrated: bool) -> dict:
+    """workload fields of a GKE task for the chosen request format (A · B · C)."""
+    layout = form.get("layout", "single") or "single"
+    if layout not in LAYOUTS:
+        raise ValueError(f"신청 형식은 {', '.join(LAYOUTS.values())} 중 하나여야 합니다")
+    base_path, zone, first_port = names["base_path"], form["zone"], int(config["hub_port"])
+    command, args = plain_lines(form.get("command", "")), plain_lines(form.get("args", ""))
+    packages = packages_from_form(form)
+    workload = {}
+    if form.get("hub_config") == "IMAGE":
+        workload["hub_config"] = "IMAGE"
+
+    def storage(size: str, existing: str, where: str) -> dict:
+        item = {"size_gb": positive_int(size, f"{where} 디스크"), "zone": zone}
+        existing = (existing or "").strip()
+        if existing:
+            if not DISK_RE.fullmatch(existing):
+                raise ValueError(f"{where}: 기존 디스크 이름 형식이 아닙니다: {existing}")
+            item["existing_disk"] = existing
+        elif migrated:
+            raise ValueError(f"{where}: 이전 과제는 기존 디스크 이름이 필요합니다")
+        return item
+
+    if layout == "pods":
+        rows = form_rows(form, ("pod_name", "pod_owner", "pod_cpu", "pod_memory_gib", "pod_disk_gb",
+                                "pod_existing_disk", "pod_image"))
+        if not rows:
+            raise ValueError("사용자별 Pod 를 한 개 이상 입력하세요")
+        pods, member_set = [], {item.lower() for item in members}
+        for row in rows:
+            name = row["pod_name"]
+            if not POD_NAME_RE.fullmatch(name):
+                raise ValueError(f"Pod 이름은 소문자로 시작하는 2~20자(소문자·숫자·-)여야 합니다: {name or '(빈 값)'}")
+            where = f"Pod {name}"
+            pod = {"name": name, "cpu": positive_int(row["pod_cpu"], f"{where} CPU"),
+                   "memory_gib": positive_int(row["pod_memory_gib"], f"{where} 메모리"),
+                   "storage": storage(row["pod_disk_gb"], row["pod_existing_disk"], where),
+                   "containers": [container_spec(config, "jupyter", digest_image(row["pod_image"], where),
+                                                 f"{base_path}{name}/", first_port, command, args)]}
+            if row["pod_owner"]:
+                if row["pod_owner"].lower() not in member_set:
+                    raise ValueError(f"{where}: 사용자 {row['pod_owner']} 는 과제원 목록에 없습니다")
+                pod["owner"] = row["pod_owner"]
+            if packages:
+                pod["packages"] = packages
+            pods.append(pod)
+        workload["pods"] = pods
+        return workload
+
+    cpu, memory = positive_int(form["cpu"], "CPU"), positive_int(form["memory_gib"], "메모리")
+    workload.update(cpu=cpu, memory_gib=memory,
+                    storage=storage(form["disk_gb"], form.get("existing_disk", ""), "과제"))
+    if layout == "single":
+        workload["containers"] = [container_spec(config, "jupyter", digest_image(form["image"], "이미지"),
+                                                 base_path, first_port, command, args)]
+    else:
+        rows = form_rows(form, ("container_name", "container_image", "container_cpu", "container_memory_gib"))
+        if len(rows) < 2:
+            raise ValueError("여러 컨테이너 형식은 컨테이너를 2개 이상 입력하세요")
+        if first_port + len(rows) - 1 > MAX_HUB_PORT:
+            raise ValueError(f"컨테이너는 최대 {MAX_HUB_PORT - first_port + 1}개까지입니다 (포트 {first_port}~{MAX_HUB_PORT})")
+        containers = []
+        for index, row in enumerate(rows):
+            name = row["container_name"]
+            if not CONTAINER_NAME_RE.fullmatch(name):
+                raise ValueError(f"컨테이너 이름은 소문자로 시작하는 2~32자(소문자·숫자·-)여야 합니다: {name or '(빈 값)'}")
+            containers.append(container_spec(config, name, digest_image(row["container_image"], f"컨테이너 {name}"),
+                                             f"{base_path}{name}/", first_port + index, command, args))
+        for field, label, total in (("container_cpu", "CPU", cpu), ("container_memory_gib", "메모리", memory)):
+            given = [row[field] for row in rows if row[field]]
+            if given:
+                if len(given) != len(rows):
+                    raise ValueError(f"컨테이너별 {label} 는 모두 입력하거나 모두 비워 두세요 (비우면 균등 분할)")
+                values = [positive_int(value, f"컨테이너 {label}") for value in given]
+                if sum(values) != total:
+                    raise ValueError(f"컨테이너별 {label} 합계({sum(values)})가 Pod {label}({total})와 같아야 합니다")
+                for item, value in zip(containers, values):
+                    item["cpu" if field == "container_cpu" else "memory_gib"] = value
+        names_seen = [item["name"] for item in containers]
+        if len(names_seen) != len(set(names_seen)):
+            raise ValueError("컨테이너 이름이 중복되었습니다")
+        workload["containers"] = containers
+    if packages:
+        workload["packages"] = packages
+    return workload
+
+
 def new_task_document(config: dict, form: dict, requested_by: str, source: dict) -> dict:
-    """CREATE document for a new task, from the short form on the portal."""
+    """CREATE document for a new task, from the portal form.
+
+    origin NEW      : group · project · data · workload are created.
+    origin MIGRATED : an existing project and service account are reused and the
+                      data disk restored from the old VM is attached as a PV."""
     task, area = form["task"].strip(), form["area"]
     if not TASK_RE.fullmatch(task):
         raise ValueError("과제 ID 는 영문 소문자로 시작하는 3~20자(소문자·숫자·-)여야 합니다")
     if area not in config["areas"]:
         raise ValueError(f"과제 종류는 {config['areas']} 중 하나여야 합니다")
+    migrated = form.get("origin") == "MIGRATED"
     members = checked_members(form.get("members", ""), member_domains(config))
     names = planned_names(config, task, area)
-    zone = form["zone"]
     document = envelope("CREATE", task, requested_by)
     document.update({
         "document_version": 1,
         "task": {"name": task, "display_name": form["display_name"].strip(),
-                 "expires_on": form["expires_on"], "origin": "NEW"},
-        "identity": {
-            "group_email": names["group_email"], "manage_group": True, "members": members,
-            "jupyter_gsa": {"email": names["jupyter_gsa"], "create": True},
-        },
-        "project": {
-            "manage": True, "project_id": names["project_id"], "create_project": True,
-            "project_name": names["project_name"], "billing_account": config["billing_account"],
-            "folder_id": config["folder_id"],
-        },
-        "data": {"manage": True, "bigquery_dataset": names["bigquery_dataset"], "gcs_bucket": names["gcs_bucket"]},
+                 "expires_on": form["expires_on"], "origin": "MIGRATED" if migrated else "NEW"},
         "gke": {"project_id": config["gke_project"], "cluster_name": config["cluster_name"],
                 "location": config["region"]},
         "source": source,
     })
-    workload = {"area": area, "namespace": names["namespace"], "running": True,
-                "storage": {"size_gb": int(form["disk_gb"]), "zone": zone}}
+    if migrated:
+        project_id = (form.get("existing_project") or "").strip()
+        gsa = (form.get("existing_gsa") or "").strip()
+        if not PROJECT_RE.fullmatch(project_id):
+            raise ValueError("이전 과제: 기존 프로젝트 ID 를 입력하세요")
+        if not re.fullmatch(r"[a-z][a-z0-9-]{4,28}[a-z0-9]@" + re.escape(project_id) + r"\.iam\.gserviceaccount\.com", gsa):
+            raise ValueError("이전 과제: 노트북 서비스 계정은 기존 프로젝트의 서비스 계정이어야 합니다")
+        document.update({
+            "identity": {"group_email": names["group_email"], "manage_group": False, "members": members,
+                         "jupyter_gsa": {"email": gsa, "create": False}},
+            "project": {"manage": False, "project_id": project_id},
+            "data": {"manage": False},
+        })
+    else:
+        document.update({
+            "identity": {
+                "group_email": names["group_email"], "manage_group": True, "members": members,
+                "jupyter_gsa": {"email": names["jupyter_gsa"], "create": True},
+            },
+            "project": {
+                "manage": True, "project_id": names["project_id"], "create_project": True,
+                "project_name": names["project_name"], "billing_account": config["billing_account"],
+                "folder_id": config["folder_id"],
+            },
+            "data": {"manage": True, "bigquery_dataset": names["bigquery_dataset"],
+                     "gcs_bucket": names["gcs_bucket"]},
+        })
+    workload = {"area": area, "namespace": names["namespace"], "running": True}
     schedule = schedule_from_form(form)
     if schedule:
         workload["schedule"] = schedule
     if form.get("compute") == "vm":
+        storage = {"size_gb": positive_int(form["disk_gb"], "디스크"), "zone": form["zone"]}
+        if (form.get("existing_disk") or "").strip():
+            storage["existing_disk"] = form["existing_disk"].strip()
         workload.update(
-            compute="vm",
+            compute="vm", storage=storage,
             gpu={"type": form["gpu_type"], "count": int(form.get("gpu_count") or 1)},
             vm={"machine_type": form["machine_type"], "boot_image": form["boot_image"].strip()},
         )
     else:
-        image = form["image"].strip()
-        if "@sha256:" not in image:
-            raise ValueError("이미지는 digest(@sha256:…)로 지정해야 합니다")
-        workload.update(
-            cpu=int(form["cpu"]), memory_gib=int(form["memory_gib"]),
-            containers=[{"name": "jupyter", "image": image, "hub_port": int(config["hub_port"]),
-                         "host": config["host"], "base_path": names["base_path"]}],
-        )
-        packages = packages_from_form(form)
-        if packages:
-            workload["packages"] = packages
+        workload.update(gke_workload(config, form, names, members, migrated))
     document["workload"] = workload
     return document
 

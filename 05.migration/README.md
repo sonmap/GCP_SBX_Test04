@@ -60,6 +60,12 @@ gcloud iam service-accounts add-iam-policy-binding "${TASK_GSA}" --project="${TA
   https://sbx.sonmap.net/general/rsch/
 ```
 
+## 디스크가 이미 준비된 1건 이전 (한 번에)
+
+스냅샷 → GKE 프로젝트 디스크를 이미 만들어 둔 경우 `03.sandbox_deploy/migrate-task.sh` 하나로 점검 · 요청 JSON · 제출을 함. 이미지에 jupyterhub 가 없으면(base-notebook 계열) 이미지의 `jupyter lab` 을 base_url · 포트에 맞춰 실행하는 방식(`hub_config: IMAGE`)으로 자동 선택. 절차는 [07.e2e-test T16](../07.e2e-test/README.md#t16-기존-vm-과제-이전-migrated--데이터-디스크--pv).
+
+`04_verify.sh` 의 Workload Identity · `hub/login` 확인은 MANAGED 방식 기준임. IMAGE 방식은 T16-4 확인 명령을 씀.
+
 ## 지켜야 할 것
 
 - **VM 과 원본 디스크는 지우지 않습니다.** 되돌릴 때는 Pod 를 중지(`running: false`)하고 VM 을 켭니다. 그 사이 Pod 에서 쓴 데이터는 VM 에 없습니다.
