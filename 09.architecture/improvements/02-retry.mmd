@@ -5,10 +5,10 @@ flowchart LR
 
   subgraph AS["AS-IS"]
     direction TB
-    a1["group ✔ → project ✘"]:::bad --> a2["FAILED · 멈춤"]:::bad --> a3["사람이 원인 파악<br/>Cloud Shell · abandon 삭제"]:::bad --> a4["새 번호로 처음부터 재신청"]:::n
+    a1["API 일시 오류 ·<br/>IAM 전파 지연으로 실패"]:::bad --> a2["FAILED · 멈춤"]:::bad --> a3["새 요청번호로<br/>처음부터 재신청"]:::n
   end
-  subgraph TB["TO-BE"]
+  subgraph TB["TO-BE · 단순 RETRY"]
     direction TB
-    b1["group ✔ → project ✘"]:::n --> b2["결과에 실패 단계 · 남은 자원 표시"]:::good --> b3["원인 해소<br/>(예: 결제 한도)"]:::n --> b4["RETRY · 포탈 '다시 시도'<br/>project 단계부터 이어서"]:::good
+    b1["실패"]:::n --> b2["결과에 실패 단계 표시"]:::good --> b3["포탈 '다시 시도'<br/>= RETRY 요청"]:::good --> b4["실패한 단계부터 이어서<br/>(성공한 단계는 건너뜀)"]:::good
   end
   AS ~~~ TB

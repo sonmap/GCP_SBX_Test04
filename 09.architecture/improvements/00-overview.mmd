@@ -1,0 +1,20 @@
+flowchart LR
+  classDef p1 fill:#e9f7ee,stroke:#1c7c3c,color:#222
+  classDef p2 fill:#e8f1ff,stroke:#2f6fd0,color:#222
+  classDef p3 fill:#f5f7fa,stroke:#8a94a6,color:#222
+  classDef d fill:#fff4d6,stroke:#c98a00,color:#222
+  subgraph P1["1차 · 운영 전"]
+    direction TB
+    A1["① 버전 고정 (4)"]:::p1 --> A2["② 릴리스 전 검사 (5)"]:::p1 --> A3["③ 병렬 처리 (3)"]:::p1
+  end
+  subgraph P2["2차 · 운영 초기"]
+    direction TB
+    B1["④ 종료 · 삭제 (6)"]:::p2 --> B2["⑤ RETRY (2)"]:::p2 --> B3["⑥ 사전 점검 4가지 (1)"]:::p2 --> B4["⑦ 릴리스 갱신 (8)"]:::p2
+  end
+  subgraph P3["3차 · 운영 중"]
+    direction TB
+    C1["⑧ ALB 경로 대조 (10)"]:::p3 --> C2["⑨ 드리프트 감지 (9)"]:::p3 --> C3["⑩ 완료 알림 (7)"]:::p3 --> C4["⑪ 모듈 정리 (11)"]:::p3
+  end
+  D["결정 필요<br/>권한 분리 (12)<br/>할당량 확인 (13)"]:::d
+  P1 --> P2 --> P3
+  D -.-> P1

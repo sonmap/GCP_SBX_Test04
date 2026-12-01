@@ -5,12 +5,13 @@ flowchart LR
 
   subgraph AS["AS-IS"]
     direction TB
-    a1["CREATE 접수<br/>형식 · 이름만 검사"]:::n --> a2["202 접수"]:::n --> a3["05-group 생성"]:::n --> a4["10-project<br/>결제 한도 초과 FAILED"]:::bad --> a5["그룹 · 프로젝트 반쯤 남음<br/>수동 정리"]:::bad
+    a1["CREATE 접수<br/>형식 · 이름만 검사"]:::n --> a2["202 접수 → 배포 시작"]:::n --> a3["중간 단계에서 실패<br/>(ID 중복 · 그룹 있음<br/>이미지 권한 · 디스크 연결)"]:::bad --> a4["일부 자원만 남음"]:::bad
   end
-  subgraph TB["TO-BE"]
+  subgraph TB["TO-BE · 운영 기준 4가지만"]
     direction TB
-    b1["CREATE 접수"]:::n --> b2{"사전 점검<br/>결제 여유 · 프로젝트 ID · 그룹<br/>이미지 권한 · 디스크 · GPU 할당량"}:::good
+    b1["CREATE 접수"]:::n --> b2{"사전 점검<br/>① 프로젝트 ID 중복<br/>② 그룹 이미 있음<br/>③ 이미지 pull 권한<br/>④ 이전 디스크 영역 · VM 연결"}:::good
     b2 -- 통과 --> b3["202 접수 → 배포"]:::good
     b2 -- 실패 --> b4["400 즉시 거절<br/>아무것도 만들지 않음"]:::good
+    b5["결제 한도 점검은 제외<br/>(운영은 한도 문제 없음)"]:::n
   end
   AS ~~~ TB

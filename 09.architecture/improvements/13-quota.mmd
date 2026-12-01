@@ -5,12 +5,12 @@ flowchart LR
 
   subgraph AS["AS-IS"]
     direction TB
-    a1["과제 1개 = 배포 4~5개"]:::n --> a2["과제 300개 ≈ 1,500개"]:::n --> a3["Infra Manager · Cloud Build<br/>할당량 미확인"]:::bad
+    a1["과제 1개 = 배포 4~5개"]:::n --> a2["과제 300개 ≈ 1,500개"]:::n --> a3["Infra Manager · Cloud Build<br/>운영 할당량 미확인"]:::bad
   end
   subgraph TB["TO-BE"]
     direction TB
-    b1["할당량 확인 · 증설 요청"]:::good --> b2{"충분?"}:::n
+    b1["운영 할당량 확인<br/>(프로젝트 · 결제 한도는 제외)"]:::good --> b2{"충분?"}:::n
     b2 -- 예 --> b3["현 구조 유지"]:::n
-    b2 -- 아니요 --> b4["신규 과제 05 · 10 · 30 단계 통합<br/>과제 1개 = 배포 2~3개"]:::good
+    b2 -- 아니요 --> b4["증설 요청 또는<br/>05 · 10 · 30 단계 통합"]:::good
   end
   AS ~~~ TB
