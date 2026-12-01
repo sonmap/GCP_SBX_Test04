@@ -509,6 +509,12 @@ def validate_against_applied(payload: dict, applied: dict | None) -> None:
         if payload["action"] == "UPDATE":
             raise ValueError("no applied state for this task; submit action=CREATE first")
         return
+    if payload["action"] == "CREATE":
+        # Applied state is written only after a successful apply, so a failed CREATE
+        # can still be retried; an existing task is changed with UPDATE.
+        raise ValueError(
+            f"task {payload['task']['name']} already exists (document_version "
+            f"{applied.get('document_version', 0)}); change it with action=UPDATE")
     if "document_version" in payload and payload["document_version"] <= applied.get("document_version", 0):
         raise ValueError(
             f"document_version must be greater than {applied['document_version']}; "

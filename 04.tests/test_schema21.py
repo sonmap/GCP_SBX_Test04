@@ -162,17 +162,17 @@ class PodsModeTests(unittest.TestCase):
         del request['workload']['pods'][1]
         with self.assertRaisesRegex(ValueError, 'cannot be removed'):
             p.validate_against_applied(request, applied)
-        request = pods_request()
+        request = dict(pods_request(), action='UPDATE')
         request['workload']['pods'][0]['storage']['size_gb'] = 20
         with self.assertRaisesRegex(ValueError, 'cannot shrink'):
             p.validate_against_applied(request, applied)
-        request = pods_request()
+        request = dict(pods_request(), action='UPDATE')
         request['workload']['pods'].append(dict(copy.deepcopy(request['workload']['pods'][0]), name='user02-a'))
         p.validate_against_applied(request, applied)
 
     def test_a_task_keeps_its_shape(self):
         with self.assertRaisesRegex(ValueError, 'switch between'):
-            p.validate_against_applied(pods_request(), make_request())
+            p.validate_against_applied(dict(pods_request(), action='UPDATE'), make_request())
 
     def test_terraform_has_both_shapes(self):
         main = (DEPLOYMENTS / '50-workload/main.tf').read_text()
@@ -238,7 +238,11 @@ class GpuVmTests(unittest.TestCase):
 
     def test_compute_cannot_change(self):
         with self.assertRaisesRegex(ValueError, 'compute cannot change'):
-            p.validate_against_applied(vm_request(), make_request())
+            p.validate_against_applied(dict(vm_request(), action='UPDATE'), make_request())
+
+    def test_create_of_an_existing_task_is_refused(self):
+        with self.assertRaisesRegex(ValueError, 'already exists .*action=UPDATE'):
+            p.validate_against_applied(dict(make_request(), action='CREATE'), dict(make_request(), document_version=2))
 
     def test_vm_build_uses_the_vm_stage(self):
         request = vm_request()

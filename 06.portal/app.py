@@ -151,6 +151,10 @@ def create_app(config: dict | None = None, database: Database | None = None, pro
     def task_new(user):
         if request.method == "POST":
             try:
+                existing = {row["task"] for row in db.tasks()}
+                if request.form.get("task", "").strip() in existing:
+                    raise ValueError(f"이미 있는 과제입니다: {request.form['task'].strip()} · "
+                                     "과제 화면에서 시작 · 자원 변경을 하세요")
                 payload = documents.new_task_document(config, request.form, user["email"], backend.latest_release())
             except (ValueError, KeyError, ProvisionerError) as error:
                 flash(str(error), "error")
