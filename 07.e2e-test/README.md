@@ -916,6 +916,42 @@ echo "NEW_IMAGE=${NEW_IMAGE}"
 
 `NEW_IMAGE` 가 비어 있으면 빌드가 아직 끝나지 않았거나 실패한 것입니다. `./03.sandbox_deploy/request-status.sh "${IMAGE_REQUEST_ID}"` 로 상태를 봅니다.
 
+### T12-2. 포탈 "새 이미지 만들기" 화면과 같은 입력으로 시험
+
+`build-image.sh` 의 옵션 하나가 포탈 화면의 입력 칸 하나입니다. 먼저 `--dry-run` 으로 JSON 만 확인하고, 그다음 제출합니다.
+
+| 포탈 입력 칸 | 옵션 | 생략 시 |
+|---|---|---|
+| 이름 | `--name` | 필수 (소문자·숫자·`-`, 저장소에는 `sbx-user-` 가 앞에 붙음) |
+| 태그 | `--tag` | 필수 |
+| 바탕 이미지 (digest) | `--base` (`<이름>:<태그>` 또는 `…@sha256:…`) | 시험 Jupyter 이미지 `sbxtest01-jupyter-test:v1` |
+| pip 패키지 (한 줄에 하나) | `--pip` 반복 또는 `--pip-file` | 없음 (pip · apt 중 하나는 필수) |
+| OS 패키지 (apt) (한 줄에 하나) | `--apt` 반복 또는 `--apt-file` | 없음 |
+| 패키지 저장소 주소 | `--index-url` | 이미지 기본값 |
+| 설명 | `--description` | 없음 |
+
+```bash
+# 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: Artifact Registry ar-sbxtest01-platform | 실행 계정: user01@sonmap.net | 가장: sbx-manager
+cd ~/GCP_SBX_Test04
+git fetch -q origin main && git reset -q --hard origin/main
+export IMAGE_NAME="jupyter-ds"
+export IMAGE_TAG="v1"
+export BASE_IMAGE="sbx-user-jupyter-ml:v1"
+export PIP_LIST_FILE=".local/image-pip.txt"
+mkdir -p .local
+printf '%s\n' "# 한 줄에 하나" "pandas==2.2.2" "tabulate" > "${PIP_LIST_FILE}"
+./03.sandbox_deploy/build-image.sh --name "${IMAGE_NAME}" --tag "${IMAGE_TAG}" --base "${BASE_IMAGE}" \
+  --pip-file "${PIP_LIST_FILE}" --apt graphviz --description "T12-2 시험" --dry-run
+./03.sandbox_deploy/build-image.sh --name "${IMAGE_NAME}" --tag "${IMAGE_TAG}" --base "${BASE_IMAGE}" \
+  --pip-file "${PIP_LIST_FILE}" --apt graphviz --description "T12-2 시험" --watch
+```
+
+| 정상 출력 | 실패 시 |
+|---|---|
+| `--dry-run`: JSON 과 `새 이미지: …/sbx-user-jupyter-ds:v1` | `형식 오류` 줄 → 해당 입력 수정 (업로드 전 검사) |
+| 제출: `HTTP 202` → `[SUCCEEDED]`, `image : …/sbx-user-jupyter-ds@sha256:…` | `HTTP 400` → 응답의 `error` 줄 |
+| | `[FAILED]` → 빌드 로그에서 `apt-get` · `pip` 오류 확인 |
+
 ## T13. 포탈 설치와 화면 확인
 
 `06.portal/README.md` 의 1 ~ 4번을 실행합니다. 요약입니다.
