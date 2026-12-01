@@ -1,0 +1,16 @@
+flowchart LR
+  classDef bad fill:#fff0ee,stroke:#c0392b,color:#222
+  classDef good fill:#e9f7ee,stroke:#1c7c3c,color:#222
+  classDef n fill:#f5f7fa,stroke:#8a94a6,color:#222
+
+  subgraph AS["AS-IS"]
+    direction TB
+    a1["과제 1개 = 배포 4~5개"]:::n --> a2["과제 300개 ≈ 1,500개"]:::n --> a3["Infra Manager · Cloud Build<br/>할당량 미확인"]:::bad
+  end
+  subgraph TB["TO-BE"]
+    direction TB
+    b1["할당량 확인 · 증설 요청"]:::good --> b2{"충분?"}:::n
+    b2 -- 예 --> b3["현 구조 유지"]:::n
+    b2 -- 아니요 --> b4["신규 과제 05 · 10 · 30 단계 통합<br/>과제 1개 = 배포 2~3개"]:::good
+  end
+  AS ~~~ TB

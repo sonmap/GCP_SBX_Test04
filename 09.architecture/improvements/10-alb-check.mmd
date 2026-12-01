@@ -1,0 +1,16 @@
+flowchart LR
+  classDef bad fill:#fff0ee,stroke:#c0392b,color:#222
+  classDef good fill:#e9f7ee,stroke:#1c7c3c,color:#222
+  classDef n fill:#f5f7fa,stroke:#8a94a6,color:#222
+
+  subgraph AS["AS-IS"]
+    direction TB
+    a1["runner 가 경로 추가만"]:::n --> a2["Terraform state 밖"]:::n --> a3["빠진 경로 · 남은 경로<br/>알 수 없음 (no healthy upstream)"]:::bad
+  end
+  subgraph TB["TO-BE"]
+    direction TB
+    b1["과제 문서 목록"]:::n --> b3{"대조"}:::good
+    b2["URL 맵 경로 · 백엔드 · NEG"]:::n --> b3
+    b3 --> b4["빠짐 · 남음 · 상태 이상 보고"]:::good
+  end
+  AS ~~~ TB

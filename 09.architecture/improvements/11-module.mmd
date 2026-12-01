@@ -1,0 +1,18 @@
+flowchart LR
+  classDef bad fill:#fff0ee,stroke:#c0392b,color:#222
+  classDef good fill:#e9f7ee,stroke:#1c7c3c,color:#222
+  classDef n fill:#f5f7fa,stroke:#8a94a6,color:#222
+
+  subgraph AS["AS-IS"]
+    direction TB
+    a1["main.tf<br/>1 Pod 용 PV · PVC · Deployment · Service"]:::n
+    a2["pods.tf<br/>여러 Pod 용 같은 자원 한 벌 더"]:::n
+    a1 & a2 --> a3["한쪽만 고칠 위험"]:::bad
+  end
+  subgraph TB["TO-BE"]
+    direction TB
+    b1["modules/jupyter-pod<br/>(한 벌)"]:::good --> b2["1 Pod 형식"]:::n
+    b1 --> b3["여러 Pod 형식"]:::n
+    b4["moved 블록으로<br/>기존 자원 유지"]:::good
+  end
+  AS ~~~ TB

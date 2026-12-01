@@ -1,0 +1,16 @@
+flowchart LR
+  classDef bad fill:#fff0ee,stroke:#c0392b,color:#222
+  classDef good fill:#e9f7ee,stroke:#1c7c3c,color:#222
+  classDef n fill:#f5f7fa,stroke:#8a94a6,color:#222
+
+  subgraph AS["AS-IS"]
+    direction TB
+    a1["릴리스: provider ~> 7.0"]:::n --> a2["오늘 실행 7.3"]:::n
+    a1 --> a3["다음 달 실행 7.9"]:::bad
+    a2 & a3 --> a4["같은 JSON 인데 결과가 다를 수 있음"]:::bad
+  end
+  subgraph TB["TO-BE"]
+    direction TB
+    b1["릴리스에 .terraform.lock.hcl<br/>+ Terraform 버전 명시"]:::good --> b2["언제 실행해도 같은 버전"]:::good --> b3["버전 올림은 릴리스로만<br/>(시험 후 반영)"]:::good
+  end
+  AS ~~~ TB

@@ -1,0 +1,16 @@
+flowchart LR
+  classDef bad fill:#fff0ee,stroke:#c0392b,color:#222
+  classDef good fill:#e9f7ee,stroke:#1c7c3c,color:#222
+  classDef n fill:#f5f7fa,stroke:#8a94a6,color:#222
+
+  subgraph AS["AS-IS · polling"]
+    direction TB
+    a1["포탈"]:::n -- "30~60초마다 GET" --> a2["Provisioner"]:::n
+    a2 --> a3["과제 300개 × 진행 중<br/>조회 요청 누적"]:::bad
+  end
+  subgraph TB["TO-BE · 이벤트"]
+    direction TB
+    b1["Cloud Build 완료"]:::n --> b2["Pub/Sub 이벤트<br/>또는 포탈 webhook"]:::good --> b3["포탈 즉시 갱신"]:::good
+    b4["GET 조회는 그대로 유지<br/>(누락 대비)"]:::n
+  end
+  AS ~~~ TB

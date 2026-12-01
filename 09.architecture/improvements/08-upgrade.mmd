@@ -1,0 +1,17 @@
+flowchart LR
+  classDef bad fill:#fff0ee,stroke:#c0392b,color:#222
+  classDef good fill:#e9f7ee,stroke:#1c7c3c,color:#222
+  classDef n fill:#f5f7fa,stroke:#8a94a6,color:#222
+
+  subgraph AS["AS-IS"]
+    direction TB
+    a1["새 릴리스<br/>(예: Okta 켜기)"]:::n --> a2["새 과제만 반영"]:::n
+    a3["기존 과제 300개<br/>생성 당시 release 그대로"]:::bad
+  end
+  subgraph TB["TO-BE"]
+    direction TB
+    b1["새 릴리스"]:::n --> b2["UPGRADE 시험 과제 1개"]:::good --> b3{"정상?"}:::n
+    b3 -- 예 --> b4["일괄 UPGRADE<br/>10개씩 순서대로"]:::good
+    b3 -- 아니요 --> b5["중단 · 이전 릴리스 유지"]:::good
+  end
+  AS ~~~ TB

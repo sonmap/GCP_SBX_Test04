@@ -1,0 +1,15 @@
+flowchart LR
+  classDef bad fill:#fff0ee,stroke:#c0392b,color:#222
+  classDef good fill:#e9f7ee,stroke:#1c7c3c,color:#222
+  classDef n fill:#f5f7fa,stroke:#8a94a6,color:#222
+
+  subgraph AS["AS-IS · 한 번에 1건"]
+    direction TB
+    a1["과제1 20~30분"]:::n --> a2["과제2 20~30분"]:::n --> a3["…"]:::n --> a4["과제300<br/>합계 100시간 이상"]:::bad
+  end
+  subgraph TB["TO-BE · 과제 단계 병렬 · ALB 만 순서대로"]
+    direction TB
+    b0["대기열"]:::n --> b1["과제1 Terraform"]:::good & b2["과제2 Terraform"]:::good & b3["… 동시 10건"]:::good
+    b1 & b2 & b3 --> b4["ALB 단계 잠금<br/>URL 맵은 1건씩"]:::good --> b5["300건 약 10~15시간"]:::good
+  end
+  AS ~~~ TB

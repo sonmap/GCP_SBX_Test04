@@ -1,0 +1,16 @@
+flowchart LR
+  classDef bad fill:#fff0ee,stroke:#c0392b,color:#222
+  classDef good fill:#e9f7ee,stroke:#1c7c3c,color:#222
+  classDef n fill:#f5f7fa,stroke:#8a94a6,color:#222
+
+  subgraph AS["AS-IS"]
+    direction TB
+    a1["Python 테스트 통과"]:::n --> a2["릴리스 게시"]:::n --> a3["실제 과제 배포 때<br/>Terraform 오류 발견"]:::bad --> a4["과제 FAILED"]:::bad
+  end
+  subgraph TB["TO-BE"]
+    direction TB
+    b1["Python 테스트"]:::n --> b2["terraform fmt · validate"]:::good --> b3["terraform test<br/>A · B · C · 이전 · VM 형식별 계획"]:::good
+    b3 -- 통과 --> b4["릴리스 게시"]:::good
+    b3 -- 실패 --> b5["릴리스 중단<br/>과제 영향 없음"]:::good
+  end
+  AS ~~~ TB
