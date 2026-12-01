@@ -85,7 +85,7 @@ inventory_gke01() {
   run builds worker-pools list --project="${project}" --region="${REGION}" --format="table(name.basename(),state)"
   item "Cloud Build 최근 10건"
   run builds list --project="${project}" --region="${REGION}" --limit=10 \
-    --format="table(id.slice(0:8),createTime.date('%m-%d %H:%M'),status,tags.list())"
+    --format="table(id,createTime.date('%m-%d %H:%M'),status,tags.list())"
   item "Infrastructure Manager 배포"
   run infra-manager deployments list --project="${project}" --location="${REGION}" \
     --format="table(name.basename(),state,labels.task,labels.stage,updateTime.date('%m-%d %H:%M'))"
