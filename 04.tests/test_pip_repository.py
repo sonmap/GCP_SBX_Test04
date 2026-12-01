@@ -178,5 +178,38 @@ class StatusTests(unittest.TestCase):
         self.assertEqual(body['pods'][0]['packages'], {'ok': False, 'exit_code': 1, 'message': 'ERROR: x'})
 
 
+
+class TerraformErrorTests(unittest.TestCase):
+    DEPLOYMENT = {'state': 'FAILED', 'stateDetail': 'Revision failed', 'tfErrors': [
+        {'error': {'code': 400, 'details': [{'@type': 'type.googleapis.com/google.rpc.QuotaFailure', 'violations': [
+            {'description': 'Cloud billing quota exceeded: https://support.google.com/code/contact/billing_quota_increase',
+             'subject': 'billingAccounts/X'}]}]},
+         'errorDescription': 'Error: Error setting billing account "X" for\n  project "projects/p": googleapi: Error 400: Precondition check failed.'},
+        {'errorDescription': 'Error: Cannot destroy project as deletion_policy is set to PREVENT.'}]}
+
+    def test_error_text(self):
+        text = p.terraform_error_text(self.DEPLOYMENT)
+        self.assertIn('Error setting billing account "X" for project', text)
+        self.assertIn('[Cloud billing quota exceeded', text)
+        self.assertIn('deletion_policy is set to PREVENT', text)
+        self.assertEqual(p.terraform_error_text({'stateDetail': 'apply   failed'}), 'apply failed')
+
+    @mock.patch.dict(os.environ, ENV)
+    def test_failed_status_carries_the_terraform_error(self):
+        stages = [{'stage': 'group', 'state': 'ACTIVE'},
+                  {'stage': 'project', 'state': 'FAILED', 'error': p.terraform_error_text(self.DEPLOYMENT)}]
+        payload = json.dumps(make_request()).encode()
+        bundles = {f'{PREFIX}/dispatch.json': FakeBlob(f'{PREFIX}/dispatch.json', json.dumps({'build_id': 'build-1'}).encode()),
+                   f'{PREFIX}/approved-request.json': FakeBlob('a', payload)}
+        buckets = {ENV['BUNDLE_BUCKET']: FakeBucket(bundles), ENV['REQUEST_BUCKET']: FakeBucket({})}
+        for given, expected in ((stages, 'billing quota exceeded'), ([], 'roles/config.viewer')):
+            with storage_with(buckets), \
+                    mock.patch.object(p, 'find_build', return_value=build('FAILURE', [('terraform', 'FAILURE'), ('alb', 'QUEUED')])), \
+                    mock.patch.object(p, 'stage_states', return_value=given):
+                body = p.request_status(REQUEST_ID)[0]
+            self.assertEqual(body['status'], 'FAILED')
+            self.assertIn(expected, body['error']['message'])
+
+
 if __name__ == '__main__':
     unittest.main()

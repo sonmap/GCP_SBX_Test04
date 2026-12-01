@@ -731,6 +731,92 @@ gcloud infra-manager revisions describe "projects/${SBX_GKE_PROJECT}/locations/$
 
 `tfErrors` 의 `errorDescription` 이 Terraform 오류 원문입니다. 이 출력을 남깁니다.
 
+### T9 실패 사례: 결제 계정 할당량 초과 (2026-12-01)
+
+| 항목 | 내용 |
+|---|---|
+| 오류 | `Cloud billing quota exceeded` — `Error setting billing account "019BE7-53DD39-AF5098" for project "projects/gcp-sbx-edp-task11"` |
+| 뜻 | 결제 계정에 연결할 수 있는 프로젝트 수를 넘음. 프로젝트는 만들어졌고 결제 연결만 실패 |
+| 함께 나온 오류 | `Cannot destroy project as deletion_policy is set to PREVENT` — 실패한 프로젝트를 지우려다 보호 설정에 막힘. 프로젝트는 그대로 남음 |
+| 주의 | 같은 요청을 그대로 다시 내면 Terraform 이 이 프로젝트를 교체하려다 같은 보호 설정에 막혀 또 실패함 |
+| 결제 명령 위치 | infra-son01 은 Restricted VIP 를 써서 Cloud Billing API 가 막힘. **결제 명령은 Cloud Shell 에서** 실행 |
+
+**① 결제 계정 사용 현황 (Cloud Shell)**
+
+```bash
+# 실행 위치: Cloud Shell | 대상: 결제 계정 019BE7-53DD39-AF5098 (읽기 전용) | 실행 계정: admin@sonmap.net
+export BILLING_ACCOUNT="019BE7-53DD39-AF5098"
+gcloud billing projects list --billing-account="${BILLING_ACCOUNT}" --format="table(projectId,billingEnabled)"
+```
+
+**② 쓰지 않는 프로젝트의 결제 해제 (Cloud Shell)** — ① 목록에서 지워도 되는 시험 프로젝트를 골라 `UNUSED_PROJECT` 에 넣음. 결제가 끊기면 그 프로젝트의 유료 자원이 멈추므로 확인 후 실행. 할당량 증설을 요청하는 방법도 있음(오류 메시지의 링크).
+
+```bash
+# 실행 위치: Cloud Shell | 대상: 결제 연결 해제할 프로젝트 1개 | 실행 계정: admin@sonmap.net
+export UNUSED_PROJECT="여기에-해제할-프로젝트-ID"
+gcloud billing projects unlink "${UNUSED_PROJECT}"
+```
+
+**③ task11 프로젝트에 결제 연결 (Cloud Shell)**
+
+```bash
+# 실행 위치: Cloud Shell | 대상: gcp-sbx-edp-task11 | 실행 계정: admin@sonmap.net
+export BILLING_ACCOUNT="019BE7-53DD39-AF5098"
+export TASK_PROJECT="gcp-sbx-edp-task11"
+gcloud billing projects link "${TASK_PROJECT}" --billing-account="${BILLING_ACCOUNT}"
+gcloud billing projects describe "${TASK_PROJECT}" --format="value(billingEnabled)"
+```
+
+`True` 가 나와야 다음으로 감.
+
+**④ 실패한 배포 기록만 지움 (프로젝트는 남김)**
+
+```bash
+# 실행 위치: infra-son01 | 대상: Infrastructure Manager 배포 1개 | 실행 계정: user01@sonmap.net | 가장: tf-manager
+export SBX_GKE_PROJECT="gcp-sbx-gke01"
+export REGION="asia-northeast3"
+export ADMIN_ACCOUNT="user01@sonmap.net"
+export TF_MANAGER="tf-manager@gcp-sbx-gke01.iam.gserviceaccount.com"
+export FAILED_DEPLOYMENT="sbxtest01-task11-9ff392ab-project"
+gcloud infra-manager deployments delete "${FAILED_DEPLOYMENT}" --project="${SBX_GKE_PROJECT}" --location="${REGION}" \
+  --delete-policy=abandon --quiet --account="${ADMIN_ACCOUNT}" --impersonate-service-account="${TF_MANAGER}"
+```
+
+`--delete-policy=abandon` 은 Terraform 기록만 지우고 실제 프로젝트는 지우지 않음.
+
+**⑤ 만들어진 프로젝트를 그대로 쓰는 요청으로 다시 제출**
+
+```bash
+# 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: 과제 task11 | 실행 계정: user01@sonmap.net | 가장: sbx-manager
+cd ~/GCP_SBX_Test04
+mkdir -p .local
+python3 - <<'PY'
+import json
+path = "03.sandbox_deploy/03.1.request/examples/test-task11-sa.json"
+document = json.load(open(path, encoding="utf-8"))
+document["project"]["create_project"] = False   # 이미 있는 gcp-sbx-edp-task11 을 사용
+json.dump(document, open(".local/test-task11-adopt.json", "w", encoding="utf-8"), indent=2, ensure_ascii=False)
+print("project.create_project =", document["project"]["create_project"])
+PY
+./03.sandbox_deploy/submit-request.sh .local/test-task11-adopt.json --watch
+```
+
+`10-project` 단계는 프로젝트를 새로 만들지 않고 API 활성화와 권한만 적용함. 이후 단계는 T9 와 같음.
+
+**⑥ 결과 화면에 단계가 비어 나올 때** — Provisioner 의 단계 조회 권한(1차 3-24)을 확인함.
+
+```bash
+# 실행 위치: infra-son01 | 대상: gcp-sbx-gke01 (읽기 전용) | 실행 계정: user01@sonmap.net | 가장: tf-manager
+export SBX_GKE_PROJECT="gcp-sbx-gke01"
+export ADMIN_ACCOUNT="user01@sonmap.net"
+export TF_MANAGER="tf-manager@gcp-sbx-gke01.iam.gserviceaccount.com"
+export SBX_MANAGER="sbx-manager@gcp-sbx-gke01.iam.gserviceaccount.com"
+gcloud projects get-iam-policy "${SBX_GKE_PROJECT}" --account="${ADMIN_ACCOUNT}" --impersonate-service-account="${TF_MANAGER}" \
+  --flatten="bindings[].members" --filter="bindings.members:serviceAccount:${SBX_MANAGER}" --format="value(bindings.role)" | sort
+```
+
+목록에 `roles/config.viewer` 가 없으면 1차 3-24 를 실행함.
+
 ## T10. 신규 생성 (Pod 여러 개)
 
 Pod 2개짜리 과제 `task31` 을 만듭니다. 둘째 Pod 는 중지 상태(`running: false`)로 만들어집니다.

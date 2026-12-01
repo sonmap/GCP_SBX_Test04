@@ -886,6 +886,23 @@ def find_build(request_id: str, build_id: str = ""):
     return next(iter(builds), None)
 
 
+def terraform_error_text(deployment: dict) -> str:
+    """First Terraform error of a failed Infrastructure Manager deployment, with
+    quota violations, in one line for a portal to show."""
+    parts = []
+    for item in deployment.get("tfErrors", [])[:2]:
+        text = " ".join((item.get("errorDescription") or "").split())
+        for detail in (item.get("error") or {}).get("details", []):
+            for violation in detail.get("violations", []):
+                if violation.get("description"):
+                    text += f" [{violation['description']}]"
+        if text:
+            parts.append(text)
+    if not parts and deployment.get("stateDetail"):
+        parts.append(" ".join(deployment["stateDetail"].split()))
+    return " | ".join(parts)[:1000]
+
+
 def stage_states(payload: dict) -> list[dict]:
     """Infrastructure Manager state of each stage. Best effort: [] when it cannot be read."""
     try:
@@ -903,15 +920,20 @@ def stage_states(payload: dict) -> list[dict]:
                 f"https://config.googleapis.com/v1/projects/{project}/locations/{region}/deployments/{name}",
                 timeout=10,
             )
+            detail = ""
             if response.status_code == 200:
-                state = response.json().get("state", "UNKNOWN")
+                body = response.json()
+                state = body.get("state", "UNKNOWN")
+                if state == "FAILED":
+                    detail = terraform_error_text(body)
             elif response.status_code == 404:
                 state = "NOT_CREATED"
             else:
                 # No permission (roles/config.viewer) or an API error: report nothing
                 # rather than a wrong state.
                 raise RuntimeError(f"deployment lookup returned {response.status_code}")
-            states.append({"stage": STAGES[stage][1], "deployment": name, "state": state})
+            states.append({"stage": STAGES[stage][1], "deployment": name, "state": state,
+                           **({"error": detail} if detail else {})})
         return states
     except Exception:
         app.logger.warning("stage states are unavailable", exc_info=True)
@@ -987,11 +1009,14 @@ def request_status(request_id: str) -> tuple[dict, int]:
             result["warnings"] = warnings
     if result["status"] == "FAILED":
         failed_step = next((step["id"] for step in steps if step["status"] not in ("SUCCESS", "QUEUED")), "")
-        failed_stage = next((item["stage"] for item in result["stages"] if item["state"] == "FAILED"), "")
-        result["error"] = {
-            "step": failed_step, "stage": failed_stage,
-            "message": f"build {build_status.lower()}" + (f" at stage {failed_stage}" if failed_stage else ""),
-        }
+        failed = next((item for item in result["stages"] if item["state"] == "FAILED"), {})
+        failed_stage = failed.get("stage", "")
+        message = f"build {build_status.lower()}" + (f" at stage {failed_stage}" if failed_stage else "")
+        if failed.get("error"):
+            message += f": {failed['error']}"
+        elif not result["stages"]:
+            message += " (stage states unavailable: check roles/config.viewer of the Provisioner, infra guide 3-24)"
+        result["error"] = {"step": failed_step, "stage": failed_stage, "message": message}
     return result, 200
 
 
