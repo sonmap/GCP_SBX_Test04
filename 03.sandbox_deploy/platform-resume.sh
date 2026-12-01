@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # 비용 절감 중지 뒤 다시 켜기 (infra-son01 에서 실행). 이미 켜진 것은 건너뜀.
+#   0) PostgreSQL · 포탈 웹 · 예약 실행기 시작
 #   1) 내부 ALB 전달 규칙 2개 (80 · 443) — 없을 때만 생성
 #   2) 과제 시작 (인자로 받은 과제, 생략 시 task01)
 #
@@ -37,6 +38,10 @@ ensure_rule() {
   fi
 }
 
+echo "== 0/3 PostgreSQL · 포탈 웹 · 예약 실행기"
+sudo systemctl start postgresql sandbox-portal.service sandbox-portal-scheduler.timer
+systemctl is-active postgresql sandbox-portal.service sandbox-portal-scheduler.timer | paste -sd' ' -
+
 echo "== 1/3 내부 ALB 전달 규칙"
 ensure_rule fr-alb-sbxtest01-shared-http 80 http http-proxy-alb-sbxtest01-shared
 ensure_rule fr-alb-sbxtest01-shared-https 443 https https-proxy-alb-sbxtest01-shared
@@ -58,4 +63,6 @@ for attempt in $(seq 1 30); do
 done
 kubectl get pods -A --no-headers 2>/dev/null | awk '$1 ~ /^sbx-/ {printf "%-28s %-40s %-6s %s\n",$1,$2,$3,$4}'
 echo
-echo "PC 에서 연결: 10.pc-connect/connect.ps1 (관리자 PowerShell)"
+"${ROOT}/03.sandbox_deploy/platform-status.sh"
+echo
+echo "PC 에서 연결: 11.daily-ops/README.md 의 '3. PC 연결'"
