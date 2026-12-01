@@ -184,3 +184,5 @@ gcloud.cmd compute instances list --project=gcp-prod-edp-hub-vpchost --account=a
 | 삭제한 전달 규칙 설정 | `.local/fr-alb-sbxtest01-shared-http.json` · `…-https.json` (다시 만들 때는 스크립트가 같은 값으로 생성) |
 | 포탈 DB | 서비스만 멈춤. 계정 · 요청 이력은 그대로 |
 | 데이터 지우기 | 이 절차에는 없음. 과제 · 디스크 삭제는 별도로 판단 |
+| 오래 안 쓸 과제 | 중지 대신 종료·보관(ARCHIVE): 스냅샷 + ALB 경로 제거, 복원 가능 (포탈 과제 화면 · e2e T20) |
+| 매일 점검 (선택) | `./03.sandbox_deploy/ops-check.sh alb` · `./03.sandbox_deploy/ops-check.sh drift-wait` (결과가 IN_SYNC 가 아니면 종료 코드 2) |

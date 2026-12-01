@@ -9,7 +9,8 @@ import secrets
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
-RUNTIME_ONLY_IGNORED = ("schema_version", "request_id", "approval", "action", "document_version", "requested_by")
+RUNTIME_ONLY_IGNORED = ("schema_version", "request_id", "approval", "action", "document_version", "requested_by",
+                        "lifecycle")
 DAYS = ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"]
 TASK_RE = re.compile(r"^[a-z][a-z0-9-]{2,19}$")
 TIME_RE = re.compile(r"^([01][0-9]|2[0-3]):[0-5][0-9]$")
@@ -353,6 +354,8 @@ def update_document(current: dict, changed: dict, requested_by: str, latest_sour
     The release is moved to the newest one only when something has to be built;
     a start/stop or schedule change keeps it, so it is applied directly."""
     document = copy.deepcopy(changed)
+    # lifecycle (ARCHIVED ...) belongs to the platform; an UPDATE makes the task ACTIVE again.
+    document.pop("lifecycle", None)
     document.update(envelope("UPDATE", current["task"]["name"], requested_by))
     document["document_version"] = current.get("document_version", 0) + 1
     document["source"] = current["source"] if only_runtime_changes(document, current) else latest_source
@@ -455,3 +458,44 @@ def due_actions(summaries: list[dict], now: datetime, default_stop: str, default
             if not item["running"] and not done(item["task"], day, "start"):
                 due["start"].append(item["task"])
     return due
+
+
+# ------------------------------------------------------------------ task operations (2.1, optional)
+OPERATION_LABELS = {"ARCHIVE": "ARC", "DELETE": "DEL", "RETRY": "RETRY", "UPGRADE": "UPGRADE"}
+
+
+def operation_document(action: str, requested_by: str, *, task: str = "", retry_of: str = "",
+                       tasks: list[str] | None = None, selector: dict | None = None, reason: str = "",
+                       snapshot: bool = True, force: bool = False) -> dict:
+    """ARCHIVE / DELETE (task), RETRY (retry_of), UPGRADE (tasks or selector)."""
+    document = envelope(action, OPERATION_LABELS[action] + task.upper(), requested_by)
+    if action in ("ARCHIVE", "DELETE"):
+        if not TASK_RE.fullmatch(task):
+            raise ValueError("과제 ID 가 올바르지 않습니다")
+        document.update(task=task, options={"snapshot": snapshot})
+    elif action == "RETRY":
+        document["retry_of"] = retry_of
+    else:
+        if tasks:
+            document["tasks"] = sorted(set(tasks))
+        else:
+            document["selector"] = selector or {"all": True}
+        if force:
+            document["force"] = True
+    if reason:
+        document["reason"] = reason[:200]
+    return document
+
+
+def expiring(summaries: list[dict], today, days: int = 7) -> list[dict]:
+    """Active tasks whose expires_on is within `days` (or past): the D-7 notice."""
+    found = []
+    for item in summaries:
+        expires = item.get("expires_on", "")
+        if not expires or item.get("lifecycle", "ACTIVE") != "ACTIVE":
+            continue
+        left = (datetime.strptime(expires, "%Y-%m-%d").date() - today).days
+        if left <= days:
+            found.append({"task": item["task"], "expires_on": expires, "days_left": left})
+    return sorted(found, key=lambda item: item["days_left"])
+

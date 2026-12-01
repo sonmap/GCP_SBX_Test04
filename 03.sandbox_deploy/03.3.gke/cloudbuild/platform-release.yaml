@@ -11,6 +11,56 @@ steps:
           exit 1
         fi
 
+  # ① Version lock + ② checks before anything is built or published.
+  # Terraform 1.5.7 = the version Infrastructure Manager runs (TF_VERSION_CONSTRAINT).
+  # Each stage gets a .terraform.lock.hcl (exact provider versions and hashes for
+  # linux_amd64); publish-sandbox-source.sh ships it inside sandbox-source.zip, so
+  # every apply of this release uses the same providers.
+  - name: hashicorp/terraform:${_TF_VERSION}
+    id: terraform-lock-validate
+    entrypoint: sh
+    args:
+      - -ceu
+      - |
+        cd 03.sandbox_deploy/03.2.terraform/deployments
+        if ! terraform fmt -check -recursive -diff -no-color . ; then
+          echo "terraform fmt: the files above are not formatted (run: terraform fmt -recursive)" >&2
+          if [ "${_TF_FMT_ENFORCE}" = "true" ]; then exit 1; fi
+        fi
+        for stage in */ ; do
+          stage="$${stage%/}"
+          echo "== $${stage}"
+          cd "$${stage}"
+          rm -rf .terraform .terraform.lock.hcl
+          terraform init -backend=false -input=false -no-color > /dev/null
+          terraform providers lock -platform=linux_amd64 -no-color
+          terraform validate -no-color
+          grep -E '^provider|^  version' .terraform.lock.hcl
+          rm -rf .terraform
+          cd ..
+        done
+
+  # terraform test needs Terraform >= 1.7 (mock providers). It runs on a copy, so
+  # the lock files written above stay as they are.
+  - name: hashicorp/terraform:${_TF_TEST_VERSION}
+    id: terraform-test
+    entrypoint: sh
+    args:
+      - -ceu
+      - |
+        for stage in 03.sandbox_deploy/03.2.terraform/deployments/*/ ; do
+          [ -d "$${stage}tests" ] || continue
+          work="/tmp/test-$$(basename "$${stage}")"
+          cp -r "$${stage}" "$${work}"
+          cd "$${work}"
+          terraform init -backend=false -input=false -no-color > /dev/null
+          if ! terraform test -no-color; then
+            echo "terraform test failed: $${stage}" >&2
+            if [ "${_TF_TEST_ENFORCE}" = "true" ]; then exit 1; fi
+          fi
+          cd /workspace
+        done
+
   - name: gcr.io/cloud-builders/docker
     id: build-automation-runner
     args:
@@ -57,7 +107,7 @@ steps:
       - |
         set -o pipefail
         release_id="${_RELEASE_ID}"
-        bash 03.sandbox_deploy/03.3.gke/cloudbuild/publish-sandbox-source.sh "${_BUNDLE_BUCKET}" "$${release_id}" | tee /workspace/source.env
+        REQUIRE_TERRAFORM_LOCK=true bash 03.sandbox_deploy/03.3.gke/cloudbuild/publish-sandbox-source.sh "${_BUNDLE_BUCKET}" "$${release_id}" | tee /workspace/source.env
         . /workspace/source.env
 
         export RELEASE_ID="$${release_id}"
@@ -73,6 +123,7 @@ steps:
         import os
 
         payload = {
+            "terraform_version": "${_TF_VERSION}",
             "release_id": os.environ["RELEASE_ID"],
             "git_commit": os.environ["COMMIT_SHA_VALUE"],
             "runner_image": os.environ["RUNNER_IMAGE"],
@@ -121,6 +172,13 @@ substitutions:
   _PROVISIONER_IMAGE_REPO: asia-northeast3-docker.pkg.dev/gcp-prod-edp-edge-509423/ar-sbxtest01-platform/run-sbxtest01-provisioner
   _RELEASE_ID: git-manual
   _COMMIT_SHA: manual
+  # Same as TF_VERSION_CONSTRAINT of the Provisioner (Infrastructure Manager).
+  _TF_VERSION: "1.5.7"
+  _TF_TEST_VERSION: "1.9.8"
+  # true = a formatting difference fails the release (false: printed only).
+  _TF_FMT_ENFORCE: "false"
+  # true = a failed terraform test fails the release.
+  _TF_TEST_ENFORCE: "true"
 
 options:
   logging: CLOUD_LOGGING_ONLY

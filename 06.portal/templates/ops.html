@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>운영 점검 <span class="muted">배포 대기열 · ALB 경로 · 드리프트 · 릴리스 갱신</span></h1>
+
+<div class="card scroll">
+  <h2 style="margin-top:0">배포 대기열</h2>
+  {% if queue.error %}<div class="flash error">{{ queue.error }}</div>{% else %}
+  <p>동시 배포 상한 <b>{{ queue.limit or '없음' }}</b> · 실행 중 <b>{{ queue.running|length }}</b> · 대기 <b>{{ queue.waiting|length }}</b>
+     <span class="muted">· 한 과제는 한 번에 하나만 배포됨</span></p>
+  <table><tr><th>순서</th><th>요청</th><th>과제</th><th>종류</th><th>대기 이유</th><th>대기 시작 (UTC)</th></tr>
+  {% for item in queue.running %}<tr><td>실행 중</td><td class="muted">{{ item.build_id }}</td><td>{{ item.task }}</td><td>{{ item.status }}</td><td></td><td></td></tr>{% endfor %}
+  {% for item in queue.waiting %}<tr><td>{{ item.position }}</td><td><a href="{{ url_for('request_detail', request_id=item.request_id) }}">{{ item.request_id }}</a></td>
+    <td>{{ item.task }}</td><td>{{ item.action }}</td><td class="wrap">{{ item.reason }}</td><td>{{ item.queued_at }}</td></tr>
+  {% else %}<tr><td colspan="6" class="muted">대기 중인 요청이 없습니다.</td></tr>{% endfor %}</table>
+  {% endif %}
+  <form method="post" class="row"><input type="hidden" name="csrf" value="{{ csrf }}">
+    <button class="plain" name="step" value="tick">대기열 처리 · 완료 알림 (/tick)</button>
+    <span class="muted">예약 실행기가 몇 분마다 자동으로 호출함</span></form>
+</div>
+
+<div class="card scroll">
+  <h2 style="margin-top:0">ALB 경로 대조</h2>
+  {% if alb is defined %}
+    {% if alb.error %}<div class="flash error">{{ alb.error }}</div>{% else %}
+    <p><span class="tag {{ 'on' if alb.status == 'OK' else 'bad' }}">{{ alb.status }}</span> 문제 {{ alb.problems }}건 · {{ alb.url_map }} · {{ alb.checked_at }}</p>
+    <table><tr><th>과제</th><th>Pod · 컨테이너</th><th>주소</th><th>경로</th><th>백엔드</th><th>정상 엔드포인트</th><th>결과</th></tr>
+    {% for item in alb['items'] %}<tr><td>{{ item.task }}</td><td>{{ item.pod or '-' }} · {{ item.container }}</td><td class="wrap">{{ item.url }}</td>
+      <td>{{ item.route }}</td><td class="wrap">{{ item.backend }}{% if item.routed_to and item.routed_to != item.backend %}<br><span class="muted">실제 {{ item.routed_to }}</span>{% endif %}</td>
+      <td>{% if item.endpoints is defined %}{{ item.healthy }} / {{ item.endpoints }}{% endif %}{% if not item.running %} <span class="muted">(중지)</span>{% endif %}</td>
+      <td><span class="tag {{ 'on' if item.result == 'OK' else 'bad' }}">{{ item.result }}</span></td></tr>{% endfor %}
+    {% for item in alb.orphans %}<tr><td class="muted">(문서 없음)</td><td></td><td class="wrap">{{ item.paths }}</td><td>{{ item.path_matcher }}</td><td>{{ item.backend }}</td><td></td><td><span class="tag bad">ORPHAN</span></td></tr>{% endfor %}
+    </table>
+    {% endif %}
+  {% else %}
+    <p class="muted">과제 문서와 공유 URL 맵 · 백엔드 · NEG 상태를 비교함 (과제 수에 따라 수십 초)</p>
+  {% endif %}
+  <a class="button plain" href="{{ url_for('ops', alb=1) }}">ALB 점검 실행</a>
+</div>
+
+<div class="card scroll">
+  <h2 style="margin-top:0">드리프트 (Terraform 상태 ↔ 실제 자원)</h2>
+  {% if drift.error %}<p class="muted">{{ drift.error }}</p>{% else %}
+  <p><span class="tag {{ 'on' if drift.status == 'IN_SYNC' else 'bad' }}">{{ drift.status }}</span>
+     {{ drift.drift_id }} · {{ drift.finished_at }} · {% for key, value in drift.counts.items() %}{{ key }} {{ value }} {% endfor %}</p>
+  <table><tr><th>과제</th><th>단계</th><th>결과</th><th>바뀔 자원</th></tr>
+  {% for item in drift['items'] %}<tr><td>{{ item.task }}</td><td>{{ item.stage }}</td>
+    <td><span class="tag {{ 'on' if item.status in ('IN_SYNC', 'NOT_DEPLOYED') else 'bad' }}">{{ item.status }}</span></td>
+    <td class="wrap">{% for change in item.changes %}{{ change.address }} ({{ change.actions|join('/') }})<br>{% endfor %}{{ item.get('error', '') }}</td></tr>{% endfor %}
+  </table>
+  {% endif %}
+  <form method="post" class="row"><input type="hidden" name="csrf" value="{{ csrf }}">
+    <button class="plain" name="step" value="drift">드리프트 점검 시작</button>
+    <span class="muted">과제마다 Infrastructure Manager 미리보기 1건 (마지막 단계). 바꾸는 것 없음</span></form>
+</div>
+
+<form method="post" class="card"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="step" value="upgrade">
+  <h2 style="margin-top:0">릴리스 갱신 (UPGRADE)</h2>
+  <p>최신 릴리스 <b>{{ release.get('release_id', '-') }}</b> 로 과제를 다시 적용함. 과제마다 UPDATE 요청 1건이 만들어지고 대기열 순서대로 실행됨</p>
+  <div class="grid">
+    <div><label>대상</label><select name="scope">
+      <option value="all">전체 과제</option>
+      {% for area in portal.areas %}<option value="{{ area }}">종류: {{ area }}</option>{% endfor %}
+      <option value="tasks">아래 과제만</option></select></div>
+    <div><label>과제 ID <span class="muted">(대상이 '아래 과제만' 일 때 · 줄바꿈 또는 쉼표)</span></label><input type="text" name="tasks"></div>
+    <div><label>사유</label><input type="text" name="reason" maxlength="200"></div>
+  </div>
+  <label class="inline" style="margin-top:10px"><input type="checkbox" name="force"> 이미 최신 릴리스인 과제도 다시 적용</label>
+  <div class="row"><button>릴리스 갱신 요청</button></div>
+</form>
+{% endblock %}

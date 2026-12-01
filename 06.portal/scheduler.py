@@ -5,7 +5,11 @@
 
 It reads the task list from the Provisioner, works out which tasks reached their
 start or stop time (workload.schedule; default stop from the portal config) and
-submits one SCALE request for each direction."""
+submits one SCALE request for each direction.
+
+Each run also calls POST /tick on the Provisioner: queued deployments (WAITING)
+are started when there is room, and finished requests are announced on the
+Pub/Sub topic (NOTIFY_TOPIC). Then the portal reads the state of its open requests."""
 import sys
 from datetime import datetime, timezone
 
@@ -40,9 +44,32 @@ def run(config: dict, db: Database, backend, now: datetime | None = None, dry_ru
     return due
 
 
+def housekeeping(db: Database, backend) -> dict:
+    """POST /tick, then refresh every open request (WAITING / RUNNING ...)."""
+    code, body = backend.call("POST", "/tick", None)
+    refreshed = 0
+    for row in db.open_requests():
+        request_id = row["request_id"]
+        try:
+            status = backend.get(f"/requests/{request_id}")
+        except Exception:
+            continue
+        if status.get("status") and status["status"] not in ("NOT_FOUND", "UPLOADED"):
+            db.update_request(request_id, status["status"], status)
+            refreshed += 1
+    return {"tick": code, "started": len(body.get("started", [])), "notified": body.get("notified", 0),
+            "refreshed": refreshed}
+
+
 if __name__ == "__main__":
     configuration = load_config()
     database = Database()
     database.init()
-    outcome = run(configuration, database, Provisioner(configuration), dry_run="--dry-run" in sys.argv)
+    provisioner = Provisioner(configuration)
+    outcome = run(configuration, database, provisioner, dry_run="--dry-run" in sys.argv)
     print(f"start: {outcome['start']}\nstop: {outcome['stop']}")
+    if "--dry-run" not in sys.argv:
+        try:
+            print(f"housekeeping: {housekeeping(database, provisioner)}")
+        except Exception as error:  # the schedule must not fail because of it
+            print(f"housekeeping skipped: {error}")

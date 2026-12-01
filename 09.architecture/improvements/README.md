@@ -4,21 +4,25 @@
 
 ![전체 순서](00-overview.png)
 
-| 순위 | 항목 | 묶음 | 그림 |
-|---|---|---|---|
-| 1 | 버전 고정 | 1차 | [04-lock.png](04-lock.png) |
-| 2 | 릴리스 전 자동 검사 | 1차 | [05-ci.png](05-ci.png) |
-| 3 | 병렬 처리 (Pool 할당량 · 범위 + 중복 방지 · 상한) | 1차 | [03-parallel.png](03-parallel.png) |
-| 4 | 종료 · 삭제 (ARCHIVE · DELETE) | 2차 | [06-lifecycle.png](06-lifecycle.png) |
-| 5 | 실패 시 RETRY | 2차 | [02-retry.png](02-retry.png) |
-| 6 | 사전 점검 4가지 | 2차 | [01-preflight.png](01-preflight.png) |
-| 7 | 릴리스 갱신 (UPGRADE) | 2차 | [08-upgrade.png](08-upgrade.png) |
-| 8 | ALB 경로 대조 | 3차 | [10-alb-check.png](10-alb-check.png) |
-| 9 | 드리프트 감지 | 3차 | [09-drift.png](09-drift.png) |
-| 10 | 완료 알림 | 3차 | [07-notify.png](07-notify.png) |
-| 11 | 50-workload 모듈 정리 | 3차 | [11-module.png](11-module.png) |
-| 12 | 권한 분리 | 결정 필요 | [12-iam.png](12-iam.png) |
-| 13 | 할당량 확인 (Infra Manager · Cloud Build) | 결정 필요 | [13-quota.png](13-quota.png) |
+| 순위 | 항목 | 묶음 | 상태 | 구현 위치 | 실환경 확인 | 그림 |
+|---|---|---|---|---|---|---|
+| 1 | 버전 고정 | 1차 | 구현 (가능) | `platform-release.yaml` terraform-lock-validate · 소스 zip 에 `.terraform.lock.hcl` 포함 · `PROVIDER_SOURCE=registry` | T18 | [04-lock.png](04-lock.png) |
+| 2 | 릴리스 전 자동 검사 | 1차 | 구현 (가능) · fmt 는 경고만 (`_TF_FMT_ENFORCE=false`) | validate (Terraform 1.5.7) · `terraform test` (1.9.8, 형식 A/B/C/이전) | T18 | [05-ci.png](05-ci.png) |
+| 3 | 병렬 처리 | 1차 | 구현 (가능) · 할당량 · Pool 범위는 설정 명령만 (명령서 5-10) | 과제별 잠금 `locks/` · `MAX_PARALLEL_DEPLOYMENTS` · 대기열 `queue/` · `WAITING` · `/queue` · `/tick` | T19 | [03-parallel.png](03-parallel.png) |
+| 4 | 종료 · 삭제 (ARCHIVE · DELETE) | 2차 | 구현 (가능) · 프로젝트 · 데이터 · 디스크 삭제는 수동 (의도) | `task-operation.schema.json` · `task_lifecycle.py` · 포탈 과제 화면 · D-7 안내 | T20 | [06-lifecycle.png](06-lifecycle.png) |
+| 5 | 실패 시 RETRY | 2차 | 구현 (가능) | `retry_of` · 포탈 "다시 시도" | T21 | [02-retry.png](02-retry.png) |
+| 6 | 사전 점검 4가지 | 2차 | 구현 (가능) · 권한 없는 항목은 경고 | `preflight()` 프로젝트 ID · 그룹 · 이미지(+노드 pull) · 이전 디스크 | T21 | [01-preflight.png](01-preflight.png) |
+| 7 | 릴리스 갱신 (UPGRADE) | 2차 | 구현 (가능) | 과제별 UPDATE `<요청>-U001…` · 대기열 순서 · 포탈 운영 점검 | T22 | [08-upgrade.png](08-upgrade.png) |
+| 8 | ALB 경로 대조 | 3차 | 구현 (가능) | `GET /alb/check` · `/tasks/<과제>/alb` · `ops-check.sh alb` | T23 | [10-alb-check.png](10-alb-check.png) |
+| 9 | 드리프트 감지 | 3차 | 구현 (가능) | `POST /drift` · `drift_check.py` (Infra Manager 미리보기) · `ops-check.sh drift-wait` | T23 | [09-drift.png](09-drift.png) |
+| 10 | 완료 알림 | 3차 | 구현 (가능) · 토픽은 선택 (`NOTIFY_TOPIC`) | Pub/Sub 발행 1회 · `/tick` · 명령서 5-9 | T23 | [07-notify.png](07-notify.png) |
+| 11 | 50-workload 모듈 정리 | 3차 | 구현 (가능) | `modules/jupyter-pod` · `moved` (고정 8개 + 요청별 `workload-moves.tf`) | T18 · T22 | [11-module.png](11-module.png) |
+| 12 | 권한 분리 | 결정 필요 | 결정 필요 (구현 가능) | — | — | [12-iam.png](12-iam.png) |
+| 13 | 할당량 확인 (Infra Manager · Cloud Build) | 결정 필요 | 결정 필요 (구현 가능) | 명령서 5-10 (Pool vCPU 조회 · 증설 요청) | — | [13-quota.png](13-quota.png) |
+
+구현 후 흐름: ![구현 결과](14-implemented.png) ([14-implemented.mmd](14-implemented.mmd))
+
+새 JSON 은 모두 **선택**. 기존 2.1 과제 문서(CREATE · UPDATE) · SCALE · BUILD_IMAGE 는 바뀌지 않음. 새 동작은 별도 문서 `task-operation.schema.json` (ARCHIVE · DELETE · RETRY · UPGRADE) 과 응답의 새 상태 `WAITING` · `DISPATCHED` 뿐.
 
 색: 빨강 = 현재 문제 · 초록 = 개선 후 · 회색 = 변화 없음
 

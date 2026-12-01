@@ -1,0 +1,171 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sonmap.net/schemas/sandbox-task-operation-v2.1.schema.json",
+  "title": "Sandbox task operation (ARCHIVE / DELETE / RETRY / UPGRADE)",
+  "description": "과제 문서(CREATE/UPDATE)와 따로 보내는 운영 요청. 모두 선택 기능이며 2.1 과제 문서 형식은 바뀌지 않는다.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "request_id",
+    "approval",
+    "action"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "2.1"
+    },
+    "request_id": {
+      "type": "string",
+      "pattern": "^REQ-[A-Z0-9-]{6,64}$"
+    },
+    "requested_by": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$",
+      "description": "포탈에서 요청한 사람. 이력용."
+    },
+    "approval": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "approval_id",
+        "approved_at"
+      ],
+      "properties": {
+        "status": {
+          "const": "APPROVED"
+        },
+        "approval_id": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 128
+        },
+        "approved_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    },
+    "action": {
+      "enum": [
+        "ARCHIVE",
+        "DELETE",
+        "RETRY",
+        "UPGRADE"
+      ],
+      "description": "ARCHIVE=중지·디스크 스냅샷·ALB 경로 제거 (복원은 running=true UPDATE). DELETE=ARCHIVE + 워크로드·백엔드 삭제 (프로젝트·데이터·디스크는 남김). RETRY=실패한 요청을 같은 문서로 다시 실행. UPGRADE=적용된 과제를 최신 릴리스로 다시 적용."
+    },
+    "task": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{2,19}$",
+      "description": "ARCHIVE·DELETE 대상 과제."
+    },
+    "options": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "snapshot": {
+          "type": "boolean",
+          "default": true,
+          "description": "ARCHIVE·DELETE 전에 데이터 디스크 스냅샷을 만든다."
+        }
+      }
+    },
+    "retry_of": {
+      "type": "string",
+      "pattern": "^REQ-[A-Z0-9-]{6,64}$",
+      "description": "RETRY 대상 (FAILED 상태인 요청 ID)."
+    },
+    "tasks": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 1000,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9-]{2,19}$"
+      },
+      "description": "UPGRADE 대상 과제. selector 와 둘 중 하나."
+    },
+    "selector": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "area": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9]{1,15}$",
+          "description": "영역. 허용값은 ALLOWED_AREAS 환경변수."
+        },
+        "all": {
+          "const": true
+        }
+      }
+    },
+    "force": {
+      "type": "boolean",
+      "default": false,
+      "description": "UPGRADE: 이미 최신 릴리스인 과제도 다시 적용."
+    },
+    "reason": {
+      "type": "string",
+      "maxLength": 200
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "action": {
+            "enum": [
+              "ARCHIVE",
+              "DELETE"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "task"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "action": {
+            "const": "RETRY"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "retry_of"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "action": {
+            "const": "UPGRADE"
+          }
+        }
+      },
+      "then": {
+        "oneOf": [
+          {
+            "required": [
+              "tasks"
+            ]
+          },
+          {
+            "required": [
+              "selector"
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

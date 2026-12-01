@@ -1,0 +1,39 @@
+flowchart TB
+  classDef new fill:#e9f7ee,stroke:#1c7c3c,color:#222
+  classDef same fill:#f5f7fa,stroke:#8a94a6,color:#222
+  classDef store fill:#fff4d6,stroke:#c98a00,color:#222
+
+  P["포탈<br/>JSON 업로드 → POST /provision"]:::same
+  subgraph PV["Provisioner (Cloud Run)"]
+    direction TB
+    V["규격 검사<br/>2.1 과제 문서 · SCALE · BUILD_IMAGE<br/>+ 선택: ARCHIVE · DELETE · RETRY · UPGRADE"]:::new
+    PF["⑥ 사전 점검<br/>프로젝트 ID · 그룹 · 이미지 · 이전 디스크<br/>확실한 문제 400 · 권한 부족 경고"]:::new
+    D{"바로 적용?<br/>running · 일정 · SCALE"}:::same
+    Q{"③ 시작 가능?<br/>과제 잠금 + 동시 상한"}:::new
+    W["WAITING<br/>queue/ 순서대로"]:::new
+  end
+  L[("locks/task-과제.json<br/>queue/*.json")]:::store
+  subgraph CB["Cloud Build (Private Pool · tf-manager)"]
+    direction TB
+    TF["terraform: Infra Manager apply<br/>① 릴리스 lock 버전 · ⑪ module.pod + moved"]:::new
+    ALB["alb: 백엔드 · URL 맵"]:::same
+    LC["④ task_lifecycle.py<br/>중지 → 스냅샷 → 경로 제거 (→ 삭제)"]:::new
+    DR["⑨ drift_check.py<br/>미리보기 → 변경 수"]:::new
+  end
+  T["POST /tick (예약 실행기 5분)<br/>대기열 시작 + ⑩ 완료 알림 1회"]:::new
+  PS[("Pub/Sub NOTIFY_TOPIC")]:::store
+  OPS["⑧ GET /alb/check · ⑨ GET /drift · GET /queue<br/>포탈 '운영 점검'"]:::new
+  REL["①② 릴리스 빌드<br/>lock · validate · terraform test → zip"]:::new
+
+  P --> V --> PF --> D
+  D -- 예 --> APPLY["GKE 직접 적용 (200)"]:::same
+  D -- 아니오 --> Q
+  Q -- 가능 --> TF --> ALB
+  Q -- 대기 --> W
+  Q <--> L
+  W <--> L
+  Q -- "ARCHIVE · DELETE" --> LC
+  T --> W
+  T --> PS
+  REL -. "sandbox-source.zip<br/>+ .terraform.lock.hcl" .-> TF
+  OPS -.-> DR

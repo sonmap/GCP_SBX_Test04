@@ -2,7 +2,8 @@
 # Submits any request JSON (schema 2.1) the way the portal does, from infra-son01:
 #   give it a new request_id -> fill the release and image placeholders -> upload
 #   -> call Cloud Run /provision -> show the answer.
-# Works for every action: CREATE / UPDATE (task document), SCALE, BUILD_IMAGE.
+# Works for every action: CREATE / UPDATE (task document), SCALE, BUILD_IMAGE,
+# ARCHIVE / DELETE / RETRY / UPGRADE (task operation).
 #
 # Usage (infra-son01, repository root):
 #   ./03.sandbox_deploy/submit-request.sh v21-scale-tasks.json
@@ -10,7 +11,9 @@
 #   ./03.sandbox_deploy/submit-request.sh /path/to/my-request.json
 #
 # A file name without a directory is looked up in 03.1.request/examples/.
-# Optional environment overrides: JUPYTER_IMAGE_NAME, JUPYTER_IMAGE_TAG, BILLING_ACCOUNT, CALLER_SA.
+#   TASK=task02 ./03.sandbox_deploy/submit-request.sh v21-archive-task01.json   # ARCHIVE / DELETE 대상
+#   RETRY_OF=REQ-... ./03.sandbox_deploy/submit-request.sh v21-retry.json       # RETRY 대상
+# Optional environment overrides: JUPYTER_IMAGE_NAME, JUPYTER_IMAGE_TAG, BILLING_ACCOUNT, CALLER_SA, TASK, RETRY_OF.
 set -euo pipefail
 
 FILE="${1:?usage: $0 <request json> [--watch]}"
@@ -51,12 +54,19 @@ echo "JUPYTER_DIGEST=${JUPYTER_DIGEST:-(없음)}"
 echo "== 2/4 요청 파일"
 OUT=".local/submit-request.json"
 REQUEST_ID="$(python3 - "${SRC}" .local/release.json "${AR_REPO}/${JUPYTER_IMAGE_NAME}@${JUPYTER_DIGEST}" "${OUT}" "${BILLING_ACCOUNT}" <<'PY'
-import json, re, sys, time
+import json, os, re, sys, time
 src, rel, image, out, billing = sys.argv[1:]
 request = json.load(open(src, encoding="utf-8"))
 release = json.load(open(rel, encoding="utf-8"))
 action = request["action"]
-label = {"SCALE": "SCALE", "BUILD_IMAGE": "IMG"}.get(action) or request["task"]["name"].upper()
+if action in ("ARCHIVE", "DELETE") and os.environ.get("TASK"):
+    request["task"] = os.environ["TASK"]
+if action == "RETRY" and os.environ.get("RETRY_OF"):
+    request["retry_of"] = os.environ["RETRY_OF"]
+task = request.get("task")
+name = task["name"] if isinstance(task, dict) else (task or "")
+label = {"SCALE": "SCALE", "BUILD_IMAGE": "IMG", "RETRY": "RETRY", "UPGRADE": "UPGRADE"}.get(action) \
+    or ({"ARCHIVE": "ARC", "DELETE": "DEL"}.get(action, "") + name).upper()
 request["request_id"] = f"REQ-{re.sub(r'[^A-Z0-9]', '', label)}-{time.strftime('%Y%m%d%H%M%S', time.gmtime())}"
 placeholder = "0" * 64
 
@@ -84,7 +94,7 @@ print(request["request_id"])
 PY
 )"
 echo "REQUEST_ID=${REQUEST_ID}"
-python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print("action          :", d["action"])' "${OUT}"
+python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); t=d.get("task"); print("action          :", d["action"], (t["name"] if isinstance(t, dict) else t or d.get("retry_of", "")))' "${OUT}"
 
 echo "== 3/4 업로드"
 gcloud storage cp --if-generation-match=0 "${OUT}" "gs://${REQUEST_BUCKET}/approved/${REQUEST_ID}/request.json" \
@@ -104,7 +114,7 @@ echo "${RESPONSE}" | sed '$d' | python3 -m json.tool 2>/dev/null || echo "${RESP
 echo "HTTP ${HTTP_CODE}"
 case "${HTTP_CODE}" in
   200) echo "→ 바로 적용됨 (Cloud Build 없음)." ;;
-  202) echo "→ 접수 완료. 상태 조회: ./03.sandbox_deploy/request-status.sh ${REQUEST_ID} --watch" ;;
+  202) echo "→ 접수 완료 (status 가 WAITING 이면 대기열 순서대로 자동 시작). 상태 조회: ./03.sandbox_deploy/request-status.sh ${REQUEST_ID} --watch" ;;
   400) echo "→ 요청 거절. 위 error 를 확인하세요."; exit 1 ;;
   401|403) echo "→ 호출 권한 없음. ${CALLER_SA} 의 roles/run.invoker (1차 3-21) 를 확인하세요."; exit 1 ;;
   *) echo "→ 호출 실패"; exit 1 ;;

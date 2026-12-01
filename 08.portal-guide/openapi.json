@@ -27,7 +27,7 @@
           "요청 처리"
         ],
         "summary": "② 처리 요청 (모든 신청 · 변경)",
-        "description": "① 요청 JSON 을 `gs://<요청 버킷>/approved/<request_id>/request.json` 에 업로드(ifGenerationMatch=0)한 뒤 호출. JSON 의 action 에 따라 처리 방식이 정해짐.\n- 시작 · 종료 · 일정만 바뀐 UPDATE, SCALE → 바로 적용, 200\n- CREATE, 그 밖의 UPDATE, BUILD_IMAGE → 배포 접수, 202 → ③ GET /requests/{request_id} 로 조회\n- 같은 request_id 재호출은 안전 (duplicate=true, 다시 실행되지 않음)",
+        "description": "① 요청 JSON 을 `gs://<요청 버킷>/approved/<request_id>/request.json` 에 업로드(ifGenerationMatch=0)한 뒤 호출. JSON 의 action 에 따라 처리 방식이 정해짐.\n- 시작 · 종료 · 일정만 바뀐 UPDATE, SCALE → 바로 적용, 200\n- CREATE, 그 밖의 UPDATE, BUILD_IMAGE → 배포 접수, 202 → ③ GET /requests/{request_id} 로 조회\n- 같은 과제가 배포 중이거나 동시 배포 상한이면 status=WAITING (대기열 순서 queue_position) → 자동 시작\n- CREATE · UPDATE 는 사전 점검(프로젝트 ID · 그룹 · 이미지 · 이전 디스크): 확실한 문제는 400, 권한 부족은 warnings[]\n- 선택 기능 (TaskOperation): ARCHIVE · DELETE → 202, RETRY(retry_of) → 202, UPGRADE → 202 (과제별 요청 tasks[].request_id)\n- 같은 request_id 재호출은 안전 (duplicate=true, 다시 실행되지 않음)",
         "security": [
           {
             "idToken": []
@@ -65,7 +65,7 @@
             }
           },
           "202": {
-            "description": "배포 접수 (CREATE · UPDATE · BUILD_IMAGE)",
+            "description": "배포 접수 (CREATE · UPDATE · BUILD_IMAGE · ARCHIVE · DELETE · RETRY · UPGRADE). status=ACCEPTED 또는 WAITING + queue_position · reason (같은 과제 배포 중 · 동시 배포 상한)",
             "content": {
               "application/json": {
                 "schema": {
@@ -590,6 +590,444 @@
         }
       }
     },
+    "/queue": {
+      "get": {
+        "operationId": "queue",
+        "tags": [
+          "운영"
+        ],
+        "summary": "배포 대기열",
+        "description": "실행 중인 배포 빌드와 WAITING 요청(순서대로). 한 과제는 한 번에 하나만 배포되고, 전체 동시 배포는 MAX_PARALLEL_DEPLOYMENTS 까지.",
+        "security": [
+          {
+            "idToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "대기열",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                },
+                "example": {
+                  "limit": 1,
+                  "running": [
+                    {
+                      "build_id": "9e23…",
+                      "status": "WORKING",
+                      "task": "task01"
+                    }
+                  ],
+                  "waiting": [
+                    {
+                      "position": 1,
+                      "request_id": "REQ-TASK02-…",
+                      "task": "task02",
+                      "action": "UPDATE",
+                      "reason": "1 deployment(s) running (MAX_PARALLEL_DEPLOYMENTS=1)",
+                      "queued_at": "2026-12-02T01:00:00Z"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/queue/drain": {
+      "post": {
+        "operationId": "queue-drain",
+        "tags": [
+          "운영"
+        ],
+        "summary": "대기 요청 시작",
+        "description": "자리가 있으면 WAITING 요청을 오래된 순서로 시작. /tick 이 같은 일을 하므로 보통은 /tick 사용.",
+        "security": [
+          {
+            "idToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "시작한 요청",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                },
+                "example": {
+                  "started": [
+                    {
+                      "request_id": "REQ-TASK02-…",
+                      "task": "task02",
+                      "operation": "operations/build/…"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/tick": {
+      "post": {
+        "operationId": "tick",
+        "tags": [
+          "운영"
+        ],
+        "summary": "주기 작업 (예약 실행기가 5분마다 호출)",
+        "description": "WAITING 요청 시작 + 끝난 요청을 NOTIFY_TOPIC(Pub/Sub)에 한 번씩 알림. 알림 메시지 data = {request_id, action, status, task, urls, error, warnings, notified_at}, attributes = request_id · action · status · task (구독 필터용).",
+        "security": [
+          {
+            "idToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "처리 결과",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                },
+                "example": {
+                  "started": [],
+                  "notified": 2,
+                  "queue": 0
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/alb/check": {
+      "get": {
+        "operationId": "alb-check",
+        "tags": [
+          "운영"
+        ],
+        "summary": "ALB 경로 대조",
+        "description": "과제 문서 ↔ 공유 URL 맵 ↔ 백엔드 ↔ NEG 상태 비교. result: OK · MISSING · WRONG_BACKEND · BACKEND_MISSING · UNHEALTHY · ARCHIVED_STILL_ROUTED. orphans = 문서 없는 sbx 경로. ?task=<과제> 로 한 과제만. Provisioner 에 roles/compute.viewer 필요 (명령서 5-8).",
+        "security": [
+          {
+            "idToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "점검 결과",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                },
+                "example": {
+                  "url_map": "urlmap-alb-sbxtest01-shared",
+                  "checked_at": "2026-12-02T01:00:00Z",
+                  "status": "PROBLEMS",
+                  "problems": 1,
+                  "items": [
+                    {
+                      "task": "task01",
+                      "pod": "",
+                      "container": "jupyter",
+                      "url": "https://sbx.sonmap.net/general/task01/",
+                      "lifecycle": "ACTIVE",
+                      "running": true,
+                      "backend": "bes-sbx-task01-jupyter",
+                      "route": "OK",
+                      "routed_to": "bes-sbx-task01-jupyter",
+                      "exists": true,
+                      "healthy": 1,
+                      "endpoints": 1,
+                      "result": "OK"
+                    }
+                  ],
+                  "orphans": [
+                    {
+                      "path_matcher": "h-sbx-sonmap-net",
+                      "paths": "/general/old/*",
+                      "backend": "bes-sbx-old-jupyter"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "task",
+            "in": "query",
+            "required": false,
+            "description": "과제 (생략 = 전체)",
+            "schema": {
+              "type": "string"
+            },
+            "example": "task01"
+          }
+        ]
+      }
+    },
+    "/tasks/{task}/alb": {
+      "get": {
+        "operationId": "task-alb",
+        "tags": [
+          "운영"
+        ],
+        "summary": "ALB 경로 대조 (과제 1개)",
+        "description": "GET /alb/check?task=<과제> 와 같음.",
+        "security": [
+          {
+            "idToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "점검 결과",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                },
+                "example": {
+                  "status": "OK",
+                  "problems": 0,
+                  "items": [
+                    "…"
+                  ],
+                  "orphans": []
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "task",
+            "in": "path",
+            "required": true,
+            "description": "과제 이름",
+            "schema": {
+              "type": "string"
+            },
+            "example": "task01"
+          }
+        ]
+      }
+    },
+    "/drift": {
+      "post": {
+        "operationId": "drift-start",
+        "tags": [
+          "운영"
+        ],
+        "summary": "드리프트 점검 시작",
+        "description": "적용된 과제 문서로 Infrastructure Manager 미리보기를 만들어 실제 자원과 비교 (바꾸는 것 없음). 기본은 과제별 마지막 단계(50-workload · 60-gpu-vm), all_stages=true 면 모든 단계. 동시 배포 상한에 걸리면 400.",
+        "security": [
+          {
+            "idToken": []
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "시작",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                },
+                "example": {
+                  "drift_id": "drift-20261202t010000",
+                  "status": "ACCEPTED",
+                  "operation": "operations/build/…",
+                  "items": 1,
+                  "report_path": "/drift/drift-20261202t010000"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "tasks": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "생략 = 전체 과제"
+                  },
+                  "all_stages": {
+                    "type": "boolean",
+                    "default": false
+                  }
+                }
+              },
+              "example": {
+                "tasks": [
+                  "task01"
+                ]
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "operationId": "drift-latest",
+        "tags": [
+          "운영"
+        ],
+        "summary": "드리프트 결과 (최근)",
+        "description": "가장 최근 점검 결과. status: IN_SYNC · ATTENTION. 과제별 status: IN_SYNC · DRIFT · ERROR · NOT_DEPLOYED.",
+        "security": [
+          {
+            "idToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "결과",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                },
+                "example": {
+                  "drift_id": "drift-20261202t010000",
+                  "status": "ATTENTION",
+                  "counts": {
+                    "IN_SYNC": 1,
+                    "DRIFT": 1
+                  },
+                  "items": [
+                    {
+                      "task": "task02",
+                      "stage": "workload",
+                      "deployment": "projects/…/deployments/sbxtest01-task02-…-workload",
+                      "status": "DRIFT",
+                      "changes": [
+                        {
+                          "address": "module.pod[\"_single\"].kubernetes_deployment.jupyter",
+                          "actions": [
+                            "update"
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "아직 결과 없음",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "example": {
+                  "error": "no drift report yet",
+                  "drift_id": "latest"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/drift/{drift_id}": {
+      "get": {
+        "operationId": "drift-report",
+        "tags": [
+          "운영"
+        ],
+        "summary": "드리프트 결과 (지정)",
+        "description": "POST /drift 의 drift_id 로 조회. 빌드가 끝나기 전에는 404.",
+        "security": [
+          {
+            "idToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "결과",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                },
+                "example": {
+                  "drift_id": "drift-20261202t010000",
+                  "status": "IN_SYNC",
+                  "items": [
+                    "…"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "아직 결과 없음",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "example": {
+                  "error": "no drift report yet",
+                  "drift_id": "drift-…"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "drift_id",
+            "in": "path",
+            "required": true,
+            "description": "점검 ID",
+            "schema": {
+              "type": "string"
+            },
+            "example": "drift-20261202t010000"
+          }
+        ]
+      }
+    },
     "/health": {
       "get": {
         "operationId": "health",
@@ -698,7 +1136,7 @@
               "CREATE",
               "UPDATE"
             ],
-            "description": "CREATE=최초 적용, UPDATE=기존 과제의 전체 상태 재적용. 일괄 시작·종료(SCALE)와 이미지 빌드(BUILD_IMAGE)는 별도 문서 규격을 쓴다. 삭제는 지원하지 않는다."
+            "description": "CREATE=최초 적용, UPDATE=기존 과제의 전체 상태 재적용. 일괄 시작·종료(SCALE)와 이미지 빌드(BUILD_IMAGE)는 별도 문서 규격을 쓴다. 보관·삭제·재시도·릴리스 갱신은 task-operation 규격(ARCHIVE·DELETE·RETRY·UPGRADE)을 쓴다."
           },
           "task": {
             "type": "object",
@@ -1118,6 +1556,36 @@
               }
             },
             "description": "플랫폼 릴리스. 생략하면 Provisioner 가 현재 배포된 릴리스(PLATFORM_RELEASE_ID)로 채움. 포탈은 보통 생략함."
+          },
+          "lifecycle": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "status"
+            ],
+            "description": "플랫폼이 채움 (ARCHIVE·DELETE 결과). 포탈이 보내도 무시하고 지운다.",
+            "properties": {
+              "status": {
+                "enum": [
+                  "ACTIVE",
+                  "ARCHIVED",
+                  "DELETED"
+                ]
+              },
+              "changed_at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "request_id": {
+                "type": "string"
+              },
+              "snapshots": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
           }
         },
         "$defs": {
@@ -1575,6 +2043,177 @@
             }
           }
         }
+      },
+      "TaskOperation": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": "https://sonmap.net/schemas/sandbox-task-operation-v2.1.schema.json",
+        "title": "Sandbox task operation (ARCHIVE / DELETE / RETRY / UPGRADE)",
+        "description": "선택 기능. 종료·보관, 삭제, 실패 요청 재시도, 최신 릴리스로 다시 적용. 2.1 과제 문서는 바뀌지 않음.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "schema_version",
+          "request_id",
+          "approval",
+          "action"
+        ],
+        "properties": {
+          "schema_version": {
+            "const": "2.1"
+          },
+          "request_id": {
+            "type": "string",
+            "pattern": "^REQ-[A-Z0-9-]{6,64}$"
+          },
+          "requested_by": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$",
+            "description": "포탈에서 요청한 사람. 이력용."
+          },
+          "approval": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "status",
+              "approval_id",
+              "approved_at"
+            ],
+            "properties": {
+              "status": {
+                "const": "APPROVED"
+              },
+              "approval_id": {
+                "type": "string",
+                "minLength": 3,
+                "maxLength": 128
+              },
+              "approved_at": {
+                "type": "string",
+                "format": "date-time"
+              }
+            }
+          },
+          "action": {
+            "enum": [
+              "ARCHIVE",
+              "DELETE",
+              "RETRY",
+              "UPGRADE"
+            ],
+            "description": "ARCHIVE=중지·디스크 스냅샷·ALB 경로 제거 (복원은 running=true UPDATE). DELETE=ARCHIVE + 워크로드·백엔드 삭제 (프로젝트·데이터·디스크는 남김). RETRY=실패한 요청을 같은 문서로 다시 실행. UPGRADE=적용된 과제를 최신 릴리스로 다시 적용."
+          },
+          "task": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{2,19}$",
+            "description": "ARCHIVE·DELETE 대상 과제."
+          },
+          "options": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "snapshot": {
+                "type": "boolean",
+                "default": true,
+                "description": "ARCHIVE·DELETE 전에 데이터 디스크 스냅샷을 만든다."
+              }
+            }
+          },
+          "retry_of": {
+            "type": "string",
+            "pattern": "^REQ-[A-Z0-9-]{6,64}$",
+            "description": "RETRY 대상 (FAILED 상태인 요청 ID)."
+          },
+          "tasks": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 1000,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{2,19}$"
+            },
+            "description": "UPGRADE 대상 과제. selector 와 둘 중 하나."
+          },
+          "selector": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "area": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9]{1,15}$",
+                "description": "영역. 허용값은 ALLOWED_AREAS 환경변수."
+              },
+              "all": {
+                "const": true
+              }
+            }
+          },
+          "force": {
+            "type": "boolean",
+            "default": false,
+            "description": "UPGRADE: 이미 최신 릴리스인 과제도 다시 적용."
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 200
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "action": {
+                  "enum": [
+                    "ARCHIVE",
+                    "DELETE"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "task"
+              ]
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "action": {
+                  "const": "RETRY"
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "retry_of"
+              ]
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "action": {
+                  "const": "UPGRADE"
+                }
+              }
+            },
+            "then": {
+              "oneOf": [
+                {
+                  "required": [
+                    "tasks"
+                  ]
+                },
+                {
+                  "required": [
+                    "selector"
+                  ]
+                }
+              ]
+            }
+          }
+        ]
       }
     }
   },
@@ -1587,12 +2226,14 @@
   },
   "x-status": [
     "UPLOADED",
+    "WAITING",
     "ACCEPTED",
     "QUEUED",
     "RUNNING",
     "SUCCEEDED",
     "FAILED",
     "PARTIAL",
+    "DISPATCHED",
     "NOT_FOUND"
   ]
 }

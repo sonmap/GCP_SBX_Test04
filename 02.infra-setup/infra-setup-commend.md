@@ -3719,6 +3719,10 @@ Test04 에서 추가된 기능에 필요한 권한입니다. 3장·4장까지 �
 | 5-4 | `sbx-manager` · `tf-manager` | Compute 권한, 서브넷 사용 권한 | GPU VM 생성·시작·종료 |
 | 5-6 | `tf-manager` | PyPI 원격 저장소 `roles/artifactregistry.admin` | 과제 Pod 의 pip 패키지 설치 (인터넷 없이) |
 | 5-7 | `sbx-manager` · GKE 노드 계정 | 이미지 프로젝트 `roles/artifactregistry.reader` | 포탈의 저장소 선택 (`GET /image-repositories`), 빌드 저장소 밖 이미지(예: 이전 과제 이미지) 받기 |
+| 5-8 | `sbx-manager` | GKE 프로젝트 `roles/compute.viewer` | ALB 경로 대조(`GET /alb/check`), 사전 점검의 이전 디스크 확인 |
+| 5-9 | `sbx-manager` | Pub/Sub 토픽 `roles/pubsub.publisher` | 완료 알림 (`NOTIFY_TOPIC`, 선택) |
+| 5-10 | — (설정) | Private Pool vCPU 할당량 · Pool 주소 범위 | 동시 배포 수 (`MAX_PARALLEL_DEPLOYMENTS`) |
+| 5-11 | `tf-manager` | GKE 프로젝트 `roles/compute.storageAdmin` | 종료·보관 · 삭제 전 데이터 디스크 스냅샷 |
 
 ### 5-1. Provisioner 의 GKE 권한 — 시작·종료 직접 적용
 
@@ -3877,6 +3881,126 @@ gcloud artifacts repositories describe "${PIP_REPO}" --project="${AR_PROJECT}" -
 | `PYTHON  REMOTE_REPOSITORY` | `already exists` 는 이미 만든 것이므로 그대로 진행 |
 
 > 운영(폐쇄망)에서 Artifact Registry 원격 저장소가 pypi.org 를 받는 것도 허용되지 않으면, 사내 PyPI 미러 주소를 요청 JSON 의 `workload.packages.index_url` 에 넣거나 `PIP_REPOSITORY` 를 비움. 같은 설치 기능이 그 주소를 씀.
+
+### 5-8. Provisioner 의 Compute 조회 권한 — ALB 경로 대조 · 사전 점검
+
+`GET /alb/check` 는 공유 URL 맵 · 백엔드 서비스 · NEG 상태를 읽고, 사전 점검은 이전 과제 디스크가 VM 에 붙어 있는지 읽음. 둘 다 읽기만 함.
+
+```bash
+# 실행 위치: infra-son01 | 대상: gcp-sbx-gke01 | 실행 계정: user01@sonmap.net | 가장: tf-manager
+export SBX_GKE_PROJECT="gcp-sbx-gke01"
+export ADMIN_ACCOUNT="user01@sonmap.net"
+export TF_MANAGER="tf-manager@gcp-sbx-gke01.iam.gserviceaccount.com"
+export SBX_MANAGER="sbx-manager@gcp-sbx-gke01.iam.gserviceaccount.com"
+gcloud projects add-iam-policy-binding "${SBX_GKE_PROJECT}" --member="serviceAccount:${SBX_MANAGER}" \
+  --role=roles/compute.viewer --condition=None --account="${ADMIN_ACCOUNT}" \
+  --impersonate-service-account="${TF_MANAGER}" --format="value(etag)"
+```
+
+사전 점검의 나머지 항목은 권한이 없으면 **거절하지 않고 경고(warnings)** 로 돌려줌. 운영에서 경고 대신 확인까지 하려면 아래를 추가로 부여함 (선택).
+
+| 점검 | 필요한 권한 | 없을 때 |
+|---|---|---|
+| 프로젝트 ID 중복 | 과제 프로젝트 폴더의 `roles/browser` | 경고 `existence not confirmed` |
+| 그룹 이미 있음 | Workspace 관리 콘솔 → 관리자 역할 → `Groups Reader` 를 `sbx-manager` 에 할당 | 확인 안 함 |
+| 이미지 pull 권한 (노드) | 이미지 프로젝트 `roles/iam.securityReviewer` (IAM 정책 읽기) | 확인 안 함 |
+
+### 5-9. 완료 알림 토픽 (선택)
+
+요청이 끝나면(SUCCEEDED · FAILED · PARTIAL) Provisioner 가 토픽에 메시지 1건을 발행함. 포탈은 이 토픽을 구독하거나, 지금처럼 `GET /requests/<요청번호>` 를 조회함. 예약 실행기의 `POST /tick` 이 아무도 조회하지 않은 요청도 알림.
+
+```bash
+# 실행 위치: infra-son01 | 대상: gcp-sbx-gke01 | 실행 계정: user01@sonmap.net
+export SBX_GKE_PROJECT="gcp-sbx-gke01"
+export ADMIN_ACCOUNT="user01@sonmap.net"
+export SBX_MANAGER="sbx-manager@gcp-sbx-gke01.iam.gserviceaccount.com"
+export NOTIFY_TOPIC_NAME="sbx-request-events"
+export NOTIFY_SUBSCRIPTION_NAME="sbx-request-events-portal"
+gcloud services enable pubsub.googleapis.com --project="${SBX_GKE_PROJECT}" --account="${ADMIN_ACCOUNT}"
+gcloud pubsub topics create "${NOTIFY_TOPIC_NAME}" --project="${SBX_GKE_PROJECT}" --account="${ADMIN_ACCOUNT}"
+gcloud pubsub topics add-iam-policy-binding "${NOTIFY_TOPIC_NAME}" --project="${SBX_GKE_PROJECT}" \
+  --member="serviceAccount:${SBX_MANAGER}" --role=roles/pubsub.publisher --account="${ADMIN_ACCOUNT}" --format="value(etag)"
+# 포탈(또는 확인용) 풀 구독. 실패만 받으려면 --message-filter='attributes.status = "FAILED"'
+gcloud pubsub subscriptions create "${NOTIFY_SUBSCRIPTION_NAME}" --topic="${NOTIFY_TOPIC_NAME}" \
+  --project="${SBX_GKE_PROJECT}" --ack-deadline=30 --message-retention-duration=7d --account="${ADMIN_ACCOUNT}"
+```
+
+`03.sandbox_deploy/03.1.request/provisioner-env.yaml` 의 `NOTIFY_TOPIC: sbx-request-events` 로 바꾸고 릴리스함.
+
+```bash
+# 실행 위치: infra-son01 | 대상: gcp-sbx-gke01 | 실행 계정: user01@sonmap.net
+export SBX_GKE_PROJECT="gcp-sbx-gke01"
+export ADMIN_ACCOUNT="user01@sonmap.net"
+export NOTIFY_SUBSCRIPTION_NAME="sbx-request-events-portal"
+# 확인: 최근 알림 5건 (가져온 메시지는 확인 처리됨)
+gcloud pubsub subscriptions pull "${NOTIFY_SUBSCRIPTION_NAME}" --project="${SBX_GKE_PROJECT}" \
+  --limit=5 --auto-ack --account="${ADMIN_ACCOUNT}" \
+  --format="table(message.attributes.request_id,message.attributes.action,message.attributes.status,message.attributes.task)"
+```
+
+### 5-10. 동시 배포 수 — Private Pool 할당량 · 주소 범위 (설정만)
+
+코드는 **한 과제 = 한 번에 하나**를 항상 지키고, 전체 동시 배포는 `MAX_PARALLEL_DEPLOYMENTS` 까지만 시작함. 넘치는 요청은 `WAITING` 으로 대기열에 들어감. 실제로 몇 개가 동시에 돌 수 있는지는 아래 두 설정이 정함.
+
+| 설정 | 지금 (테스트) | 과제 3개 동시 | 과제 10개 동시 |
+|---|---|---|---|
+| `Concurrent Private Pool Build CPUs` (과제 1개 = 작업자 2대 × 2 vCPU) | 4 → 1개 | 12 | 40 |
+| Pool 주소 범위 (작업자 1대 = 주소 1개, 과제 1개 = 2개) | `/29` (6) → 3개 | `/29` | `/27` (30) 이상 |
+| `MAX_PARALLEL_DEPLOYMENTS` | `"1"` | `"3"` | `"10"` |
+
+```bash
+# 실행 위치: Cloud Shell | 대상: gcp-sbx-gke01 | 실행 계정: admin@sonmap.net
+export SBX_GKE_PROJECT="gcp-sbx-gke01"
+export REGION="asia-northeast3"
+export QUOTA_ADMIN_ACCOUNT="admin@sonmap.net"
+# ① 할당량 ID 확인 (이름에 PrivatePool 이 들어간 항목)
+gcloud beta quotas info list --service=cloudbuild.googleapis.com --project="${SBX_GKE_PROJECT}" \
+  --filter="quotaId~PrivatePool" --format="table(quotaId,quotaDisplayName)" --account="${QUOTA_ADMIN_ACCOUNT}"
+# ② 위에서 나온 vCPU 할당량 ID 로 증설 요청 (승인은 Google 검토 후)
+export POOL_CPU_QUOTA_ID="<①의 quotaId>"
+export POOL_CPU_TARGET="12"
+gcloud beta quotas preferences create --service=cloudbuild.googleapis.com --project="${SBX_GKE_PROJECT}" \
+  --quota-id="${POOL_CPU_QUOTA_ID}" --preferred-value="${POOL_CPU_TARGET}" --dimensions=region="${REGION}" \
+  --justification="sandbox deployments in parallel" --account="${QUOTA_ADMIN_ACCOUNT}"
+# ③ 확인
+gcloud beta quotas preferences list --project="${SBX_GKE_PROJECT}" --account="${QUOTA_ADMIN_ACCOUNT}" \
+  --format="table(name.basename(),quotaId,quotaConfig.preferredValue,quotaConfig.grantedValue)"
+```
+
+Pool 주소 범위는 **만든 뒤 바꿀 수 없음**. 넓히려면 VPC 운영팀이 PSA 대역에서 더 큰 범위를 배정한 뒤 Pool 을 다시 만듦 (진행 중인 배포가 없을 때, `GET /queue` 의 running 이 비었을 때).
+
+```bash
+# 실행 위치: Cloud Shell 또는 infra-son01 | 대상: gcp-sbx-gke01 (Pool) | 실행 계정: admin@sonmap.net
+export SBX_GKE_PROJECT="gcp-sbx-gke01"
+export REGION="asia-northeast3"
+export POOL_ADMIN_ACCOUNT="admin@sonmap.net"
+export POOL_IP_RANGE="<VPC 운영팀이 배정한 범위, 예: 10.250.0.32/27>"
+gcloud builds worker-pools delete pool-sbxtest01 \
+  --project="${SBX_GKE_PROJECT}" --region="${REGION}" --account="${POOL_ADMIN_ACCOUNT}" --quiet
+gcloud builds worker-pools create pool-sbxtest01 \
+  --project="${SBX_GKE_PROJECT}" --region="${REGION}" \
+  --worker-machine-type=e2-standard-2 --worker-disk-size=100GB \
+  --peered-network=projects/gcp-prod-edp-hub-vpchost/global/networks/vpc-prod-edp-hub \
+  --peered-network-ip-range="${POOL_IP_RANGE}" --account="${POOL_ADMIN_ACCOUNT}"
+```
+
+할당량 · 범위를 늘린 뒤 `provisioner-env.yaml` 의 `MAX_PARALLEL_DEPLOYMENTS` 를 같이 올리고 릴리스함.
+
+### 5-11. tf-manager 의 스냅샷 권한 — 종료·보관 · 삭제
+
+`ARCHIVE` · `DELETE` 빌드(tf-manager)가 데이터 디스크 스냅샷을 만듦. URL 맵 · 백엔드 변경(1-7 `roles/compute.loadBalancerAdmin`), Deployment 삭제(1-7 `roles/container.admin`), Infrastructure Manager 배포 해제(기존 배포 권한)는 이미 있음.
+
+```bash
+# 실행 위치: infra-son01 | 대상: gcp-sbx-gke01 | 실행 계정: user01@sonmap.net
+export SBX_GKE_PROJECT="gcp-sbx-gke01"
+export ADMIN_ACCOUNT="user01@sonmap.net"
+export TF_MANAGER="tf-manager@gcp-sbx-gke01.iam.gserviceaccount.com"
+gcloud projects add-iam-policy-binding "${SBX_GKE_PROJECT}" --member="serviceAccount:${TF_MANAGER}" \
+  --role=roles/compute.storageAdmin --condition=None --account="${ADMIN_ACCOUNT}" --format="value(etag)"
+# 확인: 스냅샷 목록 (보관 후)
+gcloud compute snapshots list --project="${SBX_GKE_PROJECT}" --filter="labels.sandbox-task:*" \
+  --format="table(name,sourceDisk.basename(),labels.sandbox-task,creationTimestamp)" --account="${ADMIN_ACCOUNT}"
+```
 
 ### 5-5. 포탈 설치
 

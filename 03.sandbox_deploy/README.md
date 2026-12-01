@@ -566,6 +566,21 @@ Provisioner 가 GKE 의 Deployment replicas(GPU VM 은 VM 시작 · 종료)를 �
 | `GET /tasks/<과제>/resources` | 실행 중인 Pod 와 요청 자원 (GPU VM 은 VM 상태) |
 | `GET /images` | 이미지 저장소의 이미지 목록 |
 
+### 개선 ③~⑩ (선택 · 2.1 호환)
+
+| 호출 · 문서 | 내용 | 명령 |
+|---|---|---|
+| 응답 `status: WAITING` | 같은 과제 배포 중 · 동시 배포 상한(`MAX_PARALLEL_DEPLOYMENTS`) → 대기열, 자동 시작 | `ops-check.sh queue` · `ops-check.sh tick` |
+| `ARCHIVE` · `DELETE` (`task-operation.schema.json`) | 중지 · 스냅샷 · ALB 경로 제거 (+ 워크로드 삭제) | `TASK=<과제> submit-request.sh v21-archive-task01.json` |
+| `RETRY` | FAILED 요청을 같은 문서로 다시 실행 | `RETRY_OF=<번호> submit-request.sh v21-retry.json` |
+| `UPGRADE` | 과제를 최신 릴리스로 다시 적용 (과제별 UPDATE) | `submit-request.sh v21-upgrade-tasks.json` |
+| 사전 점검 | CREATE · UPDATE 전에 프로젝트 ID · 그룹 · 이미지 · 이전 디스크 (`PREFLIGHT_CHECKS`) | 400 `preflight failed: …` |
+| `GET /alb/check` · `/tasks/<과제>/alb` | 문서 ↔ URL 맵 ↔ 백엔드 ↔ NEG | `ops-check.sh alb [과제]` |
+| `POST /drift` · `GET /drift` | Infra Manager 미리보기로 상태 ↔ 실제 비교 | `ops-check.sh drift-wait` |
+| `POST /tick` · `NOTIFY_TOPIC` | 대기열 처리 + 완료 알림(Pub/Sub, 1회) | 포탈 예약 실행기가 5분마다 |
+
+권한 · 설정: 1차 명령서 5-8 ~ 5-11. 실환경 시험: [07.e2e-test](../07.e2e-test/README.md) T18 ~ T23.
+
 ### 포탈 없이 시험하기
 
 단계별 실환경 테스트 순서는 [07.e2e-test/README.md](../07.e2e-test/README.md) 에 있습니다. 쓰는 스크립트는 네 가지입니다.

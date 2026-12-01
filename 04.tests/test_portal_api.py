@@ -148,7 +148,9 @@ class HttpTests(unittest.TestCase):
                 mock.patch.object(p, 'load_applied_request', return_value=None), \
                 mock.patch.object(p, 'direct_result', return_value=None), \
                 mock.patch.object(p, 'assemble_bundles', return_value=('gs://b/prefix', {'bundles': {'a': 1}})), \
-                mock.patch.object(p, 'start_build_once', return_value=('operations/1', False)):
+                mock.patch.object(p, 'preflight', return_value=[]), \
+                mock.patch.object(p, 'dispatch_deploy', return_value={
+                    'status': 'ACCEPTED', 'operation': 'operations/1', 'duplicate': False}):
             response = self.client.post('/provision', json={'request_id': REQUEST_ID})
         self.assertEqual(response.status_code, 202)
         body = response.get_json()

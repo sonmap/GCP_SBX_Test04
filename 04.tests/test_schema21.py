@@ -175,18 +175,23 @@ class PodsModeTests(unittest.TestCase):
             p.validate_against_applied(dict(pods_request(), action='UPDATE'), make_request())
 
     def test_terraform_has_both_shapes(self):
+        """Both request shapes use one module per Pod (modules/jupyter-pod)."""
         main = (DEPLOYMENTS / '50-workload/main.tf').read_text()
-        pods = (DEPLOYMENTS / '50-workload/pods.tf').read_text()
+        pod = (DEPLOYMENTS / '50-workload/modules/jupyter-pod/main.tf').read_text()
+        self.assertFalse((DEPLOYMENTS / '50-workload/pods.tf').exists())
+        self.assertIn('source   = "./modules/jupyter-pod"\n  for_each = local.pod_inputs', main)
+        self.assertIn('(pod.name == "" ? "_single" : pod.name)', main)
         for kind in ('kubernetes_persistent_volume_claim" "data"', 'kubernetes_deployment" "jupyter"',
-                     'kubernetes_service" "jupyter"'):
-            self.assertRegex(main, re.escape(kind) + r' \{\n  count = local.single_pod \? 1 : 0')
-        # Existing single-Pod state moves to the indexed address instead of being replaced.
-        self.assertEqual(len(re.findall(r'^moved \{', main, re.M)), 3)
-        for kind in ('kubernetes_deployment" "pod"', 'kubernetes_service" "pod"',
-                     'kubernetes_persistent_volume_claim" "pod"'):
-            self.assertRegex(pods, re.escape(kind) + r' \{\n  for_each = local.pods')
-        self.assertEqual(main.count('{'), main.count('}'))
-        self.assertEqual(pods.count('{'), pods.count('}'))
+                     'kubernetes_service" "jupyter"', 'kubernetes_config_map" "hub"'):
+            self.assertIn(f'resource "{kind} {{', pod)
+            self.assertNotIn(f'resource "{kind} {{', main)
+        # History of the single Pod: plain -> [0] -> module.pod["_single"], all kept.
+        moves = re.findall(r'^moved \{\n  from = (\S+)\n  to   = (\S+)\n\}', main, re.M)
+        self.assertEqual(len(moves), 8)
+        self.assertIn(('kubernetes_deployment.jupyter[0]', 'module.pod["_single"].kubernetes_deployment.jupyter'), moves)
+        for text in (main, pod):
+            self.assertEqual(text.count('{'), text.count('}'))
+            self.assertEqual(text.count('['), text.count(']'))
 
     def test_runner_names_objects_per_pod(self):
         workload = pods_request()['workload']
@@ -332,7 +337,10 @@ class DirectUpdateTests(unittest.TestCase):
                 mock.patch.object(p, 'load_applied_request', return_value=applied), \
                 mock.patch.object(p, 'direct_result', return_value=None), \
                 mock.patch.object(p, 'assemble_bundles', return_value=('gs://b/prefix', {'bundles': {}})) as bundles, \
-                mock.patch.object(p, 'start_build_once', return_value=('operations/1', False)), \
+                mock.patch.object(p, 'preflight', return_value=[]), \
+                mock.patch.object(p, 'task_busy', return_value=False), \
+                mock.patch.object(p, 'dispatch_deploy', return_value={
+                    'status': 'ACCEPTED', 'operation': 'operations/1', 'duplicate': False}), \
                 mock.patch.multiple(p, **patches):
             response = client.post('/provision', json={'request_id': payload['request_id']})
         return response, bundles

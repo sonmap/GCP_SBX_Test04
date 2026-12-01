@@ -20,6 +20,14 @@ archive="$work_dir/sandbox-source.zip"
 object="platform-releases/$release_id/sandbox-source.zip"
 
 test -d "$source_root"
+if [ "${REQUIRE_TERRAFORM_LOCK:-false}" = "true" ]; then
+  for stage_dir in "$source_root"/*/; do
+    if [ ! -f "${stage_dir}.terraform.lock.hcl" ]; then
+      echo "missing ${stage_dir}.terraform.lock.hcl (terraform-lock-validate step)" >&2
+      exit 1
+    fi
+  done
+fi
 python3 - "$repo_root" "$archive" <<'PY'
 import pathlib
 import sys
@@ -29,9 +37,10 @@ repo_root = pathlib.Path(sys.argv[1])
 archive = pathlib.Path(sys.argv[2])
 source = repo_root / "03.sandbox_deploy/03.2.terraform" / "deployments"
 
-excluded_dirs = {".terraform", "__pycache__"}
+# tests/ = terraform test files (release check only). .terraform.lock.hcl is kept:
+# it pins the provider versions of this release (written by terraform-lock-validate).
+excluded_dirs = {".terraform", "__pycache__", "tests"}
 excluded_names = {
-    ".terraform.lock.hcl",
     ".terraform.tfstate.lock.info",
     "crash.log",
     "terraform.tfvars",

@@ -22,6 +22,8 @@ SCHEMAS = {
                   "과제 목록(tasks) 또는 선택 조건(selector) 중 하나로 여러 과제를 한 번에 시작 · 종료."),
     "ImageBuild": ("image-build.schema.json", "이미지 생성 (BUILD_IMAGE)",
                    "바탕 이미지 위에 pip · apt 패키지를 얹어 새 이미지를 만듦."),
+    "TaskOperation": ("task-operation.schema.json", "과제 운영 (ARCHIVE · DELETE · RETRY · UPGRADE)",
+                      "선택 기능. 종료·보관, 삭제, 실패 요청 재시도, 최신 릴리스로 다시 적용. 2.1 과제 문서는 바뀌지 않음."),
 }
 
 # Example request files shown under each schema (03.1.request/examples).
@@ -32,12 +34,15 @@ EXAMPLES = {
                      ("v21-task41-gpu-vm.json", "CREATE: GPU VM")],
     "BulkScale": [("v21-scale-tasks.json", "과제 지정 종료"), ("v21-scale-all.json", "전체 종료")],
     "ImageBuild": [("v21-image-build.json", "TensorFlow + Java 이미지")],
+    "TaskOperation": [("v21-archive-task01.json", "ARCHIVE: 종료·보관"), ("v21-delete-task01.json", "DELETE: 삭제"),
+                      ("v21-retry.json", "RETRY: 실패 요청 재시도"), ("v21-upgrade-all.json", "UPGRADE: 전체 최신 릴리스")],
 }
 
 ERROR = {"type": "object", "properties": {"error": {"type": "string"}, "request_id": {"type": "string"},
                                           "detail": {"type": "string"}}}
 
-STATUS_VALUES = ["UPLOADED", "ACCEPTED", "QUEUED", "RUNNING", "SUCCEEDED", "FAILED", "PARTIAL", "NOT_FOUND"]
+STATUS_VALUES = ["UPLOADED", "WAITING", "ACCEPTED", "QUEUED", "RUNNING", "SUCCEEDED", "FAILED", "PARTIAL", "DISPATCHED",
+                 "NOT_FOUND"]
 
 # Each operation: method, path, summary, description, parameters, request body, responses.
 # Response examples are taken from the test environment (sonmap.net, 2026-12-01).
@@ -50,6 +55,9 @@ OPERATIONS = [
             "JSON 의 action 에 따라 처리 방식이 정해짐.\n"
             "- 시작 · 종료 · 일정만 바뀐 UPDATE, SCALE → 바로 적용, 200\n"
             "- CREATE, 그 밖의 UPDATE, BUILD_IMAGE → 배포 접수, 202 → ③ GET /requests/{request_id} 로 조회\n"
+            "- 같은 과제가 배포 중이거나 동시 배포 상한이면 status=WAITING (대기열 순서 queue_position) → 자동 시작\n"
+            "- CREATE · UPDATE 는 사전 점검(프로젝트 ID · 그룹 · 이미지 · 이전 디스크): 확실한 문제는 400, 권한 부족은 warnings[]\n"
+            "- 선택 기능 (TaskOperation): ARCHIVE · DELETE → 202, RETRY(retry_of) → 202, UPGRADE → 202 (과제별 요청 tasks[].request_id)\n"
             "- 같은 request_id 재호출은 안전 (duplicate=true, 다시 실행되지 않음)"),
         "body": {"type": "object", "required": ["request_id"], "properties": {
             "request_id": {"type": "string", "pattern": "^REQ-[A-Z0-9-]{6,64}$", "description": "업로드한 JSON 의 request_id"},
@@ -63,7 +71,7 @@ OPERATIONS = [
                 "status": "SUCCEEDED", "mode": "direct", "applied_at": "2026-12-01T06:15:33Z",
                 "tasks": [{"task": "task01", "result": "OK"}], "counts": {"ok": 1, "failed": 0, "other": 0},
                 "status_path": "/requests/REQ-SCALE-20261201061530"}),
-            "202": ("배포 접수 (CREATE · UPDATE · BUILD_IMAGE)", {
+            "202": ("배포 접수 (CREATE · UPDATE · BUILD_IMAGE · ARCHIVE · DELETE · RETRY · UPGRADE). status=ACCEPTED 또는 WAITING + queue_position · reason (같은 과제 배포 중 · 동시 배포 상한)", {
                 "request_id": "REQ-IMG-20261201063449", "status": "ACCEPTED", "duplicate": False,
                 "operation": "operations/build/gcp-sbx-gke01/OWUy…",
                 "image": "asia-northeast3-docker.pkg.dev/…/ar-sbxtest01-platform/sbx-user-jupyter-ml:v1",
@@ -162,6 +170,84 @@ OPERATIONS = [
             "errors": []})},
     },
     {
+        "method": "get", "path": "/queue", "tag": "운영", "id": "queue",
+        "summary": "배포 대기열",
+        "description": ("실행 중인 배포 빌드와 WAITING 요청(순서대로). 한 과제는 한 번에 하나만 배포되고, "
+                        "전체 동시 배포는 MAX_PARALLEL_DEPLOYMENTS 까지."),
+        "responses": {"200": ("대기열", {"limit": 1, "running": [{"build_id": "9e23…", "status": "WORKING", "task": "task01"}],
+                                       "waiting": [{"position": 1, "request_id": "REQ-TASK02-…", "task": "task02",
+                                                    "action": "UPDATE", "reason": "1 deployment(s) running (MAX_PARALLEL_DEPLOYMENTS=1)",
+                                                    "queued_at": "2026-12-02T01:00:00Z"}]})},
+    },
+    {
+        "method": "post", "path": "/queue/drain", "tag": "운영", "id": "queue-drain",
+        "summary": "대기 요청 시작",
+        "description": "자리가 있으면 WAITING 요청을 오래된 순서로 시작. /tick 이 같은 일을 하므로 보통은 /tick 사용.",
+        "responses": {"200": ("시작한 요청", {"started": [{"request_id": "REQ-TASK02-…", "task": "task02",
+                                                         "operation": "operations/build/…"}]})},
+    },
+    {
+        "method": "post", "path": "/tick", "tag": "운영", "id": "tick",
+        "summary": "주기 작업 (예약 실행기가 5분마다 호출)",
+        "description": ("WAITING 요청 시작 + 끝난 요청을 NOTIFY_TOPIC(Pub/Sub)에 한 번씩 알림. "
+                        "알림 메시지 data = {request_id, action, status, task, urls, error, warnings, notified_at}, "
+                        "attributes = request_id · action · status · task (구독 필터용)."),
+        "responses": {"200": ("처리 결과", {"started": [], "notified": 2, "queue": 0})},
+    },
+    {
+        "method": "get", "path": "/alb/check", "tag": "운영", "id": "alb-check",
+        "summary": "ALB 경로 대조",
+        "description": ("과제 문서 ↔ 공유 URL 맵 ↔ 백엔드 ↔ NEG 상태 비교. result: OK · MISSING · WRONG_BACKEND · "
+                        "BACKEND_MISSING · UNHEALTHY · ARCHIVED_STILL_ROUTED. orphans = 문서 없는 sbx 경로. "
+                        "?task=<과제> 로 한 과제만. Provisioner 에 roles/compute.viewer 필요 (명령서 5-8)."),
+        "params": [("task", "query", "과제 (생략 = 전체)", "task01")],
+        "responses": {"200": ("점검 결과", {
+            "url_map": "urlmap-alb-sbxtest01-shared", "checked_at": "2026-12-02T01:00:00Z", "status": "PROBLEMS", "problems": 1,
+            "items": [{"task": "task01", "pod": "", "container": "jupyter", "url": "https://sbx.sonmap.net/general/task01/",
+                       "lifecycle": "ACTIVE", "running": True, "backend": "bes-sbx-task01-jupyter", "route": "OK",
+                       "routed_to": "bes-sbx-task01-jupyter", "exists": True, "healthy": 1, "endpoints": 1, "result": "OK"}],
+            "orphans": [{"path_matcher": "h-sbx-sonmap-net", "paths": "/general/old/*", "backend": "bes-sbx-old-jupyter"}]})},
+    },
+    {
+        "method": "get", "path": "/tasks/{task}/alb", "tag": "운영", "id": "task-alb",
+        "summary": "ALB 경로 대조 (과제 1개)",
+        "description": "GET /alb/check?task=<과제> 와 같음.",
+        "params": [("task", "path", "과제 이름", "task01")],
+        "responses": {"200": ("점검 결과", {"status": "OK", "problems": 0, "items": ["…"], "orphans": []})},
+    },
+    {
+        "method": "post", "path": "/drift", "tag": "운영", "id": "drift-start",
+        "summary": "드리프트 점검 시작",
+        "description": ("적용된 과제 문서로 Infrastructure Manager 미리보기를 만들어 실제 자원과 비교 (바꾸는 것 없음). "
+                        "기본은 과제별 마지막 단계(50-workload · 60-gpu-vm), all_stages=true 면 모든 단계. "
+                        "동시 배포 상한에 걸리면 400."),
+        "body": {"type": "object", "properties": {
+            "tasks": {"type": "array", "items": {"type": "string"}, "description": "생략 = 전체 과제"},
+            "all_stages": {"type": "boolean", "default": False}}},
+        "body_example": {"tasks": ["task01"]},
+        "responses": {"202": ("시작", {"drift_id": "drift-20261202t010000", "status": "ACCEPTED",
+                                      "operation": "operations/build/…", "items": 1, "report_path": "/drift/drift-20261202t010000"})},
+    },
+    {
+        "method": "get", "path": "/drift", "tag": "운영", "id": "drift-latest",
+        "summary": "드리프트 결과 (최근)",
+        "description": "가장 최근 점검 결과. status: IN_SYNC · ATTENTION. 과제별 status: IN_SYNC · DRIFT · ERROR · NOT_DEPLOYED.",
+        "responses": {"200": ("결과", {
+            "drift_id": "drift-20261202t010000", "status": "ATTENTION", "counts": {"IN_SYNC": 1, "DRIFT": 1},
+            "items": [{"task": "task02", "stage": "workload", "deployment": "projects/…/deployments/sbxtest01-task02-…-workload",
+                       "status": "DRIFT", "changes": [{"address": "module.pod[\"_single\"].kubernetes_deployment.jupyter",
+                                                       "actions": ["update"]}]}]}),
+                      "404": ("아직 결과 없음", {"error": "no drift report yet", "drift_id": "latest"})},
+    },
+    {
+        "method": "get", "path": "/drift/{drift_id}", "tag": "운영", "id": "drift-report",
+        "summary": "드리프트 결과 (지정)",
+        "description": "POST /drift 의 drift_id 로 조회. 빌드가 끝나기 전에는 404.",
+        "params": [("drift_id", "path", "점검 ID", "drift-20261202t010000")],
+        "responses": {"200": ("결과", {"drift_id": "drift-20261202t010000", "status": "IN_SYNC", "items": ["…"]}),
+                      "404": ("아직 결과 없음", {"error": "no drift report yet", "drift_id": "drift-…"})},
+    },
+    {
         "method": "get", "path": "/health", "tag": "조회", "id": "health",
         "summary": "상태 확인",
         "description": "연결 · 인증 확인용. (/healthz 는 Cloud Run 예약 경로라 쓰지 않음)",
@@ -171,7 +257,8 @@ OPERATIONS = [
 
 # GET endpoints a portal operator may run from the page (read-only).
 TRY_PATHS = {"tasks": "/tasks", "task": "/tasks/{task}", "task-resources": "/tasks/{task}/resources",
-             "images": "/images", "image-repositories": "/image-repositories", "health": "/health", "request-status": "/requests/{request_id}"}
+             "images": "/images", "image-repositories": "/image-repositories", "health": "/health", "request-status": "/requests/{request_id}",
+             "queue": "/queue", "alb-check": "/alb/check", "task-alb": "/tasks/{task}/alb", "drift-latest": "/drift"}
 
 
 def load_schema(name: str) -> dict:

@@ -216,11 +216,13 @@ pip 패키지가 있는 요청은 설치 결과가 붙음. 인프라는 성공�
 | `status` | 화면 표시 | 다음 동작 |
 |---|---|---|
 | `UPLOADED` | 접수 대기 | ② 호출이 안 되었거나 `400` 거절됨 |
+| `WAITING` | 배포 대기 (`queue_position` 번째 · `reason`) | 계속 조회. 같은 과제 배포가 끝나거나 동시 배포 상한 아래로 내려가면 자동 시작 |
 | `ACCEPTED` · `QUEUED` | 대기 중 | 계속 조회 |
 | `RUNNING` | 생성 중 (`stages` 로 진행 단계 표시) | 계속 조회 |
 | `SUCCEEDED` | 완료, `urls` 안내 | 조회 종료 |
-| `FAILED` | 실패, `error.message` 표시 | 조회 종료. 원인 수정 후 새 번호로 재신청 |
-| `PARTIAL` | 일부 실패 (일괄 작업) | `tasks[]` 의 과제별 결과 표시 |
+| `FAILED` | 실패, `error.message` 표시 | 조회 종료. 원인 수정 후 `RETRY`(`retry_of`) 또는 새 번호로 재신청 |
+| `PARTIAL` | 일부 실패 (일괄 작업 · UPGRADE) | `tasks[]` 의 과제별 결과 표시 |
+| `DISPATCHED` | UPGRADE 접수 완료 | 조회 종료. `tasks[].request_id` 를 과제별로 조회 |
 | `NOT_FOUND` (`404`) | — | 요청번호 확인 |
 
 | 처리 시간 (시험 환경 대략값) | 값 |
@@ -229,7 +231,7 @@ pip 패키지가 있는 요청은 설치 결과가 붙음. 인프라는 성공�
 | 자원 변경 · 패키지 | 10 ~ 15분 |
 | 시작 · 종료 · 일정 · 일괄 | 수 초 (바로 적용) |
 | 이미지 빌드 | 5 ~ 15분 |
-| 동시 처리 | 배포는 한 번에 1건씩 처리되고 나머지는 `QUEUED` 로 대기 |
+| 동시 처리 | 한 과제는 한 번에 1건. 전체는 `MAX_PARALLEL_DEPLOYMENTS`(테스트 1)까지, 나머지는 `WAITING` |
 
 조회 주기는 30 ~ 60초 권장. 1시간이 지나도 끝나지 않으면 플랫폼 담당에게 요청번호를 전달함.
 
@@ -646,3 +648,39 @@ erDiagram
 | `identity.jupyter_gsa` | 기존 서비스 계정, `create: false` |
 | `storage.existing_disk` | GKE 프로젝트에 만들어 둔 PD 이름 (C 는 Pod 마다) → 플랫폼이 정적 PV · PVC 생성 |
 | `workload.hub_config` | 이미지에 JupyterHub 가 없으면 `IMAGE` + `containers[].command` · `args` (예: `jupyter lab --port=8081 --ServerApp.base_url=/<area>/<task>/`) |
+
+---
+
+## 11. 선택 기능 (2.1 호환 · 개선 ③~⑩)
+
+기존 과제 문서 · SCALE · BUILD_IMAGE 형식은 바뀌지 않음. 아래는 **쓰고 싶을 때만** 보내는 별도 문서(`task-operation.schema.json`)와 응답 값. 업로드 → `POST /provision` → `GET /requests/<요청번호>` 순서는 같음.
+
+| action | 필수 값 | 하는 일 | 응답 |
+|---|---|---|---|
+| `ARCHIVE` | `task` · (`options.snapshot`, 기본 true) | 중지 → 데이터 디스크 스냅샷 → ALB 경로 제거. 과제 문서 `lifecycle.status = ARCHIVED` | 202 · 결과 `result.snapshots` |
+| `DELETE` | `task` | ARCHIVE + 백엔드 · Deployment · Service 삭제, 워크로드 배포 기록 해제(ABANDON). 프로젝트 · 데이터 · 디스크는 남김 | 202 · `lifecycle.status = DELETED` |
+| `RETRY` | `retry_of` (FAILED 요청) | 같은 문서를 이 요청 번호로 다시 실행 | 202 · `retry_of` |
+| `UPGRADE` | `tasks` 또는 `selector` (`all` · `area`) · (`force`) | 적용된 과제를 최신 릴리스로 다시 적용. 과제마다 UPDATE `<요청>-U001…` | 202 · `status: DISPATCHED` · `tasks[].request_id` |
+
+```json
+{
+  "schema_version": "2.1",
+  "request_id": "REQ-ARCTASK01-20261202010000-1A2B",
+  "requested_by": "admin@sonmap.net",
+  "approval": {"status": "APPROVED", "approval_id": "APR-0001", "approved_at": "2026-12-02T01:00:00Z"},
+  "action": "ARCHIVE",
+  "task": "task01",
+  "options": {"snapshot": true},
+  "reason": "과제 만료"
+}
+```
+
+| 포탈이 처리할 것 | 방법 |
+|---|---|
+| 보관된 과제 복원 | 현재 문서를 읽어 `workload.running = true` 로 UPDATE (빌드로 적용 · ALB 경로 다시 연결). `lifecycle` 은 보내도 무시됨 |
+| 보관 · 삭제된 과제 표시 | `GET /tasks` 의 `lifecycle` (`ACTIVE` · `ARCHIVED` · `DELETED`) |
+| 만료 안내 | `GET /tasks` 의 `expires_on` 이 7일 이내 → 안내 · 연장(UPDATE `task.expires_on`) 또는 ARCHIVE |
+| 사전 점검 | CREATE · UPDATE 가 400 `preflight failed: …` 로 거절되면 그 문장을 입력 화면에 표시. 권한 부족은 응답 `warnings` (경고 표시) |
+| 완료 알림 (선택) | 조회 대신 Pub/Sub 구독. data = `{request_id, action, status, task, urls, error, warnings}`, attributes = `request_id` · `action` · `status` · `task` |
+| 운영 점검 (관리자 화면) | `GET /queue` · `GET /alb/check` · `POST /drift` · `GET /drift` · 주기 호출 `POST /tick` (5분) |
+

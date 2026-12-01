@@ -28,7 +28,9 @@ REQUEST_DIR = ROOT / '03.sandbox_deploy/03.1.request'
 VALIDATORS = {
     action: Draft202012Validator(json.loads((REQUEST_DIR / name).read_text(encoding='utf-8')), format_checker=FormatChecker())
     for action, name in (('CREATE', 'sandbox-request.schema.json'), ('UPDATE', 'sandbox-request.schema.json'),
-                         ('SCALE', 'bulk-scale.schema.json'), ('BUILD_IMAGE', 'image-build.schema.json'))
+                         ('SCALE', 'bulk-scale.schema.json'), ('BUILD_IMAGE', 'image-build.schema.json'),
+                         ('ARCHIVE', 'task-operation.schema.json'), ('DELETE', 'task-operation.schema.json'),
+                         ('RETRY', 'task-operation.schema.json'), ('UPGRADE', 'task-operation.schema.json'))
 }
 CONFIG = json.loads((PORTAL / 'config.example.json').read_text(encoding='utf-8'))
 CONFIG.update(billing_account='AAAAAA-BBBBBB-CCCCCC', folder_id='123456789012')
@@ -52,6 +54,7 @@ def summary_of(document):
     return {'task': document['task']['name'], 'area': workload['area'], 'display_name': document['task']['display_name'],
             'compute': workload.get('compute', 'gke'), 'running': workload['running'],
             'schedule': workload.get('schedule', {}), 'urls': ['https://sbx.sonmap.net/general/x/'],
+            'expires_on': document['task']['expires_on'], 'lifecycle': document.get('lifecycle', {}).get('status', 'ACTIVE'),
             'pods': [{'name': '', 'running': workload['running'], 'cpu': workload.get('cpu', 0),
                       'memory_gib': workload.get('memory_gib', 0), 'owner': ''}]}
 
@@ -60,7 +63,7 @@ class FakeProvisioner:
     def __init__(self, tasks):
         self.documents = {document['task']['name']: document for document in tasks}
         self.submitted, self.answer = [], (202, {'status': 'ACCEPTED'})
-        self.statuses = {}
+        self.statuses, self.calls = {}, []
 
     def get(self, path):
         if path == '/tasks':
@@ -74,6 +77,18 @@ class FakeProvisioner:
                 {'repository': REGISTRY, 'name': 'ar-sbxtest01-platform', 'project': 'gcp-prod-edp-edge-509423', 'build': True},
                 {'repository': OTHER_REPO, 'name': 'cloud-run-source-deploy', 'project': 'gcp-prod-edp-edge-509423',
                  'build': False}], 'errors': []}
+        if path == '/queue':
+            return {'limit': 1, 'running': [{'build_id': 'b1', 'status': 'WORKING', 'task': 'sbx03'}],
+                    'waiting': [{'position': 1, 'request_id': 'REQ-SBX04-000001', 'task': 'sbx04', 'action': 'UPDATE',
+                                 'reason': '1 deployment(s) running (MAX_PARALLEL_DEPLOYMENTS=1)', 'queued_at': 'now'}]}
+        if path == '/drift':
+            return {'drift_id': 'drift-20261202t010000', 'status': 'ATTENTION', 'finished_at': 'now',
+                    'counts': {'DRIFT': 1}, 'items': [{'task': 'sbx03', 'stage': 'workload', 'status': 'DRIFT',
+                                                       'changes': [{'address': 'x.y', 'actions': ['update']}]}]}
+        if path == '/alb/check':
+            return {'url_map': 'urlmap', 'checked_at': 'now', 'status': 'PROBLEMS', 'problems': 1, 'orphans': [],
+                    'items': [{'task': 'sbx03', 'pod': '', 'container': 'jupyter', 'url': 'https://x/', 'route': 'MISSING',
+                               'backend': 'bes-sbx-sbx03-jupyter', 'routed_to': '', 'running': True, 'result': 'MISSING'}]}
         if path.startswith('/requests/'):
             return self.statuses.get(path.rsplit('/', 1)[1], {'status': 'RUNNING'})
         match = re.fullmatch(r'/tasks/([a-z0-9-]+)(/resources)?', path)
@@ -85,6 +100,11 @@ class FakeProvisioner:
     def submit(self, payload):
         self.submitted.append(payload)
         return self.answer
+
+    def call(self, method, path, body=None):
+        self.calls.append((method, path, body))
+        return {'/tick': (200, {'started': [{'request_id': 'REQ-X-000001'}], 'notified': 1, 'queue': 0}),
+                '/drift': (202, {'drift_id': 'drift-20261202t010000', 'status': 'ACCEPTED'})}[path]
 
     def latest_release(self):
         return SOURCE
@@ -363,6 +383,99 @@ class PortalScreenTests(unittest.TestCase):
         self.assertIn('sbx-user-jupyter-ml@sha256', page)
         self.assertEqual(self.db.request(request_id)['status'], 'SUCCEEDED')
         self.assertIn(request_id, self.client.get('/requests').get_data(as_text=True))
+
+
+    # ------------------------------------------------------------------ 2.1 task operations
+    def test_archive_delete_and_restore(self):
+        self.login()
+        self.post('/sync')
+        self.assertIn('종료·보관', self.client.get('/tasks/sbx03').get_data(as_text=True))
+        self.post('/tasks/sbx03/archive', action='archive', snapshot='on', reason='만료')
+        payload = self.backend.submitted[-1]
+        self.assertEqual((payload['action'], payload['task'], payload['options']), ('ARCHIVE', 'sbx03', {'snapshot': True}))
+        self.assertEqual(schema_errors(payload), [])
+        self.assertEqual(self.db.requests()[0]['task'], 'sbx03')
+        # Delete needs the task ID typed again.
+        self.post('/tasks/sbx03/archive', action='delete', confirm='wrong')
+        self.assertEqual(len(self.backend.submitted), 1)
+        self.post('/tasks/sbx03/archive', action='delete', confirm='sbx03')
+        self.assertEqual((self.backend.submitted[-1]['action'], self.backend.submitted[-1]['options']['snapshot']),
+                         ('DELETE', False))
+        # An archived task is restored by an UPDATE with running=true and no lifecycle.
+        self.backend.documents['sbx03']['lifecycle'] = {'status': 'ARCHIVED', 'changed_at': '2026-12-02T00:00:00Z',
+                                                       'request_id': 'REQ-ARC-000001', 'snapshots': ['snap-sbx03-data-x']}
+        self.backend.documents['sbx03']['workload']['running'] = False
+        page = self.client.get('/tasks/sbx03').get_data(as_text=True)
+        self.assertIn('보관됨', page)
+        self.assertIn('snap-sbx03-data-x', page)
+        self.post('/tasks/sbx03/restore')
+        restore = self.backend.submitted[-1]
+        self.assertEqual((restore['action'], restore['workload']['running']), ('UPDATE', True))
+        self.assertNotIn('lifecycle', restore)
+        self.assertEqual(schema_errors(restore), [])
+        # Members cannot archive.
+        self.client.post('/logout')
+        self.login('tester01@sonmap.net', 'member-password')
+        self.assertEqual(self.post('/tasks/sbx03/archive', action='archive').status_code, 403)
+
+    def test_failed_request_can_be_retried(self):
+        self.login()
+        self.post('/sync')
+        self.backend.answer = (202, {'status': 'ACCEPTED'})
+        self.post('/tasks/sbx03/running', running='false')
+        original = self.backend.submitted[-1]['request_id']
+        self.backend.statuses[original] = {'status': 'FAILED', 'error': {'message': 'quota'}}
+        page = self.client.get(f'/requests/{original}').get_data(as_text=True)
+        self.assertIn('다시 시도', page)
+        self.post(f'/requests/{original}/retry')
+        retry = self.backend.submitted[-1]
+        self.assertEqual((retry['action'], retry['retry_of']), ('RETRY', original))
+        self.assertEqual(schema_errors(retry), [])
+        # Only a FAILED request.
+        before = len(self.backend.submitted)
+        self.post(f"/requests/{retry['request_id']}/retry")
+        self.assertEqual(len(self.backend.submitted), before)
+
+    def test_ops_page_queue_alb_drift_and_upgrade(self):
+        self.login()
+        page = self.client.get('/ops').get_data(as_text=True)
+        for text in ('REQ-SBX04-000001', 'MAX_PARALLEL_DEPLOYMENTS=1', 'ATTENTION', 'x.y (update)', 'git-new'):
+            self.assertIn(text, page)
+        self.assertIn('MISSING', self.client.get('/ops', query_string={'alb': 1}).get_data(as_text=True))
+        self.post('/ops', step='tick')
+        self.post('/ops', step='drift')
+        self.assertEqual([call[1] for call in self.backend.calls], ['/tick', '/drift'])
+        self.post('/ops', step='upgrade', scope='tasks', tasks='sbx03, sbx04')
+        upgrade = self.backend.submitted[-1]
+        self.assertEqual((upgrade['action'], upgrade['tasks']), ('UPGRADE', ['sbx03', 'sbx04']))
+        self.assertEqual(schema_errors(upgrade), [])
+        self.post('/ops', step='upgrade', scope='general')
+        self.assertEqual(self.backend.submitted[-1]['selector'], {'area': 'general'})
+        self.client.post('/logout')
+        self.login('tester01@sonmap.net', 'member-password')
+        self.assertEqual(self.client.get('/ops').status_code, 403)
+
+    def test_expiry_notice(self):
+        today = datetime(2026, 12, 2).date()
+        summaries = [{'task': 'a', 'expires_on': '2026-12-05'}, {'task': 'b', 'expires_on': '2027-06-30'},
+                     {'task': 'c', 'expires_on': '2026-11-30'}, {'task': 'd', 'expires_on': '2026-12-03', 'lifecycle': 'ARCHIVED'}]
+        self.assertEqual([(item['task'], item['days_left']) for item in documents.expiring(summaries, today)],
+                         [('c', -2), ('a', 3)])
+        self.backend.documents['sbx03']['task']['expires_on'] = datetime.now(timezone.utc).date().isoformat()
+        self.login()
+        self.post('/sync')
+        self.assertIn('만료 임박', self.client.get('/').get_data(as_text=True))
+
+    def test_scheduler_housekeeping_calls_tick_and_refreshes(self):
+        self.login()
+        self.post('/sync')
+        self.backend.answer = (202, {'status': 'WAITING'})
+        self.post('/tasks/sbx03/running', running='false')
+        request_id = self.backend.submitted[-1]['request_id']
+        self.backend.statuses[request_id] = {'status': 'SUCCEEDED'}
+        result = scheduler.housekeeping(self.db, self.backend)
+        self.assertEqual((result['started'], result['notified'], result['refreshed']), (1, 1, 1))
+        self.assertEqual(self.db.request(request_id)['status'], 'SUCCEEDED')
 
 
 if __name__ == '__main__':

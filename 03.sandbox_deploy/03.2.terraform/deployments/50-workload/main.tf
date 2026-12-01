@@ -8,23 +8,30 @@ locals {
   selector = { "app" = "jupyter", "sandbox/task" = var.task_name }
 
   # containers mode = one Pod with the 2.0 object names (jupyter, data).
-  # pods mode      = var.pods, see pods.tf. Exactly one of the two is used.
+  # pods mode      = var.pods. Exactly one of the two is used.
   single_pod  = length(var.pods) == 0
-  static_disk = local.single_pod && var.existing_disk != ""
   mount_oauth = var.hub_config_managed && var.hub_auth_mode == "oauth"
   ports       = { for c in var.containers : tostring(c.hub_port) => c }
-
-  # CPU and memory are split evenly unless a container sets its own;
-  # Autopilot bills the Pod total.
-  container_count = max(length(var.containers), 1)
-  per_cpu_milli   = floor(var.cpu * 1000 / local.container_count)
-  per_memory_mib  = floor(var.memory_gib * 1024 / local.container_count)
-  per_ephemeral   = floor(var.ephemeral_storage_gib * 1024 / local.container_count)
 
   accelerator_selector = var.gpu == null ? { "cloud.google.com/compute-class" = var.compute_class } : {
     "cloud.google.com/gke-accelerator" = var.gpu.type
   }
-  node_selector = merge({ "topology.kubernetes.io/zone" = var.zone }, local.accelerator_selector)
+
+  # Every Pod of the task in one shape. Key "_single" = the Pod of containers mode.
+  pod_list = local.single_pod ? [{
+    name          = ""
+    running       = var.running
+    cpu           = var.cpu
+    memory_gib    = var.memory_gib
+    disk_size_gb  = var.disk_size_gb
+    zone          = var.zone
+    existing_disk = var.existing_disk
+    storage_class = var.storage_class
+    containers    = var.containers
+    pip_packages  = var.pip_packages
+    pip_index_url = var.pip_index_url
+  }] : var.pods
+  pod_inputs = { for pod in local.pod_list : (pod.name == "" ? "_single" : pod.name) => pod }
 
   # Packages are installed on the data disk, outside the image, so they survive
   # restarts and never shadow the Hub's own libraries: only notebooks get the
@@ -73,7 +80,10 @@ resource "google_artifact_registry_repository_iam_member" "pip" {
   member     = "serviceAccount:${var.jupyter_gsa_email}"
 }
 
-# Resource addresses of the single Pod gained an index when pods mode was added.
+# Resource addresses of the single Pod gained an index when pods mode was added,
+# then moved into module.pod["_single"] (modules/jupyter-pod). Moves whose
+# addresses depend on the request (Hub config per port, every Pod of pods mode)
+# are written by the Provisioner into the bundle (workload-moves.tf).
 moved {
   from = kubernetes_persistent_volume_claim.data
   to   = kubernetes_persistent_volume_claim.data[0]
@@ -85,6 +95,26 @@ moved {
 moved {
   from = kubernetes_service.jupyter
   to   = kubernetes_service.jupyter[0]
+}
+moved {
+  from = kubernetes_persistent_volume.data[0]
+  to   = module.pod["_single"].kubernetes_persistent_volume.data[0]
+}
+moved {
+  from = kubernetes_persistent_volume_claim.data[0]
+  to   = module.pod["_single"].kubernetes_persistent_volume_claim.data
+}
+moved {
+  from = kubernetes_config_map.pip[0]
+  to   = module.pod["_single"].kubernetes_config_map.pip[0]
+}
+moved {
+  from = kubernetes_deployment.jupyter[0]
+  to   = module.pod["_single"].kubernetes_deployment.jupyter
+}
+moved {
+  from = kubernetes_service.jupyter[0]
+  to   = module.pod["_single"].kubernetes_service.jupyter
 }
 
 # ------------------------------------------------------------------ namespace
@@ -128,118 +158,6 @@ resource "google_service_account_iam_member" "workload_identity" {
   }
 }
 
-# ------------------------------------------------------------------ storage
-# Existing disk: the whole AS-IS data disk, attached as it is. Retain keeps the
-# disk when the claim or the volume object is removed.
-resource "kubernetes_persistent_volume" "data" {
-  count = local.static_disk ? 1 : 0
-
-  metadata {
-    name   = "pv-${var.namespace}-data"
-    labels = local.labels
-  }
-  spec {
-    capacity                         = { storage = "${var.disk_size_gb}Gi" }
-    access_modes                     = ["ReadWriteOnce"]
-    persistent_volume_reclaim_policy = "Retain"
-    storage_class_name               = var.storage_class
-    volume_mode                      = "Filesystem"
-
-    claim_ref {
-      namespace = var.namespace
-      name      = "data"
-    }
-    persistent_volume_source {
-      csi {
-        driver        = "pd.csi.storage.gke.io"
-        volume_handle = "projects/${var.gke_project_id}/zones/${var.zone}/disks/${var.existing_disk}"
-        fs_type       = "ext4"
-      }
-    }
-    node_affinity {
-      required {
-        node_selector_term {
-          match_expressions {
-            key      = "topology.gke.io/zone"
-            operator = "In"
-            values   = [var.zone]
-          }
-        }
-      }
-    }
-  }
-
-  lifecycle {
-    prevent_destroy = true
-  }
-}
-
-resource "kubernetes_persistent_volume_claim" "data" {
-  count = local.single_pod ? 1 : 0
-
-  metadata {
-    name      = "data"
-    namespace = kubernetes_namespace.task.metadata[0].name
-    labels    = local.labels
-  }
-  spec {
-    access_modes       = ["ReadWriteOnce"]
-    storage_class_name = var.storage_class
-    volume_name        = local.static_disk ? kubernetes_persistent_volume.data[0].metadata[0].name : null
-    resources {
-      requests = { storage = "${var.disk_size_gb}Gi" }
-    }
-  }
-  # New disks bind when the Pod is scheduled (WaitForFirstConsumer).
-  wait_until_bound = false
-
-  lifecycle {
-    prevent_destroy = true
-  }
-}
-
-# ------------------------------------------------------------------ hub config
-resource "kubernetes_config_map" "hub_config" {
-  for_each = var.hub_config_managed ? local.ports : {}
-
-  metadata {
-    name      = "hub-config-${each.value.name}"
-    namespace = kubernetes_namespace.task.metadata[0].name
-    labels    = local.labels
-  }
-  data = {
-    "jupyterhub_config.py" = templatefile("${path.module}/templates/jupyterhub_config.py.tftpl", {
-      hub_port           = each.value.hub_port
-      # Each Hub needs its own internal ports when several share one Pod.
-      hub_internal_port  = each.value.hub_port + 800
-      proxy_api_port     = each.value.hub_port - 80
-      base_url           = each.value.base_path
-      public_url         = "https://${each.value.host}${each.value.base_path}"
-      auth_mode          = var.hub_auth_mode
-      oauth_base_url     = var.hub_oauth_base_url
-      portal_members_api = var.portal_members_api
-      admin_users        = jsonencode(var.hub_admin_users)
-      task_project_id    = var.task_project_id
-      data_mount_path    = var.data_mount_path
-      pip_target         = length(var.pip_packages) > 0 ? local.pip_target : ""
-      pip_index_url      = var.pip_index_url
-    })
-  }
-}
-
-resource "kubernetes_config_map" "pip" {
-  count = local.single_pod && length(var.pip_packages) > 0 ? 1 : 0
-
-  metadata {
-    name      = "pip-requirements"
-    namespace = kubernetes_namespace.task.metadata[0].name
-    labels    = local.labels
-  }
-  data = {
-    "requirements.txt" = join("\n", concat(var.pip_packages, [""]))
-  }
-}
-
 # ------------------------------------------------------------------ oauth secret
 data "google_secret_manager_secret_version" "oauth" {
   for_each = local.mount_oauth ? {
@@ -260,232 +178,50 @@ resource "kubernetes_secret_v1" "hub_oauth" {
   data = { for key, version in data.google_secret_manager_secret_version.oauth : key => version.secret_data }
 }
 
-# ------------------------------------------------------------------ workload
-resource "kubernetes_deployment" "jupyter" {
-  count = local.single_pod ? 1 : 0
+# ------------------------------------------------------------------ Pods
+# One module instance per Pod: disk, Hub config, pip list, Deployment, Service.
+# A Pod can be added, resized or stopped. Removing one fails the plan on purpose
+# (prevent_destroy on its disk claim): stop it instead.
+module "pod" {
+  source   = "./modules/jupyter-pod"
+  for_each = local.pod_inputs
 
-  metadata {
-    name      = "jupyter"
-    namespace = kubernetes_namespace.task.metadata[0].name
-    labels    = local.labels
-    annotations = {
-      "sandbox/request-id" = var.request_id
-    }
+  pod_name              = each.value.name
+  namespace             = kubernetes_namespace.task.metadata[0].name
+  gke_project_id        = var.gke_project_id
+  task_project_id       = var.task_project_id
+  request_id            = var.request_id
+  service_account_name  = kubernetes_service_account.jupyter.metadata[0].name
+  labels                = local.labels
+  selector              = local.selector
+  running               = each.value.running
+  cpu                   = each.value.cpu
+  memory_gib            = each.value.memory_gib
+  ephemeral_storage_gib = var.ephemeral_storage_gib
+  accelerator_selector  = local.accelerator_selector
+  gpu                   = var.gpu
+  disk_size_gb          = each.value.disk_size_gb
+  zone                  = each.value.zone
+  existing_disk         = each.value.existing_disk
+  storage_class         = each.value.storage_class
+  data_mount_path       = var.data_mount_path
+  containers            = each.value.containers
+  pip_packages          = each.value.pip_packages
+  pip_index_url         = each.value.pip_index_url
+  pip_script            = local.pip_script
+  pip_target            = local.pip_target
+  hub_config_managed    = var.hub_config_managed
+  hub_config_mount_path = var.hub_config_mount_path
+
+  hub_settings = {
+    auth_mode          = var.hub_auth_mode
+    oauth_base_url     = var.hub_oauth_base_url
+    portal_members_api = var.portal_members_api
+    admin_users        = var.hub_admin_users
   }
-  # A stopped task has no Pod; do not wait for a rollout that will not happen.
-  wait_for_rollout = false
-
-  spec {
-    replicas = var.running ? 1 : 0
-
-    # The disk is ReadWriteOnce. A rolling update would start a second Pod that
-    # can never mount it.
-    strategy {
-      type = "Recreate"
-    }
-    selector {
-      match_labels = local.selector
-    }
-
-    template {
-      metadata {
-        labels = merge(local.labels, local.selector)
-        annotations = merge({
-          # Roll the Pod when the rendered Hub config changes.
-          "sandbox/hub-config-hash" = var.hub_config_managed ? sha256(jsonencode({ for k, v in kubernetes_config_map.hub_config : k => v.data })) : "image"
-          }, length(var.pip_packages) == 0 ? {} : {
-          # Roll the Pod (and install again) when the package list changes. Absent
-          # without packages, so tasks that have none keep their Pod template.
-          "sandbox/pip-hash" = sha256(join("\n", concat(var.pip_packages, [var.pip_index_url])))
-        })
-      }
-      spec {
-        service_account_name             = kubernetes_service_account.jupyter.metadata[0].name
-        node_selector                    = local.node_selector
-        termination_grace_period_seconds = 60
-        enable_service_links             = false
-
-        dynamic "init_container" {
-          for_each = length(var.pip_packages) > 0 ? [1] : []
-          content {
-            name    = "pip-packages"
-            image   = var.containers[0].image
-            command = ["/bin/sh", "-c", local.pip_script]
-
-            dynamic "env" {
-              for_each = var.pip_index_url != "" ? [1] : []
-              content {
-                name  = "PIP_INDEX_URL"
-                value = var.pip_index_url
-              }
-            }
-            resources {
-              requests = { cpu = "${local.per_cpu_milli}m", memory = "${local.per_memory_mib}Mi", "ephemeral-storage" = "${local.per_ephemeral}Mi" }
-              limits   = { cpu = "${local.per_cpu_milli}m", memory = "${local.per_memory_mib}Mi", "ephemeral-storage" = "${local.per_ephemeral}Mi" }
-            }
-            volume_mount {
-              name       = "data"
-              mount_path = var.data_mount_path
-            }
-            volume_mount {
-              name       = "pip-requirements"
-              mount_path = "/etc/sandbox/pip"
-              read_only  = true
-            }
-          }
-        }
-
-        dynamic "container" {
-          for_each = var.containers
-          content {
-            name    = container.value.name
-            image   = container.value.image
-            command = length(container.value.command) > 0 ? container.value.command : null
-            args    = length(container.value.args) > 0 ? container.value.args : null
-
-            port {
-              name           = "hub"
-              container_port = container.value.hub_port
-            }
-
-            # The Hub's pre_spawn_hook reads the project with
-            # `gcloud config get-value project`; on a VM that came from metadata.
-            env {
-              name  = "CLOUDSDK_CORE_PROJECT"
-              value = var.task_project_id
-            }
-            env {
-              name  = "GOOGLE_CLOUD_PROJECT"
-              value = var.task_project_id
-            }
-
-            resources {
-              requests = merge({
-                cpu                 = "${try(container.value.cpu * 1000, local.per_cpu_milli)}m"
-                memory              = "${try(container.value.memory_gib * 1024, local.per_memory_mib)}Mi"
-                "ephemeral-storage" = "${local.per_ephemeral}Mi"
-              }, var.gpu != null && container.key == 0 ? { "nvidia.com/gpu" = tostring(var.gpu.count) } : {})
-              limits = merge({
-                cpu                 = "${try(container.value.cpu * 1000, local.per_cpu_milli)}m"
-                memory              = "${try(container.value.memory_gib * 1024, local.per_memory_mib)}Mi"
-                "ephemeral-storage" = "${local.per_ephemeral}Mi"
-              }, var.gpu != null && container.key == 0 ? { "nvidia.com/gpu" = tostring(var.gpu.count) } : {})
-            }
-
-            volume_mount {
-              name       = "data"
-              mount_path = var.data_mount_path
-            }
-
-            dynamic "volume_mount" {
-              for_each = var.hub_config_managed ? [1] : []
-              content {
-                name       = "hub-config-${container.value.name}"
-                mount_path = var.hub_config_mount_path
-                sub_path   = "jupyterhub_config.py"
-                read_only  = true
-              }
-            }
-            dynamic "volume_mount" {
-              for_each = local.mount_oauth ? [1] : []
-              content {
-                name       = "hub-oauth"
-                mount_path = "/etc/jupyterhub/oauth"
-                read_only  = true
-              }
-            }
-
-            startup_probe {
-              tcp_socket {
-                port = container.value.hub_port
-              }
-              period_seconds    = 10
-              failure_threshold = 60
-            }
-            readiness_probe {
-              tcp_socket {
-                port = container.value.hub_port
-              }
-              period_seconds = 10
-            }
-          }
-        }
-
-        volume {
-          name = "data"
-          persistent_volume_claim {
-            claim_name = kubernetes_persistent_volume_claim.data[0].metadata[0].name
-          }
-        }
-        dynamic "volume" {
-          for_each = length(var.pip_packages) > 0 ? [1] : []
-          content {
-            name = "pip-requirements"
-            config_map {
-              name = kubernetes_config_map.pip[0].metadata[0].name
-            }
-          }
-        }
-        dynamic "volume" {
-          for_each = var.hub_config_managed ? local.ports : {}
-          content {
-            name = "hub-config-${volume.value.name}"
-            config_map {
-              name = kubernetes_config_map.hub_config[volume.key].metadata[0].name
-            }
-          }
-        }
-        dynamic "volume" {
-          for_each = local.mount_oauth ? [1] : []
-          content {
-            name = "hub-oauth"
-            secret {
-              secret_name = kubernetes_secret_v1.hub_oauth[0].metadata[0].name
-            }
-          }
-        }
-      }
-    }
-  }
+  oauth_secret_name = local.mount_oauth ? kubernetes_secret_v1.hub_oauth[0].metadata[0].name : ""
 
   depends_on = [google_service_account_iam_member.workload_identity]
-}
-
-# ------------------------------------------------------------------ service
-# One port per container. GKE creates one standalone NEG per port; the runner
-# attaches each NEG to its backend service and adds the URL map rule.
-resource "kubernetes_service" "jupyter" {
-  count = local.single_pod ? 1 : 0
-
-  metadata {
-    name      = "jupyter"
-    namespace = kubernetes_namespace.task.metadata[0].name
-    labels    = local.labels
-    annotations = {
-      "cloud.google.com/neg" = jsonencode({
-        exposed_ports = { for port, c in local.ports : port => {} }
-      })
-    }
-  }
-  spec {
-    type     = "ClusterIP"
-    selector = local.selector
-
-    dynamic "port" {
-      for_each = local.ports
-      content {
-        name        = port.value.name
-        port        = port.value.hub_port
-        target_port = port.value.hub_port
-      }
-    }
-  }
-
-  lifecycle {
-    prevent_destroy = true
-    # Written by the NEG controller.
-    ignore_changes = [metadata[0].annotations["cloud.google.com/neg-status"]]
-  }
 }
 
 resource "kubernetes_resource_quota" "task" {
@@ -507,3 +243,8 @@ output "namespace" { value = var.namespace }
 output "service_ports" { value = keys(local.ports) }
 output "replicas" { value = local.single_pod ? (var.running ? 1 : 0) : length([for pod in var.pods : pod if pod.running]) }
 output "pods" { value = [for pod in var.pods : pod.name] }
+# Kubernetes object names of each Pod ("_single" = containers mode). Read by the
+# release tests (tests/*.tftest.hcl) and handy in the deployment's outputs.
+output "objects" {
+  value = { for key, pod in module.pod : key => { deployment = pod.deployment, service = pod.service, claim = pod.claim } }
+}

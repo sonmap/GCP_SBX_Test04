@@ -34,7 +34,7 @@ class SpecTests(unittest.TestCase):
     def test_openapi_document(self):
         document = api_spec.openapi('https://run.example')
         self.assertEqual(document['openapi'], '3.1.0')
-        self.assertEqual(set(document['components']['schemas']), {'TaskDocument', 'BulkScale', 'ImageBuild'})
+        self.assertEqual(set(document['components']['schemas']), {'TaskDocument', 'BulkScale', 'ImageBuild', 'TaskOperation'})
         self.assertIn('/requests/{request_id}', document['paths'])
         json.dumps(document)
 

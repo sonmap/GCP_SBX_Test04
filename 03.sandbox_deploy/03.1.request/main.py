@@ -9,12 +9,12 @@ import re
 import shutil
 import tempfile
 import zipfile
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from flask import Flask, jsonify, request
 from google.api_core.client_options import ClientOptions
-from google.api_core.exceptions import PreconditionFailed
+from google.api_core.exceptions import NotFound, PreconditionFailed
 from google.cloud import storage
 from google.cloud.devtools import cloudbuild_v1
 from jsonschema import Draft202012Validator, FormatChecker
@@ -38,6 +38,11 @@ VALIDATORS = {
     "SCALE": _validator("bulk-scale.schema.json"),
     "BUILD_IMAGE": _validator("image-build.schema.json"),
 }
+# Operations on existing tasks (optional, 2.1-compatible): a separate document.
+TASK_OPERATION_VALIDATOR = _validator("task-operation.schema.json")
+VALIDATORS.update({action: TASK_OPERATION_VALIDATOR for action in ("ARCHIVE", "DELETE", "RETRY", "UPGRADE")})
+# Operations that run as a Cloud Build in the runner image (task_lifecycle.py).
+LIFECYCLE_ACTIONS = ("ARCHIVE", "DELETE")
 
 # stage -> (archive name, Infrastructure Manager deployment suffix).
 # Every stage is one Infrastructure Manager deployment per task, and
@@ -309,7 +314,10 @@ def download_approved_request(
     if errors:
         location = ".".join(str(value) for value in errors[0].path) or "$"
         raise ValueError(f"request schema validation failed at {location}: {errors[0].message}")
-    if payload["action"] in ("CREATE", "UPDATE") and fill_platform_fields(payload):
+    # lifecycle is written by the platform (ARCHIVE / DELETE). A resubmitted task
+    # document may still carry it; what is applied is always an ACTIVE task.
+    stripped = payload["action"] in ("CREATE", "UPDATE") and payload.pop("lifecycle", None) is not None
+    if payload["action"] in ("CREATE", "UPDATE") and (fill_platform_fields(payload) or stripped):
         # What is stored and applied is the completed document.
         raw = json.dumps(payload, indent=2, ensure_ascii=False).encode("utf-8")
     if payload["action"] in ("CREATE", "UPDATE"):
@@ -686,10 +694,13 @@ def upload_immutable(blob, content: bytes, content_type: str) -> None:
         return
 
 
-def assemble_bundles(payload: dict, raw_request: bytes) -> tuple[str, dict]:
+def assemble_bundles(payload: dict, raw_request: bytes, prefix: str = "",
+                     stages: list[str] | None = None) -> tuple[str, dict]:
+    """Per-stage Terraform bundles of one task document. prefix / stages are
+    given by the drift check (bundles of the applied document, last stage only)."""
     request_id = payload["request_id"]
     release_id = payload["source"]["release_id"]
-    prefix = f"requests/{request_id}/{release_id}"
+    prefix = prefix or f"requests/{request_id}/{release_id}"
     bucket = storage.Client().bucket(os.environ["BUNDLE_BUCKET"])
     variables = stage_variables(payload)
     manifest = {"request_id": request_id, "release_id": release_id, "bundles": {}}
@@ -698,7 +709,7 @@ def assemble_bundles(payload: dict, raw_request: bytes) -> tuple[str, dict]:
         temp = Path(temp_dir)
         source_root = download_source_archive(payload["source"], temp / "source")
         deployment_root = source_root / SOURCE_DEPLOYMENTS_DIR
-        for stage in enabled_stages(payload):
+        for stage in stages or enabled_stages(payload):
             archive_name = STAGES[stage][0]
             source = deployment_root / stage
             if not source.is_dir():
@@ -709,6 +720,8 @@ def assemble_bundles(payload: dict, raw_request: bytes) -> tuple[str, dict]:
                 write_static_group_imports(work, payload)
             if stage == "40-data":
                 write_static_data_imports(work, payload)
+            if stage == "50-workload":
+                write_workload_moves(work, payload)
             (work / "terraform.auto.tfvars.json").write_text(
                 json.dumps(variables[stage], indent=2, sort_keys=True), encoding="utf-8"
             )
@@ -746,10 +759,7 @@ def start_build(payload: dict, request_uri: str, bundle_prefix: str):
     commands = ["set -euo pipefail"]
     for stage in enabled_stages(payload):
         archive = STAGES[stage][0]
-        # SERVICE_MAINTAINED serves only Google-maintained providers. 50-workload
-        # also needs hashicorp/kubernetes, which that mirror rejects (400), so it
-        # downloads from registry.terraform.io through the pool's public egress.
-        provider_source = "" if stage == "50-workload" else "--provider-source=SERVICE_MAINTAINED "
+        provider_source = provider_source_flag(stage)
         commands.append(
             "gcloud infra-manager deployments apply "
             f"\"projects/{project}/locations/{region}/deployments/{deployment_name(payload, stage)}\" "
@@ -795,7 +805,7 @@ def start_build(payload: dict, request_uri: str, bundle_prefix: str):
         "options": {"logging": "CLOUD_LOGGING_ONLY", "pool": {"name": worker_pool}},
         "service_account": service_account,
         "timeout": "7200s",
-        "tags": [f"task-{task}", request_id.lower()[:128]],
+        "tags": deploy_tags(task, request_id),
     }
     build = cloudbuild_v1.Build(build_spec)
     client = cloudbuild_v1.CloudBuildClient(
@@ -810,12 +820,48 @@ def start_build(payload: dict, request_uri: str, bundle_prefix: str):
     ))
 
 
-def start_build_once(payload: dict, request_uri: str, bundle_prefix: str) -> tuple[str, bool]:
+def provider_source_flag(stage: str) -> str:
+    """Where Infrastructure Manager downloads providers.
+
+    registry (default): registry.terraform.io through the pool's egress, the
+    same place `terraform providers lock` read the versions of the release's
+    .terraform.lock.hcl from. service_maintained: Google's mirror for every
+    stage but 50-workload (the mirror has no hashicorp/kubernetes)."""
+    mode = os.environ.get("PROVIDER_SOURCE", "registry")
+    if mode not in ("registry", "service_maintained"):
+        raise ValueError("PROVIDER_SOURCE must be registry or service_maintained")
+    if mode == "service_maintained" and stage != "50-workload":
+        return "--provider-source=SERVICE_MAINTAINED "
+    return ""
+
+
+def deploy_tags(task: str, request_id: str) -> list[str]:
+    """task-<task>: one deployment per task at a time. sandbox-deploy: counted
+    against MAX_PARALLEL_DEPLOYMENTS. Last: the request, for GET /requests."""
+    return [f"task-{task}", DEPLOY_TAG, request_id.lower()[:128]]
+
+
+def start_any_build(payload: dict, request_uri: str, bundle_prefix: str):
+    if payload["action"] in LIFECYCLE_ACTIONS:
+        return start_lifecycle_build(payload, bundle_prefix)
+    return start_build(payload, request_uri, bundle_prefix)
+
+
+def start_build_once(payload: dict, request_uri: str, bundle_prefix: str, waiting: bool = False) -> tuple[str, bool]:
+    """Start the build of one request exactly once (dispatch.json is the lock).
+    waiting=True: the request was queued (dispatch.json says WAITING) and is
+    now taken from the queue."""
     bucket_name, prefix = parse_gs_uri(bundle_prefix)
     lock = storage.Client().bucket(bucket_name).blob(f"{prefix}/dispatch.json")
     starting = json.dumps({"request_id": payload["request_id"], "status": "STARTING"}).encode()
     try:
-        lock.upload_from_string(starting, content_type="application/json", if_generation_match=0)
+        if waiting:
+            lock.reload()
+            if json.loads(lock.download_as_bytes()).get("status") != "WAITING":
+                raise ValueError("this request is no longer waiting")
+            lock.upload_from_string(starting, content_type="application/json", if_generation_match=lock.generation)
+        else:
+            lock.upload_from_string(starting, content_type="application/json", if_generation_match=0)
     except PreconditionFailed:
         previous = json.loads(lock.download_as_bytes())
         operation = previous.get("operation")
@@ -826,15 +872,17 @@ def start_build_once(payload: dict, request_uri: str, bundle_prefix: str) -> tup
     lock.reload()
     generation = lock.generation
     try:
-        started = start_build(payload, request_uri, bundle_prefix)
+        started = start_any_build(payload, request_uri, bundle_prefix)
         operation = started.operation.name
+        build_id = build_id_of(started)
         dispatched = json.dumps({
             "request_id": payload["request_id"], "status": "DISPATCHED", "operation": operation,
-            "build_id": build_id_of(started),
+            "build_id": build_id,
         }).encode()
         lock.upload_from_string(
             dispatched, content_type="application/json", if_generation_match=generation
         )
+        record_lease_build(task_of(payload), payload["request_id"], build_id)
         return operation, False
     except Exception:
         lock.delete(if_generation_match=generation)
@@ -963,32 +1011,59 @@ def request_summary(payload: dict) -> dict:
     }
 
 
+TERMINAL_STATUSES = ("SUCCEEDED", "FAILED", "PARTIAL")
+
+
 def request_status(request_id: str) -> tuple[dict, int]:
+    """Status of one request. A finished one is also announced once on
+    NOTIFY_TOPIC (when set), whoever asks first: the portal's poll or /tick."""
+    body, code, prefix = _request_status(request_id)
+    if prefix and body.get("status") in TERMINAL_STATUSES:
+        notify_once(prefix, body)
+    return body, code
+
+
+def operation_summary(payload: dict) -> dict:
+    """The summary part of a status for every kind of request."""
+    if payload["action"] == "BUILD_IMAGE":
+        return {"action": "BUILD_IMAGE", "image": {"name": image_build_target(payload), "digest": "", "uri": ""}}
+    if payload["action"] in LIFECYCLE_ACTIONS:
+        return {"action": payload["action"], "task": payload["task"]}
+    return request_summary(payload)
+
+
+def _request_status(request_id: str) -> tuple[dict, int, str]:
     found = find_dispatch(request_id)
     if found is None:
         uploaded = storage.Client().bucket(os.environ["REQUEST_BUCKET"]).get_blob(
             f"approved/{request_id}/request.json"
         )
         if uploaded is None:
-            return {"request_id": request_id, "status": "NOT_FOUND"}, 404
+            return {"request_id": request_id, "status": "NOT_FOUND"}, 404, ""
         # The JSON is in the bucket but /provision has not accepted it (not called, or rejected).
-        return {"request_id": request_id, "status": "UPLOADED"}, 200
+        return {"request_id": request_id, "status": "UPLOADED"}, 200, ""
 
     prefix, dispatch = found
     bucket = storage.Client().bucket(os.environ["BUNDLE_BUCKET"])
     stored = bucket.get_blob(f"{prefix}/result.json")
     if stored is not None:
         # Applied directly (SCALE, or an UPDATE of running flags / schedule): no build.
-        return json.loads(stored.download_as_bytes()), 200
+        return json.loads(stored.download_as_bytes()), 200, prefix
     payload = json.loads(bucket.blob(f"{prefix}/approved-request.json").download_as_bytes())
     image_build = payload["action"] == "BUILD_IMAGE"
-    summary = {"action": "BUILD_IMAGE", "image": {"name": image_build_target(payload), "digest": "", "uri": ""}} \
-        if image_build else request_summary(payload)
-    result = {"request_id": request_id, "status": "ACCEPTED", **summary}
+    result = {"request_id": request_id, "status": "ACCEPTED", **operation_summary(payload)}
+    if dispatch.get("status") == "WAITING":
+        # Queued: the task has a deployment in progress, or MAX_PARALLEL_DEPLOYMENTS is reached.
+        return {**result, "status": "WAITING", "reason": dispatch.get("reason", ""),
+                "queue_position": queue_position(request_id)}, 200, prefix
+    if dispatch.get("status") == "FAILED":
+        # Taken from the queue but the build could not be started.
+        return {**result, "status": "FAILED", "error": {
+            "step": "dispatch", "stage": "", "message": dispatch.get("error", "build could not be started")}}, 200, prefix
 
     build = find_build(request_id, dispatch.get("build_id", ""))
     if build is None:
-        return result, 200
+        return result, 200, prefix
     build_status = enum_name(build.status)
     steps = [{"id": step.id, "status": enum_name(step.status)} for step in build.steps]
     result["status"] = BUILD_STATUS.get(build_status, "RUNNING")
@@ -1000,7 +1075,14 @@ def request_status(request_id: str) -> tuple[dict, int]:
             result["image"] = built_image(build, image_build_target(payload))
         elif result["status"] == "FAILED":
             result["error"] = {"step": "build-image", "stage": "", "message": f"build {build_status.lower()}"}
-        return result, 200
+        return result, 200, prefix
+    if payload["action"] in LIFECYCLE_ACTIONS:
+        done = bucket.get_blob(f"{prefix}/lifecycle-result.json")
+        if done is not None:
+            result["result"] = json.loads(done.download_as_bytes())
+        if result["status"] == "FAILED":
+            result["error"] = {"step": "lifecycle", "stage": "", "message": f"build {build_status.lower()} (see log_url)"}
+        return result, 200, prefix
     result["stages"] = stage_states(payload)
     postdeploy = bucket.get_blob(f"{prefix}/postdeploy.json")
     if postdeploy is not None:
@@ -1023,7 +1105,7 @@ def request_status(request_id: str) -> tuple[dict, int]:
         elif not result["stages"]:
             message += " (stage states unavailable: check roles/config.viewer of the Provisioner, infra guide 3-24)"
         result["error"] = {"step": failed_step, "stage": failed_stage, "message": message}
-    return result, 200
+    return result, 200, prefix
 
 
 # ------------------------------------------------------------------ direct operations
@@ -1034,7 +1116,7 @@ CLOUD_PLATFORM_SCOPE = "https://www.googleapis.com/auth/cloud-platform"
 # A newer release alone is no reason to rebuild: a start/stop is applied directly
 # and the task keeps the release it was last built with.
 RUNTIME_ONLY_IGNORED = ("schema_version", "request_id", "approval", "action", "document_version", "requested_by",
-                        "source")
+                        "source", "lifecycle")
 _cluster_hosts: dict[str, str] = {}
 
 
@@ -1136,12 +1218,13 @@ def record_direct_result(request_id: str, kind: str, raw_request: bytes, result:
         ("dispatch.json", json.dumps({"request_id": request_id, "status": "APPLIED"}).encode()),
     ):
         bucket.blob(f"{prefix}/{name}").upload_from_string(content, content_type="application/json")
+    notify_once(prefix, result)
     return f"gs://{bucket.name}/{prefix}"
 
 
 def direct_result(request_id: str) -> dict | None:
     bucket = storage.Client().bucket(os.environ["BUNDLE_BUCKET"])
-    for kind in ("direct", "scale"):
+    for kind in ("direct", "scale", "upgrade"):
         stored = bucket.get_blob(f"requests/{request_id}/{kind}/result.json")
         if stored is not None:
             return json.loads(stored.download_as_bytes())
@@ -1193,6 +1276,9 @@ def run_scale(payload: dict, raw: bytes) -> dict:
             task = document["task"]["name"]
             if "area" in selector and document["workload"]["area"] != selector["area"]:
                 continue
+            if lifecycle_status(document) != "ACTIVE":
+                results.append({"task": task, "result": f"SKIPPED_{lifecycle_status(document)}"})
+                continue
             if not running and selector.get("exclude_exempt", True) and schedule_exempt(document):
                 results.append({"task": task, "result": "SKIPPED_EXEMPT"})
                 continue
@@ -1202,6 +1288,9 @@ def run_scale(payload: dict, raw: bytes) -> dict:
             document = load_applied_request(task)
             if document is None:
                 results.append({"task": task, "result": "FAILED", "error": "no applied state for this task"})
+            elif lifecycle_status(document) != "ACTIVE":
+                results.append({"task": task, "result": "FAILED",
+                                "error": f"task is {lifecycle_status(document)}; restore it with UPDATE (running=true)"})
             else:
                 documents.append(document)
 
@@ -1454,6 +1543,8 @@ def task_summary(document: dict) -> dict:
         "expires_on": document["task"]["expires_on"],
         "document_version": document.get("document_version"),
         "request_id": document["request_id"],
+        "lifecycle": lifecycle_status(document),
+        "release_id": document.get("source", {}).get("release_id", ""),
         "schedule": workload.get("schedule", {}),
         "pods": [
             {"name": pod["name"], "running": pod["running"], "cpu": pod["cpu"], "memory_gib": pod["memory_gib"],
@@ -1522,6 +1613,832 @@ def task_resources(document: dict) -> dict:
 # Cloud Run reserves some paths ending in "z" (/healthz answers with Google's own
 # 404 before reaching the service), so the check is /health. /healthz is kept for
 # local runs only.
+# ------------------------------------------------------------------ deployment queue
+# Deployments run as Cloud Builds on the private pool. Two rules:
+#   one task      : one deployment at a time (a lease object per task)
+#   all tasks     : at most MAX_PARALLEL_DEPLOYMENTS builds at once (0 = no limit)
+# A request that cannot start now is WAITING in queue/ (GCS) and is started,
+# oldest first, by the next call to /provision, /requests/<id>, /queue/drain
+# or /tick (the portal scheduler calls /tick every few minutes).
+DEPLOY_TAG = "sandbox-deploy"
+ACTIVE_BUILD_STATUSES = ("STATUS_UNKNOWN", "PENDING", "QUEUED", "WORKING")
+LEASE_GRACE_SECONDS = 900
+
+
+def bundle_bucket():
+    return storage.Client().bucket(os.environ["BUNDLE_BUCKET"])
+
+
+def task_of(payload: dict) -> str:
+    """Task of a task document (task.name) or of an operation document (task)."""
+    task = payload.get("task")
+    return task["name"] if isinstance(task, dict) else (task or "")
+
+
+def cloudbuild_client():
+    return cloudbuild_v1.CloudBuildClient(
+        client_options=ClientOptions(api_endpoint=f"{os.environ['GCP_REGION']}-cloudbuild.googleapis.com"))
+
+
+def deploy_builds(hours: int = 8) -> list:
+    """Deployment builds created in the last hours (a build times out after 2 h)."""
+    project, region = os.environ["SBX_GKE_PROJECT"], os.environ["GCP_REGION"]
+    since = (datetime.now(timezone.utc) - timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return list(cloudbuild_client().list_builds(request=cloudbuild_v1.ListBuildsRequest(
+        parent=f"projects/{project}/locations/{region}", project_id=project,
+        filter=f'tags="{DEPLOY_TAG}" AND create_time>"{since}"',
+    )))
+
+
+def active_deploy_builds() -> list:
+    return [build for build in deploy_builds() if enum_name(build.status) in ACTIVE_BUILD_STATUSES]
+
+
+def parallel_limit() -> int:
+    return max(int(os.environ.get("MAX_PARALLEL_DEPLOYMENTS", "0") or 0), 0)
+
+
+def _age_seconds(stamp: str) -> float:
+    return (datetime.now(timezone.utc) - datetime.fromisoformat(stamp.replace("Z", "+00:00"))).total_seconds()
+
+
+def lease_active(lease: dict) -> bool:
+    """A lease holds while its build runs. Without a build yet (being started),
+    it holds for LEASE_GRACE_SECONDS."""
+    build_id = lease.get("build_id", "")
+    if not build_id:
+        return _age_seconds(lease.get("taken_at", "1970-01-01T00:00:00Z")) < LEASE_GRACE_SECONDS
+    try:
+        return enum_name(find_build("", build_id).status) in ACTIVE_BUILD_STATUSES
+    except NotFound:
+        return False
+
+
+def task_lease_blob(task: str):
+    return bundle_bucket().blob(f"locks/task-{task}.json")
+
+
+def acquire_task_lease(task: str, request_id: str) -> bool:
+    blob = task_lease_blob(task)
+    lease = json.dumps({"task": task, "request_id": request_id, "build_id": "", "taken_at": now_utc()}).encode()
+    try:
+        blob.upload_from_string(lease, content_type="application/json", if_generation_match=0)
+        return True
+    except PreconditionFailed:
+        pass
+    try:
+        blob.reload()
+        current = json.loads(blob.download_as_bytes())
+    except NotFound:
+        return acquire_task_lease(task, request_id)
+    if current.get("request_id") == request_id:
+        return True
+    if lease_active(current):
+        return False
+    try:
+        # The holder finished: take over, unless someone else just did.
+        blob.upload_from_string(lease, content_type="application/json", if_generation_match=blob.generation)
+        return True
+    except PreconditionFailed:
+        return False
+
+
+def task_busy(task: str) -> bool:
+    """True when another request holds the task's lease (read only)."""
+    blob = task_lease_blob(task)
+    try:
+        return lease_active(json.loads(blob.download_as_bytes()))
+    except NotFound:
+        return False
+
+
+def record_lease_build(task: str, request_id: str, build_id: str) -> None:
+    if not task:
+        return
+    blob = task_lease_blob(task)
+    try:
+        blob.reload()
+        current = json.loads(blob.download_as_bytes())
+        if current.get("request_id") == request_id:
+            current["build_id"] = build_id
+            blob.upload_from_string(json.dumps(current).encode(), content_type="application/json",
+                                    if_generation_match=blob.generation)
+    except (NotFound, PreconditionFailed):
+        app.logger.warning("lease of %s was not updated with build %s", task, build_id)
+
+
+def release_task_lease(task: str, request_id: str) -> None:
+    blob = task_lease_blob(task)
+    try:
+        blob.reload()
+        if json.loads(blob.download_as_bytes()).get("request_id") == request_id:
+            blob.delete(if_generation_match=blob.generation)
+    except (NotFound, PreconditionFailed):
+        pass
+
+
+def start_blocker(task: str, request_id: str) -> tuple[str, str]:
+    """("", "") when the request may start now (the task lease is then held),
+    else (code, reason): TASK_BUSY or LIMIT."""
+    if not acquire_task_lease(task, request_id):
+        return "TASK_BUSY", f"task {task} has a deployment in progress"
+    limit = parallel_limit()
+    if limit:
+        running = len(active_deploy_builds())
+        if running >= limit:
+            release_task_lease(task, request_id)
+            return "LIMIT", f"{running} deployment(s) running (MAX_PARALLEL_DEPLOYMENTS={limit})"
+    return "", ""
+
+
+def queue_blobs() -> list:
+    return sorted(bundle_bucket().list_blobs(prefix="queue/"), key=lambda blob: blob.name)
+
+
+def queue_position(request_id: str) -> int:
+    names = [blob.name for blob in queue_blobs()]
+    return next((index + 1 for index, name in enumerate(names) if name.endswith(f"-{request_id}.json")), 0)
+
+
+def enqueue(payload: dict, request_uri: str, bundle_prefix: str, reason: str) -> int:
+    request_id = payload["request_id"]
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%f")
+    entry = {"request_id": request_id, "task": task_of(payload), "action": payload["action"],
+             "request_uri": request_uri, "bundle_prefix": bundle_prefix, "reason": reason, "queued_at": now_utc()}
+    bundle_bucket().blob(f"queue/{stamp}-{request_id}.json").upload_from_string(
+        json.dumps(entry, indent=2).encode(), content_type="application/json", if_generation_match=0)
+    return queue_position(request_id)
+
+
+def dispatch_deploy(payload: dict, request_uri: str, bundle_prefix: str) -> dict:
+    """Start the build of a request now, or queue it (status WAITING)."""
+    request_id, task = payload["request_id"], task_of(payload)
+    bucket_name, prefix = parse_gs_uri(bundle_prefix)
+    lock = storage.Client().bucket(bucket_name).blob(f"{prefix}/dispatch.json")
+    if lock.exists():
+        previous = json.loads(lock.download_as_bytes())
+        if previous.get("operation"):
+            return {"status": "ACCEPTED", "operation": previous["operation"], "duplicate": True}
+        if previous.get("status") == "WAITING":
+            return {"status": "WAITING", "reason": previous.get("reason", ""), "duplicate": True,
+                    "queue_position": queue_position(request_id)}
+        raise ValueError("this approved request is already being dispatched")
+
+    # Requests queued earlier go first.
+    if queue_blobs():
+        drain_queue()
+    code, reason = ("QUEUE", "earlier requests are waiting") if queue_blobs() else start_blocker(task, request_id)
+    if code:
+        waiting = json.dumps({"request_id": request_id, "status": "WAITING", "reason": reason}).encode()
+        try:
+            lock.upload_from_string(waiting, content_type="application/json", if_generation_match=0)
+        except PreconditionFailed:
+            return dispatch_deploy(payload, request_uri, bundle_prefix)
+        position = enqueue(payload, request_uri, bundle_prefix, reason)
+        return {"status": "WAITING", "reason": reason, "duplicate": False, "queue_position": position}
+    try:
+        operation, duplicate = start_build_once(payload, request_uri, bundle_prefix)
+    except Exception:
+        release_task_lease(task, request_id)
+        raise
+    return {"status": "ACCEPTED", "operation": operation, "duplicate": duplicate}
+
+
+def drain_queue(max_starts: int = 20) -> list[dict]:
+    """Start queued requests, oldest first. A task's requests keep their order."""
+    started, held_tasks = [], set()
+    bucket = bundle_bucket()
+    for blob in queue_blobs():
+        if len(started) >= max_starts:
+            break
+        try:
+            entry = json.loads(blob.download_as_bytes())
+        except NotFound:
+            continue
+        task, request_id = entry["task"], entry["request_id"]
+        if task in held_tasks:
+            continue
+        code, _ = start_blocker(task, request_id)
+        if code == "LIMIT":
+            break
+        if code:
+            held_tasks.add(task)
+            continue
+        try:
+            # Whoever deletes the entry starts the request.
+            blob.delete(if_generation_match=blob.generation)
+        except (NotFound, PreconditionFailed):
+            release_task_lease(task, request_id)
+            continue
+        _, prefix = parse_gs_uri(entry["bundle_prefix"])
+        try:
+            payload = json.loads(bucket.blob(f"{prefix}/approved-request.json").download_as_bytes())
+            operation, _ = start_build_once(payload, entry["request_uri"], entry["bundle_prefix"], waiting=True)
+            started.append({"request_id": request_id, "task": task, "operation": operation})
+        except Exception as error:
+            app.logger.exception("queued request %s could not be started", request_id)
+            release_task_lease(task, request_id)
+            bucket.blob(f"{prefix}/dispatch.json").upload_from_string(json.dumps({
+                "request_id": request_id, "status": "FAILED", "error": f"{type(error).__name__}: {error}"[:1000],
+            }).encode(), content_type="application/json")
+    return started
+
+
+def drain_queue_quietly() -> None:
+    try:
+        if next(iter(bundle_bucket().list_blobs(prefix="queue/", max_results=1)), None) is not None:
+            drain_queue()
+    except Exception:
+        app.logger.warning("queue drain failed", exc_info=True)
+
+
+def queue_view() -> dict:
+    entries = []
+    for index, blob in enumerate(queue_blobs()):
+        entry = json.loads(blob.download_as_bytes())
+        entries.append({"position": index + 1, **{key: entry.get(key, "") for key in
+                                                    ("request_id", "task", "action", "reason", "queued_at")}})
+    active = active_deploy_builds()
+    return {"limit": parallel_limit(), "running": [
+        {"build_id": build.id, "status": enum_name(build.status),
+         "task": next((tag[5:] for tag in build.tags if tag.startswith("task-")), "")} for build in active],
+        "waiting": entries}
+
+
+# ------------------------------------------------------------------ preflight (CREATE / UPDATE)
+# Problems a build would only find after minutes, checked before anything starts.
+# A definite problem rejects the request (400). A check this service has no
+# permission for becomes a warning in the response.
+DOCKER_HOST_RE = re.compile(r"^([a-z0-9-]+)-docker\.pkg\.dev/([^/]+)/([^/]+)/(.+?)(?:@(sha256:[0-9a-f]{64})|:([\w][\w.-]{0,127}))?$")
+READER_ROLES = ("roles/artifactregistry.reader", "roles/artifactregistry.writer",
+                "roles/artifactregistry.repoAdmin", "roles/artifactregistry.admin", "roles/owner", "roles/editor",
+                "roles/viewer")
+
+
+def _iam_has_member(policy: dict, member: str, roles: tuple[str, ...]) -> bool:
+    return any(binding.get("role") in roles and member in binding.get("members", [])
+               for binding in policy.get("bindings", []))
+
+
+def check_project(session, payload: dict, errors: list, warnings: list) -> None:
+    project = payload["project"]
+    project_id = project["project_id"]
+    response = session.get(f"https://cloudresourcemanager.googleapis.com/v3/projects/{project_id}", timeout=15)
+    creating = project["manage"] and project.get("create_project", False)
+    if creating:
+        # A project ID is global. 403 says nothing (no access, or it does not exist).
+        if response.status_code == 200:
+            errors.append(f"project {project_id} already exists; use create_project=false to manage it")
+        return
+    if response.status_code == 404:
+        errors.append(f"project {project_id} does not exist")
+    elif response.status_code != 200:
+        warnings.append(f"project {project_id}: existence not confirmed (HTTP {response.status_code}, "
+                        "Provisioner needs resourcemanager.projects.get)")
+
+
+def check_group(session, payload: dict, errors: list, warnings: list) -> None:
+    identity = payload["identity"]
+    email = identity["group_email"]
+    response = session.get("https://cloudidentity.googleapis.com/v1/groups:lookup",
+                           params={"groupKey.id": email}, timeout=15)
+    if identity["manage_group"] and not identity.get("group_resource_name"):
+        if response.status_code == 200:
+            errors.append(f"group {email} already exists ({response.json().get('name', '')}); "
+                          "set identity.group_resource_name to adopt it")
+        return
+    if response.status_code not in (200,):
+        warnings.append(f"group {email}: existence not confirmed (HTTP {response.status_code})")
+
+
+def check_image(session, image: str, errors: list, warnings: list) -> None:
+    match = DOCKER_HOST_RE.fullmatch(image)
+    if not match:
+        return
+    location, project, repository, path, digest, tag = match.groups()
+    reference = digest or tag or "latest"
+    response = session.head(
+        f"https://{location}-docker.pkg.dev/v2/{project}/{repository}/{path}/manifests/{reference}",
+        headers={"Accept": ", ".join((
+            "application/vnd.oci.image.index.v1+json", "application/vnd.oci.image.manifest.v1+json",
+            "application/vnd.docker.distribution.manifest.list.v2+json",
+            "application/vnd.docker.distribution.manifest.v2+json"))}, timeout=15)
+    if response.status_code == 404:
+        errors.append(f"image {image} was not found")
+        return
+    if response.status_code != 200:
+        warnings.append(f"image {image}: not readable by the Provisioner (HTTP {response.status_code}, "
+                        "grant roles/artifactregistry.reader; infra guide 5-7)")
+        return
+    node_account = os.environ.get("GKE_NODE_SERVICE_ACCOUNT", "")
+    if not node_account:
+        return
+    member = f"serviceAccount:{node_account}"
+    readable = []
+    for url, method in (
+        (f"https://artifactregistry.googleapis.com/v1/projects/{project}/locations/{location}/repositories/{repository}:getIamPolicy", "get"),
+        (f"https://cloudresourcemanager.googleapis.com/v1/projects/{project}:getIamPolicy", "post"),
+    ):
+        policy = session.get(url, timeout=15) if method == "get" else session.post(url, json={}, timeout=15)
+        if policy.status_code == 200:
+            readable.append(True)
+            if _iam_has_member(policy.json(), member, READER_ROLES):
+                return
+    if readable:
+        warnings.append(f"image {image}: GKE nodes ({node_account}) have no reader role on {project}/{repository} "
+                        "(may come from a folder or group; else the Pod cannot pull: infra guide 5-7)")
+
+
+def check_disk(session, zone: str, disk: str, errors: list, warnings: list) -> None:
+    project = os.environ["SBX_GKE_PROJECT"]
+    response = session.get(f"https://compute.googleapis.com/compute/v1/projects/{project}/zones/{zone}/disks/{disk}",
+                           timeout=15)
+    if response.status_code == 404:
+        errors.append(f"disk {disk} was not found in {project}/{zone}")
+        return
+    if response.status_code != 200:
+        warnings.append(f"disk {disk}: not checked (HTTP {response.status_code})")
+        return
+    body = response.json()
+    users = [user.rsplit("/", 1)[-1] for user in body.get("users", [])]
+    if users:
+        errors.append(f"disk {disk} is attached to {', '.join(users)}; stop and detach it first")
+    if body.get("status", "READY") != "READY":
+        errors.append(f"disk {disk} is {body.get('status')}, not READY")
+
+
+def existing_disks(document: dict | None) -> dict[str, str]:
+    """existing_disk -> zone of every Pod (or the VM) of a task document."""
+    if document is None:
+        return {}
+    workload = document["workload"]
+    storages = [workload["storage"]] if compute_of(workload) == "vm" else [pod["storage"] for pod in pods_of(workload)]
+    return {item["existing_disk"]: item["zone"] for item in storages if item.get("existing_disk")}
+
+
+def preflight(payload: dict, applied: dict | None) -> list[str]:
+    """Checks of CREATE (project, group, images, disks) and of what an UPDATE adds
+    (new images, new disks). Raises ValueError on definite problems; returns warnings."""
+    if os.environ.get("PREFLIGHT_CHECKS", "true") != "true":
+        return []
+    errors, warnings = [], []
+    session = google_session()
+    checks = []
+    if payload["action"] == "CREATE":
+        checks += [lambda: check_project(session, payload, errors, warnings),
+                   lambda: check_group(session, payload, errors, warnings)]
+    old_images = {item["image"] for item in all_containers(applied["workload"])} if applied else set()
+    for image in sorted({item["image"] for item in all_containers(payload["workload"])} - old_images):
+        checks.append(lambda image=image: check_image(session, image, errors, warnings))
+    old_disks = existing_disks(applied)
+    for disk, zone in sorted(existing_disks(payload).items()):
+        if disk not in old_disks:
+            checks.append(lambda disk=disk, zone=zone: check_disk(session, zone, disk, errors, warnings))
+    for check in checks:
+        try:
+            check()
+        except Exception as error:
+            warnings.append(f"preflight check skipped: {type(error).__name__}: {error}"[:300])
+    if errors:
+        raise ValueError("preflight failed: " + "; ".join(errors))
+    return warnings
+
+
+# ------------------------------------------------------------------ deploy one task document
+def deploy_document(payload: dict, raw: bytes, request_uri: str, applied: dict | None) -> dict:
+    """CREATE / UPDATE (and the documents RETRY and UPGRADE make): direct apply
+    of running/schedule changes, else bundles + build (now or queued)."""
+    validate_against_applied(payload, applied)
+    task = payload["task"]["name"]
+    if applied is not None and lifecycle_status(applied) == "DELETED":
+        raise ValueError(f"task {task} was deleted; its name cannot be used again without manual cleanup")
+    warnings = preflight(payload, applied)
+    if (applied is not None and payload["action"] == "UPDATE"
+            and lifecycle_status(applied) == "ACTIVE"
+            and os.environ.get("DIRECT_RUNTIME_UPDATES", "true") == "true"
+            and only_runtime_changes(payload, applied) and not task_busy(task)):
+        try:
+            result = apply_runtime_update(payload, raw, applied.get("source"))
+            return {**result, **({"warnings": warnings} if warnings else {})}
+        except Exception:
+            # No route or permission to the cluster: the build can still do it.
+            app.logger.exception("direct update failed; falling back to a build")
+    # An archived task is restored by a build: the runner adds its ALB routes back.
+    bundle_prefix, manifest = assemble_bundles(payload, raw)
+    dispatched = dispatch_deploy(payload, request_uri, bundle_prefix)
+    return {
+        "request_id": payload["request_id"], "bundle_prefix": bundle_prefix,
+        "bundle_count": len(manifest["bundles"]), **dispatched, **({"warnings": warnings} if warnings else {}),
+    }
+
+
+# ------------------------------------------------------------------ ARCHIVE / DELETE
+def lifecycle_status(document: dict) -> str:
+    return document.get("lifecycle", {}).get("status", "ACTIVE")
+
+
+def run_lifecycle(payload: dict, raw: bytes) -> dict:
+    """ARCHIVE / DELETE: a build in the runner image (task_lifecycle.py), queued
+    like a deployment so it never runs beside one of the same task."""
+    task, action = payload["task"], payload["action"]
+    prefix = f"requests/{payload['request_id']}/lifecycle"
+    bucket = bundle_bucket()
+    if bucket.blob(f"{prefix}/dispatch.json").exists():
+        # The same request again: report what it became, do not check the state twice.
+        return {"request_id": payload["request_id"], "task": task, "action": action,
+                **dispatch_deploy(payload, "", f"gs://{bucket.name}/{prefix}")}
+    applied = load_applied_request(task)
+    if applied is None:
+        raise ValueError(f"no applied state for task {task}")
+    state = lifecycle_status(applied)
+    if state == "DELETED" or (action == "ARCHIVE" and state == "ARCHIVED"):
+        raise ValueError(f"task {task} is already {state}")
+    upload_immutable(bucket.blob(f"{prefix}/approved-request.json"), raw, "application/json")
+    upload_immutable(bucket.blob(f"{prefix}/task-document.json"),
+                     json.dumps(applied, indent=2, ensure_ascii=False).encode(), "application/json")
+    return {"request_id": payload["request_id"], "task": task, "action": action,
+            **dispatch_deploy(payload, "", f"gs://{bucket.name}/{prefix}")}
+
+
+def start_lifecycle_build(payload: dict, bundle_prefix: str):
+    project, region = os.environ["SBX_GKE_PROJECT"], os.environ["GCP_REGION"]
+    task = payload["task"]
+    _, prefix = parse_gs_uri(bundle_prefix)
+    document = json.loads(bundle_bucket().blob(f"{prefix}/task-document.json").download_as_bytes())
+    last_stage = enabled_stages(document)[-1]
+    tf_manager = f"{os.environ.get('TF_MANAGER_SA', 'tf-manager')}@{project}.iam.gserviceaccount.com"
+    release_id = os.environ.get("PLATFORM_RELEASE_ID") or document["source"]["release_id"]
+    build = cloudbuild_v1.Build({
+        "steps": [{
+            "id": payload["action"].lower(),
+            "name": f"{os.environ['RUNNER_IMAGE_REPO']}:{release_id}",
+            "entrypoint": "python3",
+            "args": ["/opt/sandbox/task_lifecycle.py", payload["action"].lower(), f"{bundle_prefix}/approved-request.json"],
+            "env": [
+                f"SBX_GKE_PROJECT={project}", f"GCP_REGION={region}",
+                f"BUNDLE_BUCKET={os.environ['BUNDLE_BUCKET']}",
+                f"SHARED_URL_MAP_NAME={os.environ['SHARED_URL_MAP_NAME']}",
+                f"GKE_ENDPOINT_MODE={os.environ.get('GKE_ENDPOINT_MODE', 'dns')}",
+                f"LAST_DEPLOYMENT=projects/{project}/locations/{region}/deployments/{deployment_name(document, last_stage)}",
+                f"VM_NAME={gpu_vm_name(task) if compute_of(document['workload']) == 'vm' else ''}",
+                "KUBECONFIG=/workspace/kubeconfig",
+            ],
+        }],
+        "options": {"logging": "CLOUD_LOGGING_ONLY", "pool": {"name": os.environ["WORKER_POOL"]}},
+        "service_account": f"projects/{project}/serviceAccounts/{tf_manager}",
+        "timeout": "3600s",
+        "tags": deploy_tags(task, payload["request_id"]),
+    })
+    return cloudbuild_client().create_build(request=cloudbuild_v1.CreateBuildRequest(
+        parent=f"projects/{project}/locations/{region}", project_id=project, build=build))
+
+
+# ------------------------------------------------------------------ RETRY
+def run_retry(payload: dict) -> dict:
+    """Run a FAILED request again: the same document under the new request ID."""
+    original_id = payload["retry_of"]
+    status, _ = request_status(original_id)
+    if status.get("status") != "FAILED":
+        raise ValueError(f"{original_id} is {status.get('status')}; only a FAILED request can be retried")
+    prefix, _ = find_dispatch(original_id)
+    original = json.loads(bundle_bucket().blob(f"{prefix}/approved-request.json").download_as_bytes())
+    if original["action"] not in ("CREATE", "UPDATE", *LIFECYCLE_ACTIONS):
+        raise ValueError(f"{original['action']} requests are not retried; submit them again")
+    again = copy.deepcopy(original)
+    again["request_id"] = payload["request_id"]
+    again["approval"] = payload["approval"]
+    if payload.get("requested_by"):
+        again["requested_by"] = payload["requested_by"]
+    raw = json.dumps(again, indent=2, ensure_ascii=False).encode("utf-8")
+    if again["action"] in LIFECYCLE_ACTIONS:
+        result = run_lifecycle(again, raw)
+    else:
+        result = deploy_document(again, raw, "", load_applied_request(again["task"]["name"]))
+    return {**result, "retry_of": original_id, "action": again["action"]}
+
+
+# ------------------------------------------------------------------ UPGRADE
+def selected_documents(payload: dict) -> tuple[list[dict], list[dict]]:
+    """Applied task documents chosen by tasks or selector, and results for the missing ones."""
+    if ("tasks" in payload) == ("selector" in payload):
+        raise ValueError("give exactly one of tasks and selector")
+    if "selector" in payload:
+        selector = payload["selector"]
+        if ("area" in selector) == ("all" in selector):
+            raise ValueError("selector needs exactly one of area and all")
+        documents = [document for document in list_applied_requests()
+                     if "all" in selector or document["workload"]["area"] == selector["area"]]
+        return sorted(documents, key=lambda item: item["task"]["name"]), []
+    documents, missing = [], []
+    for task in payload["tasks"]:
+        document = load_applied_request(task)
+        if document is None:
+            missing.append({"task": task, "result": "FAILED", "error": "no applied state for this task"})
+        else:
+            documents.append(document)
+    return documents, missing
+
+
+def run_upgrade(payload: dict, raw: bytes) -> dict:
+    """Apply every selected task again with the release this Provisioner runs.
+    Each task becomes its own UPDATE request <request_id>-U<n>, queued."""
+    latest = platform_release_source()
+    documents, results = selected_documents(payload)
+    for index, document in enumerate(documents, start=1):
+        task = document["task"]["name"]
+        current = document.get("source", {}).get("release_id", "")
+        if lifecycle_status(document) != "ACTIVE":
+            results.append({"task": task, "result": f"SKIPPED_{lifecycle_status(document)}"})
+            continue
+        if current == latest["release_id"] and not payload.get("force", False):
+            results.append({"task": task, "result": "UNCHANGED", "release_id": current})
+            continue
+        child_id = f"{payload['request_id']}-U{index:03d}"
+        if not REQUEST_RE.fullmatch(child_id):
+            raise ValueError("request_id is too long for UPGRADE (needs 5 more characters)")
+        child = copy.deepcopy(document)
+        child.pop("lifecycle", None)
+        child.update(request_id=child_id, action="UPDATE", approval=payload["approval"], source=latest,
+                     document_version=document.get("document_version", 0) + 1)
+        if payload.get("requested_by"):
+            child["requested_by"] = payload["requested_by"]
+        try:
+            errors = sorted(VALIDATOR.iter_errors(child), key=lambda error: list(error.path))
+            if errors:
+                raise ValueError(f"schema: {errors[0].message}")
+            validate_semantics(child)
+            child_raw = json.dumps(child, indent=2, ensure_ascii=False).encode("utf-8")
+            bundle_prefix, _ = assemble_bundles(child, child_raw)
+            dispatched = dispatch_deploy(child, "", bundle_prefix)
+            results.append({"task": task, "result": dispatched["status"], "request_id": child_id,
+                            "from_release": current, "to_release": latest["release_id"]})
+        except Exception as error:
+            app.logger.exception("upgrade of %s failed", task)
+            results.append({"task": task, "result": "FAILED", "error": f"{type(error).__name__}: {error}"[:500]})
+    failed = sum(1 for item in results if item["result"] == "FAILED")
+    result = {
+        "request_id": payload["request_id"], "action": "UPGRADE", "release_id": latest["release_id"],
+        # DISPATCHED: every task request was handed over (started or WAITING); each one finishes on its own.
+        "status": "DISPATCHED" if not failed else ("PARTIAL" if failed < len(results) else "FAILED"),
+        "applied_at": now_utc(), "tasks": sorted(results, key=lambda item: item["task"]),
+        "note": "each task is its own request (request_id of the task); poll GET /requests/<that id>",
+    }
+    record_direct_result(payload["request_id"], "upgrade", raw, result)
+    return result
+
+
+# ------------------------------------------------------------------ ALB check
+def backend_name(task: str, container: str, pod: str = "") -> str:
+    """Same rule as the runner (reconcile_postdeploy.backend_name)."""
+    middle = f"{pod}-{container}" if pod else container
+    return f"bes-sbx-{task}-{middle}"[:63].rstrip("-")
+
+
+def routed_service(url_map: dict, host: str, base_path: str) -> str:
+    """Backend service URL the URL map sends https://<host><base_path> to, or ""."""
+    rule = next((item for item in url_map.get("hostRules", []) if host in item.get("hosts", [])), None)
+    if rule is None:
+        return ""
+    matcher = next((item for item in url_map.get("pathMatchers", []) if item["name"] == rule["pathMatcher"]), {})
+    if base_path == "/":
+        return "" if matcher.get("pathRules") else matcher.get("defaultService", "")
+    paths = {base_path.rstrip("/"), base_path + "*"}
+    return next((item.get("service", "") for item in matcher.get("pathRules", []) if paths & set(item.get("paths", []))), "")
+
+
+def backend_health(session, project: str, region: str, name: str) -> dict:
+    base = f"https://compute.googleapis.com/compute/v1/projects/{project}/regions/{region}/backendServices/{name}"
+    response = session.get(base, timeout=15)
+    if response.status_code == 404:
+        return {"exists": False, "healthy": 0, "endpoints": 0}
+    response.raise_for_status()
+    healthy = endpoints = 0
+    for backend in response.json().get("backends", []):
+        health = session.post(f"{base}/getHealth", json={"group": backend["group"]}, timeout=15)
+        health.raise_for_status()
+        for item in health.json().get("healthStatus", []):
+            endpoints += 1
+            healthy += item.get("healthState") == "HEALTHY"
+    return {"exists": True, "healthy": healthy, "endpoints": endpoints}
+
+
+def alb_check(task: str = "") -> dict:
+    """Task documents against the shared URL map: route, backend and NEG health
+    of every container, and routes to sbx backends no task document claims."""
+    project, region = os.environ["SBX_GKE_PROJECT"], os.environ["GCP_REGION"]
+    session = google_session()
+    response = session.get(f"https://compute.googleapis.com/compute/v1/projects/{project}/regions/{region}/"
+                           f"urlMaps/{os.environ['SHARED_URL_MAP_NAME']}", timeout=15)
+    response.raise_for_status()
+    url_map = response.json()
+    documents = [load_applied_request(task)] if task else list_applied_requests()
+    if task and documents[0] is None:
+        raise ValueError(f"no applied state for task {task}")
+    items, expected = [], set()
+    for document in documents:
+        name, workload = document["task"]["name"], document["workload"]
+        state = lifecycle_status(document)
+        if compute_of(workload) == "vm" or state == "DELETED":
+            continue
+        for pod in pods_of(workload):
+            for container in pod["containers"]:
+                backend = backend_name(name, container["name"], pod["name"])
+                expected.add(backend)
+                service = routed_service(url_map, container["host"], container["base_path"])
+                if state == "ARCHIVED":
+                    route = "ARCHIVED_OK" if not service else "ARCHIVED_STILL_ROUTED"
+                elif not service:
+                    route = "MISSING"
+                else:
+                    route = "OK" if service.rsplit("/", 1)[-1] == backend else "WRONG_BACKEND"
+                item = {"task": name, "pod": pod["name"], "container": container["name"],
+                        "url": f"https://{container['host']}{container['base_path']}", "lifecycle": state,
+                        "running": pod["running"], "backend": backend, "route": route,
+                        "routed_to": service.rsplit("/", 1)[-1] if service else ""}
+                if state == "ACTIVE":
+                    try:
+                        item.update(backend_health(session, project, region, backend))
+                    except Exception as error:
+                        item["health_error"] = f"{type(error).__name__}: {error}"[:200]
+                    if not item.get("exists", True):
+                        item["result"] = "BACKEND_MISSING"
+                    elif route != "OK":
+                        item["result"] = route
+                    elif pod["running"] and item.get("healthy", 0) == 0 and "health_error" not in item:
+                        item["result"] = "UNHEALTHY"
+                    else:
+                        item["result"] = "OK"
+                else:
+                    item["result"] = "OK" if route == "ARCHIVED_OK" else route
+                items.append(item)
+    orphans = []
+    if not task:
+        for matcher in url_map.get("pathMatchers", []):
+            routes = [("(default)", matcher.get("defaultService", ""))] + [
+                (",".join(rule.get("paths", [])), rule.get("service", "")) for rule in matcher.get("pathRules", [])]
+            for paths, service in routes:
+                backend = service.rsplit("/", 1)[-1]
+                if backend.startswith("bes-sbx-") and backend not in expected:
+                    orphans.append({"path_matcher": matcher["name"], "paths": paths, "backend": backend})
+    problems = sum(1 for item in items if item["result"] != "OK") + len(orphans)
+    return {"url_map": os.environ["SHARED_URL_MAP_NAME"], "checked_at": now_utc(),
+            "status": "OK" if not problems else "PROBLEMS", "problems": problems, "items": items, "orphans": orphans}
+
+
+# ------------------------------------------------------------------ drift check
+def start_drift_check(tasks: list[str] | None = None, all_stages: bool = False) -> dict:
+    """Infrastructure Manager previews of the applied task documents, in a build
+    (drift_check.py). The report lands in drift/<id>/report.json and drift/latest.json."""
+    limit = parallel_limit()
+    if limit and len(active_deploy_builds()) >= limit:
+        raise ValueError("deployments are running (MAX_PARALLEL_DEPLOYMENTS); run the drift check later")
+    project, region = os.environ["SBX_GKE_PROJECT"], os.environ["GCP_REGION"]
+    drift_id = "drift-" + datetime.now(timezone.utc).strftime("%Y%m%dt%H%M%S")
+    documents = list_applied_requests() if not tasks else [load_applied_request(task) for task in tasks]
+    items = []
+    for document in documents:
+        if document is None or lifecycle_status(document) != "ACTIVE":
+            continue
+        task = document["task"]["name"]
+        stages = enabled_stages(document) if all_stages else enabled_stages(document)[-1:]
+        raw = json.dumps(document, indent=2, ensure_ascii=False).encode("utf-8")
+        _, manifest = assemble_bundles(document, raw, prefix=f"drift/{drift_id}/{task}", stages=stages)
+        for stage in stages:
+            items.append({"task": task, "stage": STAGES[stage][1], "provider_source": provider_source_flag(stage).strip(),
+                          "deployment": f"projects/{project}/locations/{region}/deployments/{deployment_name(document, stage)}",
+                          "bundle": manifest["bundles"][stage]["uri"]})
+    if not items:
+        raise ValueError("no active task to check")
+    bucket = bundle_bucket()
+    manifest_uri = f"gs://{bucket.name}/drift/{drift_id}/manifest.json"
+    bucket.blob(f"drift/{drift_id}/manifest.json").upload_from_string(
+        json.dumps({"drift_id": drift_id, "items": items}, indent=2).encode(), content_type="application/json")
+    tf_manager = f"{os.environ.get('TF_MANAGER_SA', 'tf-manager')}@{project}.iam.gserviceaccount.com"
+    release_id = os.environ.get("PLATFORM_RELEASE_ID", "latest")
+    build = cloudbuild_v1.Build({
+        "steps": [{
+            "id": "drift", "name": f"{os.environ['RUNNER_IMAGE_REPO']}:{release_id}", "entrypoint": "python3",
+            "args": ["/opt/sandbox/drift_check.py", manifest_uri],
+            "env": [f"SBX_GKE_PROJECT={project}", f"GCP_REGION={region}", f"BUNDLE_BUCKET={bucket.name}",
+                    f"WORKER_POOL={os.environ['WORKER_POOL']}", f"TF_MANAGER={tf_manager}",
+                    f"TF_VERSION_CONSTRAINT={os.environ.get('TF_VERSION_CONSTRAINT', '1.5.7')}"],
+        }],
+        "options": {"logging": "CLOUD_LOGGING_ONLY", "pool": {"name": os.environ["WORKER_POOL"]}},
+        "service_account": f"projects/{project}/serviceAccounts/{tf_manager}",
+        "timeout": "7200s", "tags": [DEPLOY_TAG, "sandbox-drift", drift_id],
+    })
+    started = cloudbuild_client().create_build(request=cloudbuild_v1.CreateBuildRequest(
+        parent=f"projects/{project}/locations/{region}", project_id=project, build=build))
+    return {"drift_id": drift_id, "status": "ACCEPTED", "operation": started.operation.name,
+            "items": len(items), "report_path": f"/drift/{drift_id}"}
+
+
+def drift_report(drift_id: str = "latest") -> dict | None:
+    name = "drift/latest.json" if drift_id == "latest" else f"drift/{drift_id}/report.json"
+    blob = bundle_bucket().get_blob(name)
+    return json.loads(blob.download_as_bytes()) if blob is not None else None
+
+
+# ------------------------------------------------------------------ completion notice
+def publish_event(event: dict) -> None:
+    """One message on NOTIFY_TOPIC (projects/<p>/topics/<t>, or a topic name in
+    the platform project). Attributes allow subscription filters."""
+    topic = os.environ.get("NOTIFY_TOPIC", "")
+    if not topic:
+        return
+    if "/" not in topic:
+        topic = f"projects/{os.environ['SBX_GKE_PROJECT']}/topics/{topic}"
+    message = {
+        "data": base64.b64encode(json.dumps(event, ensure_ascii=False).encode()).decode(),
+        "attributes": {key: str(event.get(key, "")) for key in ("request_id", "action", "status", "task")},
+    }
+    response = google_session().post(f"https://pubsub.googleapis.com/v1/{topic}:publish",
+                                     json={"messages": [message]}, timeout=15)
+    response.raise_for_status()
+
+
+def notify_once(prefix: str, result: dict) -> None:
+    """Announce a finished request once (marker <prefix>/notified.json)."""
+    if not os.environ.get("NOTIFY_TOPIC") or result.get("status") not in TERMINAL_STATUSES:
+        return
+    marker = bundle_bucket().blob(f"{prefix}/notified.json")
+    try:
+        marker.upload_from_string(json.dumps({"at": now_utc()}).encode(), content_type="application/json",
+                                  if_generation_match=0)
+    except PreconditionFailed:
+        return
+    event = {key: result.get(key) for key in ("request_id", "action", "status", "task", "urls", "error", "warnings")
+             if result.get(key) not in (None, "", [])}
+    event["notified_at"] = now_utc()
+    try:
+        publish_event(event)
+    except Exception:
+        app.logger.exception("notification of %s failed", result.get("request_id"))
+        marker.delete()
+
+
+def tick() -> dict:
+    """Housekeeping for a scheduler: start queued requests, announce finished ones."""
+    started = drain_queue()
+    notified = 0
+    if os.environ.get("NOTIFY_TOPIC"):
+        for build in deploy_builds(hours=6):
+            if enum_name(build.status) in ACTIVE_BUILD_STATUSES:
+                continue
+            request_id = next((tag.upper() for tag in build.tags if REQUEST_RE.fullmatch(tag.upper())), "")
+            if request_id:
+                body, _, prefix = _request_status(request_id)
+                if prefix and body.get("status") in TERMINAL_STATUSES and \
+                        bundle_bucket().get_blob(f"{prefix}/notified.json") is None:
+                    notify_once(prefix, body)
+                    notified += 1
+    return {"started": started, "notified": notified, "queue": len(queue_blobs())}
+
+
+# ------------------------------------------------------------------ moved blocks (50-workload)
+def workload_moves(payload: dict) -> str:
+    """moved blocks whose addresses depend on the request: Hub config per port
+    (containers mode) and every Pod of pods mode, into module.pod[...]. Static
+    ones (single Pod objects) are in 50-workload/main.tf."""
+    workload = payload["workload"]
+    blocks = []
+
+    def move(source: str, target: str) -> None:
+        blocks.append(f"moved {{\n  from = {source}\n  to   = {target}\n}}\n")
+
+    managed = workload.get("hub_config", "MANAGED") == "MANAGED"
+    if "pods" not in workload:
+        if managed:
+            for container in workload["containers"]:
+                move(f"kubernetes_config_map.hub_config[{json.dumps(str(container['hub_port']))}]",
+                     f'module.pod["_single"].kubernetes_config_map.hub[{json.dumps(container["name"])}]')
+        return "\n".join(blocks)
+    for pod in pods_of(workload):
+        key = json.dumps(pod["name"])
+        target = f"module.pod[{key}]"
+        if pod["storage"].get("existing_disk"):
+            move(f"kubernetes_persistent_volume.pod[{key}]", f"{target}.kubernetes_persistent_volume.data[0]")
+        move(f"kubernetes_persistent_volume_claim.pod[{key}]", f"{target}.kubernetes_persistent_volume_claim.data")
+        if pip_requirements(pod["packages"]):
+            move(f"kubernetes_config_map.pod_pip[{key}]", f"{target}.kubernetes_config_map.pip[0]")
+        move(f"kubernetes_deployment.pod[{key}]", f"{target}.kubernetes_deployment.jupyter")
+        move(f"kubernetes_service.pod[{key}]", f"{target}.kubernetes_service.jupyter")
+        if managed:
+            for container in pod["containers"]:
+                move(f"kubernetes_config_map.pod_hub_config[{json.dumps(pod['name'] + '/' + container['name'])}]",
+                     f"{target}.kubernetes_config_map.hub[{json.dumps(container['name'])}]")
+    return "\n".join(blocks)
+
+
+def write_workload_moves(work: Path, payload: dict) -> None:
+    moves = workload_moves(payload)
+    if moves:
+        (work / "workload-moves.tf").write_text(
+            "# Written by the Provisioner for this request: state addresses from before\n"
+            "# modules/jupyter-pod. A move whose source is not in the state does nothing.\n\n" + moves,
+            encoding="utf-8")
+
+
 @app.get("/health")
 @app.get("/healthz")
 def healthz():
@@ -1533,6 +2450,7 @@ def get_request(request_id: str):
     """Result for the caller (the portal polls this): status, stages, URLs, failure."""
     if not REQUEST_RE.fullmatch(request_id):
         return jsonify(error="invalid request_id"), 400
+    drain_queue_quietly()
     try:
         body, code = request_status(request_id)
     except Exception:
@@ -1607,14 +2525,19 @@ def provision():
     Body: request_id (required); approved_json_uri, generation, sha256 (optional).
     The action inside the JSON decides what happens:
       CREATE / UPDATE -> Terraform build (or applied directly when only running
-                         flags / schedule changed)
+                         flags / schedule changed). Status ACCEPTED, or WAITING
+                         when the task is busy or MAX_PARALLEL_DEPLOYMENTS is reached
       SCALE           -> start or stop many tasks, applied directly
       BUILD_IMAGE     -> build a derived image
+      ARCHIVE/DELETE  -> stop, snapshot, remove routes (DELETE: also the workload)
+      RETRY           -> run a FAILED request again under this request_id
+      UPGRADE         -> apply tasks again with the current release
     """
     body = request.get_json(silent=True) or {}
     request_id = body.get("request_id", "")
     if not REQUEST_RE.fullmatch(request_id):
         return jsonify(error="invalid request_id"), 400
+    status_path = f"/requests/{request_id}"
     try:
         request_object = f"approved/{request_id}/request.json"
         request_uri = body.get("approved_json_uri") or f"gs://{os.environ['REQUEST_BUCKET']}/{request_object}"
@@ -1626,33 +2549,28 @@ def provision():
         )
         if payload["request_id"] != request_id:
             raise ValueError("request_id does not match approved JSON")
-        status_path = f"/requests/{request_id}"
         previous = direct_result(request_id)
         if previous is not None:
             # A repeated call for a request that was applied directly changes nothing.
             return jsonify(**previous, duplicate=True, status_path=status_path), 200
-        if payload["action"] == "SCALE":
+        action = payload["action"]
+        if action == "SCALE":
             result = run_scale(payload, raw)
             return jsonify(**result, mode="direct", status_path=status_path), 200
-        if payload["action"] == "BUILD_IMAGE":
+        if action == "BUILD_IMAGE":
             operation, duplicate = dispatch_image_build(payload, raw)
             return jsonify(
                 request_id=request_id, status="ACCEPTED", operation=operation, duplicate=duplicate,
                 image=image_build_target(payload), status_path=status_path,
             ), 202
-        applied = load_applied_request(payload["task"]["name"])
-        validate_against_applied(payload, applied)
-        if (applied is not None and payload["action"] == "UPDATE"
-                and os.environ.get("DIRECT_RUNTIME_UPDATES", "true") == "true"
-                and only_runtime_changes(payload, applied)):
-            try:
-                result = apply_runtime_update(payload, raw, applied.get("source"))
-                return jsonify(**result, status_path=status_path), 200
-            except Exception:
-                # No route or permission to the cluster: the build can still do it.
-                app.logger.exception("direct update failed; falling back to a build")
-        bundle_prefix, manifest = assemble_bundles(payload, raw)
-        operation, duplicate = start_build_once(payload, request_uri, bundle_prefix)
+        if action in LIFECYCLE_ACTIONS:
+            result = run_lifecycle(payload, raw)
+        elif action == "RETRY":
+            result = run_retry(payload)
+        elif action == "UPGRADE":
+            return jsonify(**run_upgrade(payload, raw), status_path=status_path), 202
+        else:
+            result = deploy_document(payload, raw, request_uri, load_applied_request(payload["task"]["name"]))
     except (KeyError, TypeError, ValueError) as error:
         return jsonify(error=str(error), request_id=request_id), 400
     except Exception as error:
@@ -1660,8 +2578,61 @@ def provision():
         # The cause goes back to the caller so a failure can be read without the logs.
         return jsonify(error="internal provisioning error", request_id=request_id,
                        detail=f"{type(error).__name__}: {error}"[:1000]), 500
-    return jsonify(
-        request_id=request_id, status="ACCEPTED", bundle_prefix=bundle_prefix,
-        operation=operation, duplicate=duplicate, bundle_count=len(manifest["bundles"]),
-        status_path=f"/requests/{request_id}",
-    ), 202
+    if result.get("mode") == "direct":
+        return jsonify(**result, status_path=status_path), 200
+    return jsonify(**{"request_id": request_id, **result}, status_path=status_path), 202
+
+
+@app.get("/queue")
+def get_queue():
+    """Deployments running (sandbox-deploy builds) and requests WAITING, in order."""
+    return _view(queue_view)
+
+
+@app.post("/queue/drain")
+def post_queue_drain():
+    return _view(lambda: {"started": drain_queue()})
+
+
+@app.post("/tick")
+def post_tick():
+    """For a scheduler (every 5 minutes): start queued requests, announce finished ones."""
+    return _view(tick)
+
+
+@app.get("/alb/check")
+def get_alb_check():
+    """?task=<task> checks one task; without it every task plus orphan routes."""
+    task = request.args.get("task", "")
+    if task and not TASK_RE.fullmatch(task):
+        return jsonify(error="invalid task"), 400
+    return _view(alb_check, task)
+
+
+@app.get("/tasks/<task>/alb")
+def get_task_alb(task: str):
+    if not TASK_RE.fullmatch(task):
+        return jsonify(error="invalid task"), 400
+    return _view(alb_check, task)
+
+
+@app.post("/drift")
+def post_drift():
+    """Body (optional): tasks (list), all_stages (bool, default: last stage only)."""
+    body = request.get_json(silent=True) or {}
+    tasks = body.get("tasks") or None
+    if tasks is not None and (not isinstance(tasks, list) or not all(TASK_RE.fullmatch(str(item)) for item in tasks)):
+        return jsonify(error="tasks must be a list of task IDs"), 400
+    body, code = _view(start_drift_check, tasks, bool(body.get("all_stages", False)))
+    return body, (202 if code == 200 else code)
+
+
+@app.get("/drift")
+@app.get("/drift/<drift_id>")
+def get_drift(drift_id: str = "latest"):
+    if drift_id != "latest" and not re.fullmatch(r"drift-\d{8}t\d{6}", drift_id):
+        return jsonify(error="invalid drift id"), 400
+    report = drift_report(drift_id)
+    if report is None:
+        return jsonify(error="no drift report yet", drift_id=drift_id), 404
+    return jsonify(report), 200

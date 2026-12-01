@@ -203,7 +203,7 @@ class GuideExampleTests(unittest.TestCase):
             block = json.loads(text_block)
             self.assertEqual([e.message for e in p.VALIDATORS[block['action']].iter_errors(block)], [], block['action'])
             checked += 1
-        self.assertEqual(checked, 2)
+        self.assertEqual(checked, 3)
 
 
 if __name__ == '__main__':

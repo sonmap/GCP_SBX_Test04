@@ -1193,6 +1193,194 @@ curl -s -o /dev/null -w "HTTP %{http_code}\n" http://127.0.0.1:8088/login
 
 새 프로젝트가 필요한 신규 신청(2 · 3번 형식)의 실제 생성은 결제 한도 상황에 따라 진행. 이전 과제는 새 프로젝트를 만들지 않으므로 T16 과 같은 값으로 화면에서 신청해도 됨 (T16 을 이미 했으면 과제 이름을 바꿔서).
 
+## T18. 개선 1차 릴리스 · 버전 고정 · 릴리스 검사 · 모듈 정리 (①②⑪)
+
+릴리스 빌드에 단계가 2개 늘어남. 앞 단계가 실패하면 이미지 · 소스는 만들어지지 않음.
+
+| 단계 | 하는 일 | 실패하면 |
+|---|---|---|
+| `terraform-lock-validate` (Terraform 1.5.7) | fmt 확인(경고만) → 단계별 `providers lock` → `validate` | 릴리스 중단 · 로그의 오류 파일 · 줄 |
+| `terraform-test` (Terraform 1.9.8) | 50-workload 를 가짜 provider 로 plan (형식 A · B · C · 이전) | 릴리스 중단 (`_TF_TEST_ENFORCE=false` 로 잠시 끌 수 있음) |
+| `publish-sandbox-source` | `.terraform.lock.hcl` 이 단계마다 있는지 확인 후 zip | 릴리스 중단 |
+
+```bash
+# 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: gcp-sbx-gke01 | 실행 계정: user01@sonmap.net | 가장: tf-manager
+cd ~/GCP_SBX_Test04
+git fetch -q origin main && git reset -q --hard origin/main
+export SBX_GKE_PROJECT="gcp-sbx-gke01"
+export REGION="asia-northeast3"
+export ADMIN_ACCOUNT="user01@sonmap.net"
+export TF_MANAGER="tf-manager@gcp-sbx-gke01.iam.gserviceaccount.com"
+export BUILD_STAGING_BUCKET="gcp-sbx-gke01-sbxtest01-build-source"
+export BUNDLE_BUCKET="gcp-sbx-gke01-sbxtest01-bundles"
+export COMMIT_SHA="$(git rev-parse HEAD)"
+export RELEASE_ID="git-$(git rev-parse --short=12 HEAD)"
+gcloud builds submit . --project="${SBX_GKE_PROJECT}" --region="${REGION}" \
+  --account="${ADMIN_ACCOUNT}" --impersonate-service-account="${TF_MANAGER}" \
+  --service-account="projects/${SBX_GKE_PROJECT}/serviceAccounts/${TF_MANAGER}" \
+  --gcs-source-staging-dir="gs://${BUILD_STAGING_BUCKET}/source" \
+  --config=03.sandbox_deploy/03.3.gke/cloudbuild/platform-release.yaml \
+  --substitutions="_RELEASE_ID=${RELEASE_ID},_COMMIT_SHA=${COMMIT_SHA}"
+# 확인: 소스 zip 안의 lock 파일 6개
+mkdir -p .local && gcloud storage cp "gs://${BUNDLE_BUCKET}/platform-releases/${RELEASE_ID}/sandbox-source.zip" \
+  .local/sandbox-source.zip --account="${ADMIN_ACCOUNT}" --quiet
+python3 -c 'import sys,zipfile; [print(n) for n in zipfile.ZipFile(sys.argv[1]).namelist() if n.endswith(".terraform.lock.hcl")]' .local/sandbox-source.zip
+```
+
+| 정상 | 실패 시 |
+|---|---|
+| 빌드 로그 `== 50-workload` 아래 `provider registry.terraform.io/hashicorp/kubernetes` 와 `version = "2.x.x"` · `Success! The configuration is valid.` | 오류 줄 그대로 전달 |
+| `terraform test` → `4 passed, 0 failed` | `_TF_TEST_ENFORCE=false` 로 다시 릴리스하고 실패 내용 전달 |
+| zip 에 `deployments/<단계>/.terraform.lock.hcl` 6줄 | `publish-sandbox-source.sh` 로그 확인 |
+
+**모듈 정리(⑪) 확인 — 적용 전에 바꾸는 것 없이 먼저 확인.** 기존 과제 상태를 새 구조(`module.pod[...]`)로 옮기는 `moved` 만 생기고 실제 변경은 없어야 함. 아래 드리프트 점검(⑨)이 새 코드로 미리보기를 만들어 확인함 (명령서 5-8 이전에도 실행 가능).
+
+```bash
+# 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: Cloud Run run-sbxtest01-provisioner | 실행 계정: user01@sonmap.net | 가장: tf-manager · sbx-manager
+cd ~/GCP_SBX_Test04
+./03.sandbox_deploy/ops-check.sh drift-wait task01 task02
+```
+
+| 결과 | 뜻 | 다음 |
+|---|---|---|
+| `IN_SYNC` 2건 | 옮기기만 하고 바뀌는 것 없음 | T19 진행 |
+| `DRIFT` · `update` (Deployment) | 손으로 바꾼 값이 있거나 모듈 값 차이 | changes 의 address 를 전달. UPDATE 는 아직 하지 않음 |
+| `ERROR` · `prevent_destroy` | 옮기기 누락 → 디스크 · 서비스를 지우려는 계획 (보호되어 멈춤) | 진행 중지 · 출력 전달 |
+
+## T19. 병렬 처리 — 과제별 1건 · 동시 상한 · 대기열 (③)
+
+`MAX_PARALLEL_DEPLOYMENTS: "1"` (테스트 Pool vCPU 4). 빌드가 필요한 변경 2건을 연달아 보내면 두 번째는 `WAITING` 이 되고 첫 번째가 끝나면 시작됨. 아래 cpu · memory_gib 는 지금 값과 다르게 넣음 (같으면 바뀐 값 없음).
+
+```bash
+# 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: task01 · task02 | 실행 계정: user01@sonmap.net | 가장: tf-manager · sbx-manager
+cd ~/GCP_SBX_Test04
+./03.sandbox_deploy/update-task.sh task01 cpu=4 memory_gib=16
+./03.sandbox_deploy/update-task.sh task02 cpu=4 memory_gib=16
+./03.sandbox_deploy/ops-check.sh queue
+```
+
+| 정상 | 실패 시 |
+|---|---|
+| 첫 번째 응답 `status: ACCEPTED`, 두 번째 `status: WAITING` · `queue_position: 1` · `reason: 1 deployment(s) running (MAX_PARALLEL_DEPLOYMENTS=1)` | 두 번째도 ACCEPTED → 릴리스가 T18 버전인지 (`provisioner-env.yaml` 반영) |
+| `queue` → running 1건(task01) · waiting 1건(task02) | |
+| 첫 번째 끝난 뒤 `./03.sandbox_deploy/ops-check.sh tick` (또는 포탈 예약 실행기 5분) → `started` 에 task02 요청 | `request-status.sh <task02 요청>` 의 error.step=`dispatch` 메시지 전달 |
+
+같은 과제 2건(task01 두 번)을 보내면 두 번째는 `reason: task task01 has a deployment in progress`. 할당량 · Pool 범위 증설은 명령서 5-10 (설정만).
+
+## T20. 종료·보관 · 복원 · 삭제 (④)
+
+준비: 명령서 5-11 (tf-manager 스냅샷 권한). task02 로 보관 → 복원을 시험함. 삭제는 버려도 되는 과제로만 (선택).
+
+```bash
+# 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: task02 | 실행 계정: user01@sonmap.net | 가장: tf-manager · sbx-manager
+cd ~/GCP_SBX_Test04
+export SBX_GKE_PROJECT="gcp-sbx-gke01"
+export ADMIN_ACCOUNT="user01@sonmap.net"
+TASK=task02 ./03.sandbox_deploy/submit-request.sh v21-archive-task01.json --watch
+gcloud compute snapshots list --project="${SBX_GKE_PROJECT}" --filter="labels.sandbox-task=task02" \
+  --format="table(name,sourceDisk.basename(),creationTimestamp)" --account="${ADMIN_ACCOUNT}"
+./03.sandbox_deploy/ops-check.sh alb task02
+```
+
+| 정상 | 실패 시 |
+|---|---|
+| `[SUCCEEDED]` · `result : ARCHIVED · 스냅샷 snap-task02-data-…` | 빌드 로그(`log`)의 마지막 `[RUN]` 줄 전달 |
+| 스냅샷 1건 (원본 디스크 `pvc-…`) | 5-11 권한 |
+| `alb task02` → `ARCHIVED_OK` · 브라우저 `…/general/task02/` 는 연결 안 됨 | `ARCHIVED_STILL_ROUTED` → 로그 확인 |
+| 포탈 과제 화면 제목 옆 `보관됨` · 일괄 시작에서 `SKIPPED_ARCHIVED` | |
+
+복원: 포탈 과제 화면 "복원" 버튼, 또는 아래 명령 (빌드로 적용 · ALB 경로 다시 연결).
+
+```bash
+# 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: task02 | 실행 계정: user01@sonmap.net | 가장: tf-manager · sbx-manager
+cd ~/GCP_SBX_Test04
+./03.sandbox_deploy/update-task.sh task02 running=true
+./03.sandbox_deploy/ops-check.sh alb task02
+```
+
+정상: 요청이 바로 적용(200)되지 않고 202 빌드 → SUCCEEDED, `alb task02` → `OK` · 정상 엔드포인트 `1/1`.
+
+삭제(선택, 버려도 되는 과제 `<과제>`): `TASK=<과제> ./03.sandbox_deploy/submit-request.sh v21-delete-task01.json --watch` → `DELETED`. 남는 것: 프로젝트 · 그룹 · BigQuery · GCS · Namespace · PVC · 디스크 · 스냅샷. 같은 과제 ID 는 다시 쓸 수 없음 (수동 정리 후).
+
+## T21. 사전 점검 · 다시 시도 (⑥⑤)
+
+준비: 명령서 5-8. 없는 이미지로 바꾸면 빌드 없이 바로 400 으로 거절되어야 함.
+
+```bash
+# 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: task01 (변경 없음 · 거절 확인) | 실행 계정: user01@sonmap.net | 가장: tf-manager · sbx-manager
+cd ~/GCP_SBX_Test04
+export MISSING_IMAGE="asia-northeast3-docker.pkg.dev/gcp-prod-edp-edge-509423/ar-sbxtest01-platform/no-such-image@sha256:$(printf '1%.0s' $(seq 64))"
+./03.sandbox_deploy/update-task.sh task01 image="${MISSING_IMAGE}"
+```
+
+| 정상 | 실패 시 |
+|---|---|
+| `HTTP 400` · `preflight failed: image … was not found` | 202 접수 → 릴리스 · `PREFLIGHT_CHECKS` 확인 |
+| 이전 과제 디스크가 VM 에 붙은 채 이전 신청 → `disk … is attached to <VM>; stop and detach it first` | |
+| 권한 없는 점검은 응답 `warnings` 에만 표시 | |
+
+다시 시도: 포탈 요청 이력에서 FAILED 요청 → "다시 시도", 또는 명령.
+
+```bash
+# 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: FAILED 요청 1건 | 실행 계정: user01@sonmap.net | 가장: tf-manager · sbx-manager
+cd ~/GCP_SBX_Test04
+export FAILED_REQUEST_ID="<FAILED 상태 요청 번호>"
+RETRY_OF="${FAILED_REQUEST_ID}" ./03.sandbox_deploy/submit-request.sh v21-retry.json --watch
+```
+
+정상: 새 요청 번호로 같은 문서가 다시 실행됨 (`retry_of` 표시). FAILED 가 아닌 요청 → 400 `only a FAILED request can be retried`. CREATE 를 다시 시도하면 프로젝트 생성까지 다시 진행되므로 결제 한도가 있는 테스트 환경에서는 원인 해결 후 실행.
+
+## T22. 릴리스 갱신 (⑦)
+
+T18 릴리스 후 task01 · task02 를 새 릴리스로 다시 적용. 과제마다 UPDATE 1건(`<요청>-U001` …)이 생기고 대기열 순서대로 실행됨.
+
+```bash
+# 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: task01 · task02 | 실행 계정: user01@sonmap.net | 가장: tf-manager · sbx-manager
+cd ~/GCP_SBX_Test04
+./03.sandbox_deploy/submit-request.sh v21-upgrade-tasks.json --watch
+./03.sandbox_deploy/ops-check.sh queue
+```
+
+| 정상 | 실패 시 |
+|---|---|
+| `[DISPATCHED]` · `task : task01 ACCEPTED REQ-UPGRADE-…-U001` · `task02 WAITING …-U002` | `FAILED` 줄의 error 전달 |
+| 각 `…-U00n` 을 `request-status.sh <번호> --watch` → SUCCEEDED · Pod 재시작 없음 (`kubectl get pods -A` 의 AGE 유지) | Pod 가 다시 시작됨 → T18 드리프트 결과와 함께 전달 |
+| `provisioner-get.sh /tasks` 의 `release_id` 가 새 릴리스 | 이미 최신이면 `UNCHANGED` (`"force": true` 로 강제) |
+
+## T23. ALB 경로 대조 · 드리프트 · 완료 알림 (⑧⑨⑩)
+
+준비: 명령서 5-8 (조회 권한), 5-9 (토픽 · `NOTIFY_TOPIC` 설정 후 릴리스).
+
+```bash
+# 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: 공유 ALB · 과제 전체 | 실행 계정: user01@sonmap.net | 가장: tf-manager · sbx-manager
+cd ~/GCP_SBX_Test04
+./03.sandbox_deploy/ops-check.sh alb
+./03.sandbox_deploy/ops-check.sh drift-wait
+```
+
+| 정상 | 실패 시 |
+|---|---|
+| `alb` → 과제마다 `OK` · 실행 중 과제 `1/1`, 중지 과제 `0/0` | `MISSING` · `WRONG_BACKEND` · `ORPHAN` 줄 전달 |
+| `drift-wait` → `IN_SYNC` (과제 수만큼) | `DRIFT` 의 address · actions 전달 |
+| 포탈 "운영 점검" 화면에서 같은 결과 | |
+
+완료 알림: 시작 · 종료 1건을 보낸 뒤 구독에서 확인.
+
+```bash
+# 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: gcp-sbx-gke01 Pub/Sub | 실행 계정: user01@sonmap.net | 가장: tf-manager · sbx-manager
+cd ~/GCP_SBX_Test04
+export SBX_GKE_PROJECT="gcp-sbx-gke01"
+export ADMIN_ACCOUNT="user01@sonmap.net"
+export NOTIFY_SUBSCRIPTION_NAME="sbx-request-events-portal"
+./03.sandbox_deploy/update-task.sh task02 running=false
+./03.sandbox_deploy/ops-check.sh tick
+gcloud pubsub subscriptions pull "${NOTIFY_SUBSCRIPTION_NAME}" --project="${SBX_GKE_PROJECT}" \
+  --limit=5 --auto-ack --account="${ADMIN_ACCOUNT}" \
+  --format="table(message.attributes.request_id,message.attributes.action,message.attributes.status,message.attributes.task)"
+```
+
+정상: `REQ-TASK02-… UPDATE SUCCEEDED task02` 1줄 (같은 요청은 한 번만).
+
 ## 결과 기록표
 
 | 단계 | 결과 (성공 / 실패) | 요청 번호 또는 비고 |
@@ -1211,6 +1399,12 @@ curl -s -o /dev/null -w "HTTP %{http_code}\n" http://127.0.0.1:8088/login
 | T14 예약 실행기 | | |
 | T16 기존 VM 과제 이전 | | |
 | T17 포탈 신청 형식 | | |
+| T18 개선 릴리스 · 드리프트 IN_SYNC | | |
+| T19 병렬 처리 · 대기열 | | |
+| T20 보관 · 복원 (· 삭제) | | |
+| T21 사전 점검 · 다시 시도 | | |
+| T22 릴리스 갱신 | | |
+| T23 ALB 대조 · 드리프트 · 알림 | | |
 
 ## 이 절차에 없는 것
 

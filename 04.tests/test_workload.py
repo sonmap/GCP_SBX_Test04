@@ -74,17 +74,19 @@ class InfrastructureManagerFitTests(unittest.TestCase):
         self.assertIn('dns_endpoint_config', versions)
 
     def test_destroy_guard_lives_in_the_code(self):
-        text = (MODULE / 'main.tf').read_text()
-        for resource in ['kubernetes_namespace" "task', 'kubernetes_service_account" "jupyter',
-                         'google_service_account_iam_member" "workload_identity',
-                         'kubernetes_persistent_volume" "data', 'kubernetes_persistent_volume_claim" "data',
-                         'kubernetes_service" "jupyter']:
-            start = text.index(f'resource "{resource}"')
-            end = text.find('\nresource "', start + 1)
-            self.assertIn('prevent_destroy = true', text[start:end if end > 0 else None], resource)
+        root = (MODULE / 'main.tf').read_text()
+        pod = (MODULE / 'modules/jupyter-pod/main.tf').read_text()
+        for text, resources in ((root, ['kubernetes_namespace" "task', 'kubernetes_service_account" "jupyter',
+                                        'google_service_account_iam_member" "workload_identity']),
+                                (pod, ['kubernetes_persistent_volume" "data', 'kubernetes_persistent_volume_claim" "data',
+                                       'kubernetes_service" "jupyter'])):
+            for resource in resources:
+                start = text.index(f'resource "{resource}"')
+                end = text.find('\nresource "', start + 1)
+                self.assertIn('prevent_destroy = true', text[start:end if end > 0 else None], resource)
 
     def test_single_writer_disk_rules(self):
-        text = (MODULE / 'main.tf').read_text()
+        text = (MODULE / 'modules/jupyter-pod/main.tf').read_text()
         self.assertIn('type = "Recreate"', text)
         self.assertIn('persistent_volume_reclaim_policy = "Retain"', text)
 

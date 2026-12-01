@@ -135,7 +135,10 @@ def create_app(config: dict | None = None, database: Database | None = None, pro
     @login_required
     def index(user):
         rows = [row for row in db.tasks() if visible(user, row)]
-        return render_template("tasks.html", rows=rows)
+        today = datetime.now(timezone.utc).date()
+        notice = documents.expiring([dict(row["summary"], task=row["task"]) for row in rows], today,
+                                    int(config.get("expiry_notice_days", 7)))
+        return render_template("tasks.html", rows=rows, expiring=notice)
 
     @app.post("/sync")
     @login_required
@@ -259,6 +262,88 @@ def create_app(config: dict | None = None, database: Database | None = None, pro
             flash(str(error), "error")
             return redirect(url_for("index"))
         return submit(payload, user, "시작" if changed["workload"]["running"] else "종료")
+
+    # ------------------------------------------------------------------ lifecycle (2.1 task operations)
+    @app.post("/tasks/<task>/archive")
+    @admin_required
+    def task_archive(user, task):
+        """종료·보관 (ARCHIVE) or 삭제 (DELETE, the task ID typed again to confirm)."""
+        task_row(user, task)
+        action = "DELETE" if request.form.get("action") == "delete" else "ARCHIVE"
+        if action == "DELETE" and request.form.get("confirm", "").strip() != task:
+            flash("삭제하려면 확인 칸에 과제 ID 를 그대로 입력하세요", "error")
+            return redirect(url_for("task_detail", task=task))
+        payload = documents.operation_document(action, user["email"], task=task,
+                                               reason=request.form.get("reason", ""),
+                                               snapshot=bool(request.form.get("snapshot")))
+        return submit(payload, user, ("삭제" if action == "DELETE" else "종료·보관")
+                      + (" (스냅샷)" if payload["options"]["snapshot"] else ""))
+
+    @app.post("/tasks/<task>/restore")
+    @admin_required
+    def task_restore(user, task):
+        """A task that was archived: UPDATE with running=true (the build adds its routes back)."""
+        task_row(user, task)
+        try:
+            current = backend.get(f"/tasks/{task}")["document"]
+            changed = json.loads(json.dumps(current))
+            changed["workload"]["running"] = True
+            payload = documents.update_document(current, changed, user["email"], current["source"])
+        except ProvisionerError as error:
+            flash(str(error), "error")
+            return redirect(url_for("task_detail", task=task))
+        return submit(payload, user, "복원")
+
+    @app.post("/requests/<request_id>/retry")
+    @login_required
+    def request_retry(user, request_id):
+        row = db.request(request_id)
+        if row is None or (user["role"] != "admin" and row["requested_by"] != user["email"]):
+            abort(404)
+        if row["status"] != "FAILED":
+            flash("실패(FAILED)한 요청만 다시 시도할 수 있습니다", "error")
+            return redirect(url_for("request_detail", request_id=request_id))
+        payload = documents.operation_document("RETRY", user["email"], retry_of=request_id)
+        return submit(payload, user, f"다시 시도: {request_id} ({row['task'] or row['action']})")
+
+    @app.route("/ops", methods=["GET", "POST"])
+    @admin_required
+    def ops(user):
+        """운영 점검: deployment queue, ALB routes, drift report, release upgrade."""
+        if request.method == "POST":
+            step = request.form.get("step", "")
+            if step == "upgrade":
+                scope = request.form.get("scope", "all")
+                tasks = documents.split_lines(request.form.get("tasks", "")) if scope == "tasks" else None
+                selector = None if tasks else ({"all": True} if scope in ("all", "tasks") else {"area": scope})
+                payload = documents.operation_document("UPGRADE", user["email"], tasks=tasks, selector=selector,
+                                                       force=bool(request.form.get("force")),
+                                                       reason=request.form.get("reason", ""))
+                return submit(payload, user, f"릴리스 갱신 ({scope})")
+            path, body = {"drift": ("/drift", {}), "tick": ("/tick", None)}.get(step, ("", None))
+            if not path:
+                abort(400)
+            try:
+                code, answer = backend.call("POST", path, body)
+            except ProvisionerError as error:
+                code, answer = 0, {"error": str(error)}
+            if code in (200, 202):
+                flash({"drift": "드리프트 점검을 시작했습니다 (몇 분 뒤 새로 고침)",
+                       "tick": f"대기열 처리: 시작 {len(answer.get('started', []))}건 · 알림 {answer.get('notified', 0)}건"}[step], "ok")
+            else:
+                flash(f"실패: {answer.get('error', code)}", "error")
+            return redirect(url_for("ops"))
+        views = {}
+        for name, path in (("queue", "/queue"), ("drift", "/drift")) + ((("alb", "/alb/check"),) if request.args.get("alb") else ()):
+            try:
+                views[name] = backend.get(path)
+            except ProvisionerError as error:
+                views[name] = {"error": str(error)}
+        try:
+            release = backend.latest_release()
+        except ProvisionerError:
+            release = {}
+        return render_template("ops.html", release=release, **views)
 
     @app.post("/scale")
     @admin_required

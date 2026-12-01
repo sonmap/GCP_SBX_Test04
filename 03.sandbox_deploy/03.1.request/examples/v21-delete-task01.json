@@ -1,0 +1,16 @@
+{
+  "schema_version": "2.1",
+  "request_id": "REQ-DELETE-TASK01-001",
+  "requested_by": "admin@sonmap.net",
+  "approval": {
+    "status": "APPROVED",
+    "approval_id": "test-approval",
+    "approved_at": "2026-01-01T00:00:00Z"
+  },
+  "action": "DELETE",
+  "task": "task01",
+  "options": {
+    "snapshot": true
+  },
+  "reason": "과제 삭제 승인"
+}

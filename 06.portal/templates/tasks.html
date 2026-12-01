@@ -1,6 +1,14 @@
 {% extends "base.html" %}
 {% block content %}
 <h1>과제</h1>
+{% if expiring %}
+<div class="flash error">만료 임박 · 지남:
+  {% for item in expiring %}<a href="{{ url_for('task_detail', task=item.task) }}">{{ item.task }}</a>
+    ({{ item.expires_on }} · {{ 'D-' ~ item.days_left if item.days_left >= 0 else (-item.days_left) ~ '일 지남' }}){{ ',' if not loop.last }}
+  {% endfor %}
+  <span class="muted">· 과제 화면에서 연장(만료일 변경) 또는 종료·보관</span>
+</div>
+{% endif %}
 <form method="post" action="{{ url_for('sync') }}" class="row" style="margin:0 0 12px">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <button class="plain">목록 새로 읽기</button>
@@ -17,7 +25,8 @@
     <td><a href="{{ url_for('task_detail', task=row.task) }}">{{ row.task }}</a></td>
     <td>{{ row.area }}</td><td>{{ row.display_name }}</td>
     <td>{{ 'GPU VM' if row.compute == 'vm' else ('Pod ' ~ s.pods|length ~ '개') }}</td>
-    <td><span class="tag {{ 'on' if row.running else 'off' }}">{{ '실행 중' if row.running else '종료' }}</span></td>
+    <td><span class="tag {{ 'on' if row.running else 'off' }}">{{ '실행 중' if row.running else '종료' }}</span>
+        {% if s.get('lifecycle', 'ACTIVE') != 'ACTIVE' %}<span class="tag bad">{{ '보관' if s.lifecycle == 'ARCHIVED' else '삭제' }}</span>{% endif %}</td>
     <td>{% for pod in s.pods %}{{ pod.name or 'jupyter' }}: {{ pod.cpu }} CPU / {{ pod.memory_gib }} GiB{% if not pod.running %} (중지){% endif %}<br>{% endfor %}
         {% if s.vm %}{{ s.vm.name }}{% endif %}</td>
     <td>{{ s.schedule.get('stop', portal.default_stop) }}{% if s.schedule.get('start') %} · {{ s.schedule.start }}{% endif %}

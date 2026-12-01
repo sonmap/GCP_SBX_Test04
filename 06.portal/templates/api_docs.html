@@ -174,11 +174,13 @@ bucket.blob(f"approved/{request_id}/request.json").upload_from_string(
   <table>
     <tr><th>status</th><th>화면 표시</th><th>포탈 다음 동작</th></tr>
     <tr><td class="code">UPLOADED</td><td>접수 대기</td><td>② 호출이 안 되었거나 400 거절됨</td></tr>
-    <tr><td class="code">ACCEPTED · QUEUED</td><td>대기 중</td><td>계속 조회 (배포는 한 번에 1건, 나머지 대기)</td></tr>
+    <tr><td class="code">WAITING</td><td>배포 대기 (queue_position · reason)</td><td>계속 조회. 같은 과제의 배포가 끝나거나 동시 배포 상한 아래로 내려가면 자동 시작</td></tr>
+    <tr><td class="code">ACCEPTED · QUEUED</td><td>대기 중</td><td>계속 조회</td></tr>
     <tr><td class="code">RUNNING</td><td>진행 중 (stages 로 단계 표시)</td><td>계속 조회</td></tr>
     <tr><td class="code">SUCCEEDED</td><td>완료 · urls 안내 · warnings 있으면 경고</td><td>조회 종료</td></tr>
-    <tr><td class="code">FAILED</td><td>실패 · error.message 표시</td><td>조회 종료 · 원인 수정 후 새 번호로 재신청</td></tr>
-    <tr><td class="code">PARTIAL</td><td>일부 실패 (SCALE)</td><td>tasks[] 의 과제별 result 표시</td></tr>
+    <tr><td class="code">FAILED</td><td>실패 · error.message 표시</td><td>조회 종료 · 원인 수정 후 RETRY(retry_of) 또는 새 번호로 재신청</td></tr>
+    <tr><td class="code">PARTIAL</td><td>일부 실패 (SCALE · UPGRADE)</td><td>tasks[] 의 과제별 result 표시</td></tr>
+    <tr><td class="code">DISPATCHED</td><td>UPGRADE 접수 완료</td><td>조회 종료. tasks[].request_id 를 과제별로 조회</td></tr>
     <tr><td class="code">NOT_FOUND</td><td>—</td><td>요청번호 확인 (HTTP 404)</td></tr>
   </table>
   <table style="margin-top:12px">

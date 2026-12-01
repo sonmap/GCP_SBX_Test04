@@ -12,6 +12,9 @@ TF_MANAGER_SA: tf-manager
 # Infrastructure Manager 배포 이름 접두사: <접두사>-<과제>-<해시>-<단계>
 DEPLOYMENT_PREFIX: sbxtest01
 TF_VERSION_CONSTRAINT: "1.5.7"
+# 프로바이더 받는 곳: registry = registry.terraform.io (릴리스의 .terraform.lock.hcl 과 같은 곳, 기본)
+#                    service_maintained = Google 미러 (50-workload 제외)
+PROVIDER_SOURCE: registry
 GITHUB_REPOSITORY: sonmap/GCP_SBX_Test04
 # --- 공유 ALB (1차 구축에서 한 번 생성) ---------------------------------------
 SHARED_URL_MAP_NAME: urlmap-alb-sbxtest01-shared
@@ -54,3 +57,16 @@ GPU_VM_SUBNETWORK: ""
 GPU_VM_NETWORK_TAGS: ""
 # 허용할 GPU 모델(쉼표 구분). 비우면 제한하지 않는다.
 GPU_VM_GPU_TYPES: nvidia-tesla-t4,nvidia-l4
+# --- 배포 동시 실행 (개선 ③) ----------------------------------------------------
+# 한 과제는 항상 한 번에 하나만 배포한다 (과제별 잠금 locks/task-<과제>.json).
+# 전체 동시 배포 상한. 0 = 제한 없음. 테스트: Pool vCPU 할당량 4 → 1 (과제 1개 = 워커 2대 × 2 vCPU)
+# 넘치는 요청은 WAITING 으로 대기열(queue/)에 들어가고 /tick 이 차례로 시작한다.
+MAX_PARALLEL_DEPLOYMENTS: "1"
+# --- 사전 점검 (개선 ⑥) ---------------------------------------------------------
+# CREATE·UPDATE 전에 프로젝트 ID · 그룹 · 이미지 · 이전 디스크를 확인. false = 끔
+PREFLIGHT_CHECKS: "true"
+# 이미지 pull 권한을 확인할 GKE 노드 서비스 계정 (비우면 확인하지 않음)
+GKE_NODE_SERVICE_ACCOUNT: 402269387486-compute@developer.gserviceaccount.com
+# --- 완료 알림 (개선 ⑩) ---------------------------------------------------------
+# 요청이 끝나면(SUCCEEDED·FAILED·PARTIAL) 이 Pub/Sub 토픽에 한 번 발행. 비우면 알리지 않음.
+NOTIFY_TOPIC: ""

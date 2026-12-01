@@ -42,7 +42,8 @@ CREATE TABLE IF NOT EXISTS schedule_runs (
     PRIMARY KEY (task, day, kind)
 );
 """
-FINAL_STATUSES = ("SUCCEEDED", "FAILED", "PARTIAL", "REJECTED")
+# DISPATCHED: an UPGRADE handed every task over as its own request (followed there).
+FINAL_STATUSES = ("SUCCEEDED", "FAILED", "PARTIAL", "REJECTED", "DISPATCHED")
 
 
 def now() -> str:
@@ -113,7 +114,7 @@ class Database:
 
     # ------------------------------------------------------------------ requests
     def add_request(self, payload: dict, requested_by: str, status: str, note: str, result: dict) -> None:
-        task = payload.get("task", {}).get("name", "") if isinstance(payload.get("task"), dict) else ""
+        task = payload.get("task", {}).get("name", "") if isinstance(payload.get("task"), dict) else payload.get("task", "")
         if payload["action"] == "BUILD_IMAGE":
             task = payload["image"]["name"]
         self.execute(

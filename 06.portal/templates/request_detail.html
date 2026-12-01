@@ -9,7 +9,15 @@
     <div><b>요청자</b><br>{{ row.requested_by }}</div><div><b>요청 시각 (UTC)</b><br>{{ row.created_at }}</div>
   </div>
   <p class="wrap">{{ row.note }}</p>
-  {% if row.status not in final_statuses %}<p class="muted">진행 중입니다. 이 화면을 새로 고치면 상태를 다시 읽습니다.</p>{% endif %}
+  {% if row.status == 'WAITING' %}<p>대기 중 · 순서 {{ r.get('queue_position', '-') }} · {{ r.get('reason', '') }}
+     <span class="muted">(한 과제는 한 번에 하나만, 전체 동시 배포는 상한까지만 실행)</span></p>
+  {% elif row.status not in final_statuses %}<p class="muted">진행 중입니다. 이 화면을 새로 고치면 상태를 다시 읽습니다.</p>{% endif %}
+  {% if r.get('warnings') %}<div class="flash">{% for item in r.warnings %}{{ item }}<br>{% endfor %}</div>{% endif %}
+  {% if row.status == 'FAILED' %}
+  <form method="post" action="{{ url_for('request_retry', request_id=row.request_id) }}" class="row">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><button>다시 시도</button>
+    <span class="muted">같은 문서를 새 요청 ID 로 다시 실행 (원인을 고친 뒤)</span></form>
+  {% endif %}
   {% if r.get('error') %}<div class="flash error">{{ r.error.message if r.error is mapping else r.error }}</div>{% endif %}
   {% if r.get('urls') %}<p>{% for url in r.urls %}<a href="{{ url }}" target="_blank" rel="noopener">{{ url }}</a><br>{% endfor %}</p>{% endif %}
   {% if r.get('image') is mapping and r.image.get('uri') %}<p><b>이미지</b><br><span class="wrap">{{ r.image.uri }}</span></p>{% endif %}
@@ -20,10 +28,15 @@
   <table><tr><th>단계</th><th>상태</th><th>배포 이름</th></tr>
   {% for stage in r.stages %}<tr><td>{{ stage.stage }}</td><td>{{ stage.state }}</td><td>{{ stage.deployment }}</td></tr>{% endfor %}</table></div>
 {% endif %}
-{% if r.get('tasks') and row.action == 'SCALE' %}
+{% if r.get('tasks') and row.action in ('SCALE', 'UPGRADE') %}
 <div class="card scroll"><h2 style="margin-top:0">과제별 결과</h2>
-  <table><tr><th>과제</th><th>결과</th><th>오류</th></tr>
-  {% for item in r.tasks %}<tr><td>{{ item.task }}</td><td>{{ item.result }}</td><td class="wrap">{{ item.get('error', '') }}</td></tr>{% endfor %}</table></div>
+  <table><tr><th>과제</th><th>결과</th><th>요청</th><th>오류</th></tr>
+  {% for item in r.tasks %}<tr><td>{{ item.task }}</td><td>{{ item.result }}</td>
+    <td>{% if item.get('request_id') %}<span class="wrap">{{ item.request_id }}</span>{% endif %}</td>
+    <td class="wrap">{{ item.get('error', '') }}</td></tr>{% endfor %}</table></div>
+{% endif %}
+{% if r.get('result') is mapping and r.result.get('snapshots') is defined %}
+<div class="card"><h2 style="margin-top:0">결과</h2><p>{{ r.result.lifecycle }} · 스냅샷: {{ r.result.snapshots|join(', ') or '없음' }}</p></div>
 {% endif %}
 <div class="card"><h2 style="margin-top:0">요청 JSON</h2><pre>{{ payload_json }}</pre></div>
 <div class="card"><h2 style="margin-top:0">응답</h2><pre>{{ result_json }}</pre></div>

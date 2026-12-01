@@ -2,7 +2,12 @@
 {% block content %}
 {% set workload = document.workload %}{% set schedule = workload.get('schedule', {}) %}
 <h1>{{ task }} <span class="muted">{{ document.task.display_name }}</span>
-  <span class="tag {{ 'on' if workload.running else 'off' }}">{{ '실행 중' if workload.running else '종료' }}</span></h1>
+  <span class="tag {{ 'on' if workload.running else 'off' }}">{{ '실행 중' if workload.running else '종료' }}</span>
+  {% set life = document.get('lifecycle', {}) %}{% if life.get('status', 'ACTIVE') != 'ACTIVE' %}<span class="tag bad">{{ '보관됨' if life.status == 'ARCHIVED' else '삭제됨' }}</span>{% endif %}</h1>
+{% if life.get('status') %}
+<div class="flash error">{{ '보관됨' if life.status == 'ARCHIVED' else '삭제됨' }} · {{ life.changed_at }} · {{ life.request_id }}
+  {% if life.snapshots %}· 스냅샷 {{ life.snapshots|join(', ') }}{% endif %}</div>
+{% endif %}
 <div class="card">
   <div class="grid">
     <div><b>종류</b><br>{{ workload.area }}</div>
@@ -87,4 +92,31 @@
     <td>{{ row.requested_by }}</td><td class="wrap">{{ row.note }}</td><td>{{ row.created_at }}</td></tr>
   {% else %}<tr><td colspan="6" class="muted">포탈에서 낸 요청이 없습니다.</td></tr>{% endfor %}</table>
 </div>
+{% if user.role == 'admin' %}
+<div class="card">
+  <h2 style="margin-top:0">종료 · 보관 · 삭제</h2>
+  {% if life.get('status') == 'ARCHIVED' %}
+  <form method="post" action="{{ url_for('task_restore', task=task) }}" class="row"><input type="hidden" name="csrf" value="{{ csrf }}">
+    <button>복원 (다시 시작 · ALB 경로 다시 연결)</button><span class="muted">Terraform 빌드로 적용됨 (수 분)</span></form>
+  {% endif %}
+  {% if life.get('status') != 'DELETED' %}
+  <form method="post" action="{{ url_for('task_archive', task=task) }}"><input type="hidden" name="csrf" value="{{ csrf }}">
+    <table class="muted">
+      <tr><th>버튼</th><th>하는 일</th><th>남는 것</th></tr>
+      <tr><td>종료·보관</td><td>중지 → 데이터 디스크 스냅샷 → ALB 경로 제거</td><td>전부 (복원 가능)</td></tr>
+      <tr><td>삭제</td><td>보관 + 백엔드 · Deployment · Service 삭제, 워크로드 배포 기록 해제(ABANDON)</td><td>프로젝트 · 그룹 · BigQuery · GCS · 디스크 · 스냅샷</td></tr>
+    </table>
+    <div class="grid">
+      <div><label>사유</label><input type="text" name="reason" maxlength="200" placeholder="예: 과제 만료"></div>
+      <div><label>삭제 확인 <span class="muted">(삭제할 때만 · 과제 ID 입력)</span></label><input type="text" name="confirm" placeholder="{{ task }}"></div>
+    </div>
+    <label class="inline" style="margin-top:10px"><input type="checkbox" name="snapshot" checked> 데이터 디스크 스냅샷 먼저 만들기</label>
+    <div class="row">
+      {% if life.get('status') != 'ARCHIVED' %}<button name="action" value="archive">종료·보관</button>{% endif %}
+      <button class="danger" name="action" value="delete">삭제</button>
+    </div>
+  </form>
+  {% endif %}
+</div>
+{% endif %}
 {% endblock %}

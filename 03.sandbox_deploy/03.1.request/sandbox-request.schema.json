@@ -65,7 +65,7 @@
         "CREATE",
         "UPDATE"
       ],
-      "description": "CREATE=최초 적용, UPDATE=기존 과제의 전체 상태 재적용. 일괄 시작·종료(SCALE)와 이미지 빌드(BUILD_IMAGE)는 별도 문서 규격을 쓴다. 삭제는 지원하지 않는다."
+      "description": "CREATE=최초 적용, UPDATE=기존 과제의 전체 상태 재적용. 일괄 시작·종료(SCALE)와 이미지 빌드(BUILD_IMAGE)는 별도 문서 규격을 쓴다. 보관·삭제·재시도·릴리스 갱신은 task-operation 규격(ARCHIVE·DELETE·RETRY·UPGRADE)을 쓴다."
     },
     "task": {
       "type": "object",
@@ -485,6 +485,36 @@
         }
       },
       "description": "플랫폼 릴리스. 생략하면 Provisioner 가 현재 배포된 릴리스(PLATFORM_RELEASE_ID)로 채움. 포탈은 보통 생략함."
+    },
+    "lifecycle": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status"
+      ],
+      "description": "플랫폼이 채움 (ARCHIVE·DELETE 결과). 포탈이 보내도 무시하고 지운다.",
+      "properties": {
+        "status": {
+          "enum": [
+            "ACTIVE",
+            "ARCHIVED",
+            "DELETED"
+          ]
+        },
+        "changed_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "request_id": {
+          "type": "string"
+        },
+        "snapshots": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
     }
   },
   "$defs": {

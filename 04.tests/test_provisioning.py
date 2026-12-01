@@ -195,7 +195,13 @@ if __name__ == '__main__':
 
 class ProviderSourceTests(unittest.TestCase):
     def test_workload_stage_uses_public_registry(self):
-        import re
-        source = (Path(__file__).resolve().parents[1] / "03.sandbox_deploy/03.1.request/main.py").read_text(encoding="utf-8")
-        self.assertIn('provider_source = "" if stage == "50-workload" else "--provider-source=SERVICE_MAINTAINED "', source)
-        self.assertIsNone(re.search(r'^\s*"--provider-source=SERVICE_MAINTAINED "\s*$', source, re.M))
+        # Default: every stage reads registry.terraform.io, where the release locked the versions.
+        with mock.patch.dict(os.environ, {"PROVIDER_SOURCE": ""}):
+            os.environ.pop("PROVIDER_SOURCE")
+            self.assertEqual({p.provider_source_flag(stage) for stage in p.STAGES}, {""})
+        # The Google mirror is still possible, never for 50-workload (no hashicorp/kubernetes there).
+        with mock.patch.dict(os.environ, {"PROVIDER_SOURCE": "service_maintained"}):
+            self.assertEqual(p.provider_source_flag("50-workload"), "")
+            self.assertEqual(p.provider_source_flag("10-project"), "--provider-source=SERVICE_MAINTAINED ")
+        with mock.patch.dict(os.environ, {"PROVIDER_SOURCE": "mirror"}), self.assertRaises(ValueError):
+            p.provider_source_flag("10-project")
