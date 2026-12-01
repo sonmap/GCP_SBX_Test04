@@ -1241,6 +1241,12 @@ def image_build_target(payload: dict) -> str:
     return f"{image_repository()}/{os.environ.get('IMAGE_BUILD_NAME_PREFIX', 'sbx-user-')}{image['name']}:{image['tag']}"
 
 
+def google_cloud_apt_package(item: str) -> bool:
+    """apt packages that come only from Google's cloud-sdk repository."""
+    name = item.split("=", 1)[0]
+    return name == "kubectl" or name.startswith("google-cloud-cli")
+
+
 def image_build_files(payload: dict) -> dict[str, str]:
     """Build context of a derived image. Package names only ever reach the build
     as file contents, never as shell text."""
@@ -1248,6 +1254,19 @@ def image_build_files(payload: dict) -> dict[str, str]:
     dockerfile = [
         "ARG BASE", "FROM ${BASE}", "ARG BASE_USER=root", "USER root",
         "COPY apt.txt requirements.txt /tmp/sandbox-build/",
+    ]
+    if any(google_cloud_apt_package(item) for item in image.get("apt", [])):
+        # google-cloud-cli* is not in the distribution's own repositories: add
+        # Google's signed apt repository first (Debian / Ubuntu bases).
+        dockerfile += [
+            "RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl gnupg "
+            "&& curl -fsSL https://packages.cloud.google.com/apt/doc/apt-key.gpg "
+            "| gpg --dearmor -o /usr/share/keyrings/cloud.google.gpg "
+            "&& echo 'deb [signed-by=/usr/share/keyrings/cloud.google.gpg] "
+            "https://packages.cloud.google.com/apt cloud-sdk main' "
+            "> /etc/apt/sources.list.d/google-cloud-sdk.list",
+        ]
+    dockerfile += [
         "RUN if [ -s /tmp/sandbox-build/apt.txt ]; then apt-get update "
         "&& xargs -a /tmp/sandbox-build/apt.txt apt-get install -y --no-install-recommends "
         "&& rm -rf /var/lib/apt/lists/*; fi",

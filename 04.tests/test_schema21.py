@@ -471,6 +471,17 @@ class ImageBuildTests(unittest.TestCase):
         self.assertIn('ARG PIP_INDEX_URL', files['Dockerfile'])
         self.assertTrue(files['Dockerfile'].rstrip().endswith('USER ${BASE_USER}'))
         self.assertNotIn('ARG PIP_INDEX_URL', p.image_build_files(self.payload())['Dockerfile'])
+        self.assertNotIn('packages.cloud.google.com', files['Dockerfile'])
+
+    def test_google_cloud_cli_adds_googles_apt_repository(self):
+        payload = self.payload(apt=['google-cloud-cli', 'google-cloud-cli-gke-gcloud-auth-plugin', 'kubectl'])
+        self.assertEqual(errors(payload), [])
+        dockerfile = p.image_build_files(payload)['Dockerfile']
+        lines = dockerfile.splitlines()
+        repo = next(i for i, line in enumerate(lines) if 'packages.cloud.google.com/apt cloud-sdk main' in line)
+        install = next(i for i, line in enumerate(lines) if 'xargs -a /tmp/sandbox-build/apt.txt' in line)
+        self.assertLess(repo, install)
+        self.assertIn('signed-by=/usr/share/keyrings/cloud.google.gpg', dockerfile)
 
     def test_build_never_puts_package_text_in_the_script(self):
         payload = self.payload()

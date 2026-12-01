@@ -20,7 +20,7 @@
   <datalist id="base-list">{% for image in images %}<option value="{{ image.uri }}">{{ image.name }} {{ image.tags|join(',') }}</option>{% endfor %}</datalist>
   <div class="grid">
     <div><label>pip 패키지 <span class="muted">(한 줄에 하나)</span></label><textarea name="pip"></textarea></div>
-    <div><label>OS 패키지 (apt) <span class="muted">(한 줄에 하나)</span></label><textarea name="apt"></textarea></div>
+    <div><label>OS 패키지 (apt) <span class="muted">(한 줄에 하나 · google-cloud-cli · kubectl 은 Google 저장소를 자동 추가)</span></label><textarea name="apt"></textarea></div>
   </div>
   <label>패키지 저장소 주소 <span class="muted">(비우면 이미지 기본값)</span></label><input type="text" name="index_url">
   <label>설명</label><input type="text" name="description" maxlength="200">
