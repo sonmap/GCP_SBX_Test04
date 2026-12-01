@@ -1,0 +1,52 @@
+flowchart TB
+  classDef st fill:#e9f7ee,stroke:#1c7c3c,color:#222
+  classDef r fill:#fff0ee,stroke:#c0392b,color:#222
+  classDef s fill:#f3ecff,stroke:#6b3fb5,color:#222
+  classDef k fill:#e8f1ff,stroke:#2f6fd0,color:#222
+
+  DOC["과제 문서 tasks/task01/applied-request.json<br/>schema 2.1 · document_version · running · schedule · packages"]:::s
+
+  subgraph ST05["05-group · sbxtest01-task01-e0f070bd-group · ACTIVE"]
+    G["google_cloud_identity_group<br/>pgrp-gcp-dev-task01@sonmap.net"]:::r
+    GM["group_membership<br/>과제원 이메일 각각"]:::r
+  end
+  subgraph ST10["10-project · …-project · ACTIVE"]
+    P["google_project gcp-sbx-edp-task01<br/>폴더 154455658682 · 결제 계정 연결"]:::r
+    PS["google_project_service<br/>필요 API 19개"]:::r
+  end
+  subgraph ST30["30-project-iam · …-project-iam · ACTIVE"]
+    PI["google_project_iam_member<br/>그룹 → 과제 프로젝트 역할"]:::r
+  end
+  subgraph ST40["40-data · …-data · ACTIVE"]
+    GSA["google_service_account<br/>sa-sbx-task01-notebook-1-user"]:::r
+    BQ["BigQuery task01_main<br/>IAM: 그룹 · GSA"]:::r
+    GCS["GCS gcp-sbx-edp-task01-data<br/>IAM: 그룹 · GSA"]:::r
+    DLR["datalake_reader<br/>pjt-c-admin 데이터셋 읽기"]:::r
+    JOB["roles/bigquery.jobUser (GSA)"]:::r
+  end
+  subgraph ST50["50-workload · …-workload · ACTIVE (gke-sbx-main-an3)"]
+    NS["Namespace sbx-general-task01<br/>ResourceQuota"]:::k
+    KSA["KSA jupyter ↔ WI 바인딩 → GSA"]:::k
+    PV["PV · PVC data 100Gi<br/>PD pvc-f20565f7… (asia-northeast3-a)"]:::k
+    CM["ConfigMap hub-config-jupyter<br/>ConfigMap pip (requirements)<br/>Secret hub-oauth"]:::k
+    DEP["Deployment jupyter (replicas 0/1)<br/>init pip-packages → data/.sandbox/site-packages<br/>container JupyterHub :8081<br/>image sbxtest01-jupyter-test@sha256"]:::k
+    SVC["Service jupyter + NEG 주석"]:::k
+    ARP["AR reader: ar-sbxtest01-pypi ← GSA"]:::k
+  end
+  subgraph ALB["ALB 연결 (runner · reconcile_postdeploy.py)"]
+    NEG["Zonal NEG × 2"]:::st
+    BES["bes-sbx-task01-jupyter<br/>hc-sbxtest01-jupyter-tcp"]:::st
+    UM["urlmap-alb-sbxtest01-shared<br/>sbx.sonmap.net /general/task01/*"]:::st
+  end
+
+  DOC --> ST05 --> ST10 --> ST30 --> ST40 --> ST50 --> ALB
+  G --- GM
+  P --- PS
+  GSA --- BQ
+  GSA --- GCS
+  NS --- KSA --- DEP
+  PV --- DEP
+  CM --- DEP
+  DEP --- SVC --- NEG --- BES --- UM
+  KSA -. "Workload Identity" .-> GSA
+  ARP -. "pip 설치" .-> DEP
