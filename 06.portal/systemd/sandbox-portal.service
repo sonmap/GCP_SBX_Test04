@@ -1,7 +1,9 @@
 [Unit]
 Description=Sandbox portal (web)
 After=network-online.target postgresql.service
-Wants=network-online.target
+Wants=network-online.target postgresql.service
+# After a VM restart PostgreSQL may still be starting: keep retrying instead of giving up.
+StartLimitIntervalSec=0
 
 [Service]
 User=@USER@
@@ -10,6 +12,7 @@ EnvironmentFile=@HERE@/.env
 # Listens on the VM's internal addresses only. Put TLS in front before real use.
 ExecStart=@HERE@/.venv/bin/gunicorn --bind 0.0.0.0:8088 --workers 2 --threads 4 --timeout 330 wsgi:app
 Restart=on-failure
+RestartSec=5
 
 [Install]
 WantedBy=multi-user.target
