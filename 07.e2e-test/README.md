@@ -554,8 +554,9 @@ export BUILD_ID="$(gcloud builds list --project="${SBX_GKE_PROJECT}" --region="$
   --impersonate-service-account="${TF_MANAGER}" --filter="tags=$(echo "${REQUEST_ID}" | tr '[:upper:]' '[:lower:]')" \
   --limit=1 --format='value(id)')"
 echo "REQUEST_ID=${REQUEST_ID} BUILD_ID=${BUILD_ID}"
+# 로그 읽기는 가장 없이 user01 로 함 (tf-manager 는 로그 보기 권한이 없음)
 gcloud builds log "${BUILD_ID}" --project="${SBX_GKE_PROJECT}" --region="${REGION}" --account="${ADMIN_ACCOUNT}" \
-  --impersonate-service-account="${TF_MANAGER}" | grep -n -i "error\|destroy\|prevent_destroy\|moved\|Plan:" | head -40
+  | grep -n -i "error\|destroy\|prevent_destroy\|moved\|Plan:" | head -40
 ```
 
 | 로그에 보이는 것 | 뜻 | 조치 |
@@ -704,6 +705,32 @@ curl -sk -o /dev/null -w "HTTP %{http_code}\n" --resolve sbx.sonmap.net:443:172.
 | `HEALTHY` |
 | `HTTP 200` 또는 `HTTP 302` |
 
+### T9 이 실패했을 때 (배포 단계별 오류)
+
+```bash
+# 실행 위치: infra-son01 | 대상: Infrastructure Manager (읽기 전용) | 실행 계정: user01@sonmap.net | 가장: tf-manager
+export SBX_GKE_PROJECT="gcp-sbx-gke01"
+export REGION="asia-northeast3"
+export ADMIN_ACCOUNT="user01@sonmap.net"
+export TF_MANAGER="tf-manager@gcp-sbx-gke01.iam.gserviceaccount.com"
+export TASK="task11"
+gcloud infra-manager deployments list --project="${SBX_GKE_PROJECT}" --location="${REGION}" \
+  --account="${ADMIN_ACCOUNT}" --impersonate-service-account="${TF_MANAGER}" \
+  --filter="name~sbxtest01-${TASK}-" --format="table(name.basename(),state,latestRevision.basename())"
+export FAILED_DEPLOYMENT="$(gcloud infra-manager deployments list --project="${SBX_GKE_PROJECT}" --location="${REGION}" \
+  --account="${ADMIN_ACCOUNT}" --impersonate-service-account="${TF_MANAGER}" \
+  --filter="name~sbxtest01-${TASK}- AND state=FAILED" --format="value(name.basename())" | head -n1)"
+echo "FAILED_DEPLOYMENT=${FAILED_DEPLOYMENT}"
+gcloud infra-manager deployments describe "${FAILED_DEPLOYMENT}" --project="${SBX_GKE_PROJECT}" --location="${REGION}" \
+  --account="${ADMIN_ACCOUNT}" --impersonate-service-account="${TF_MANAGER}" \
+  --format="yaml(state,stateDetail,errorCode,tfErrors,errorLogs)"
+gcloud infra-manager revisions describe "projects/${SBX_GKE_PROJECT}/locations/${REGION}/deployments/${FAILED_DEPLOYMENT}/revisions/r-0" \
+  --account="${ADMIN_ACCOUNT}" --impersonate-service-account="${TF_MANAGER}" \
+  --format="yaml(state,stateDetail,errorCode,tfErrors,errorLogs,logs)"
+```
+
+`tfErrors` 의 `errorDescription` 이 Terraform 오류 원문입니다. 이 출력을 남깁니다.
+
 ## T10. 신규 생성 (Pod 여러 개)
 
 Pod 2개짜리 과제 `task31` 을 만듭니다. 둘째 Pod 는 중지 상태(`running: false`)로 만들어집니다.
@@ -742,8 +769,9 @@ export BUILD_ID="$(gcloud builds list --project="${SBX_GKE_PROJECT}" --region="$
   --impersonate-service-account="${TF_MANAGER}" --filter="tags=$(echo "${REQUEST_ID}" | tr '[:upper:]' '[:lower:]')" \
   --limit=1 --format='value(id)')"
 echo "REQUEST_ID=${REQUEST_ID} BUILD_ID=${BUILD_ID}"
+# 로그 읽기는 가장 없이 user01 로 함 (tf-manager 는 로그 보기 권한이 없음)
 gcloud builds log "${BUILD_ID}" --project="${SBX_GKE_PROJECT}" --region="${REGION}" --account="${ADMIN_ACCOUNT}" \
-  --impersonate-service-account="${TF_MANAGER}" | grep -n -i "error\|destroy\|pods\|Plan:" | head -40
+  | grep -n -i "error\|destroy\|pods\|Plan:" | head -40
 ```
 
 ## T11. 일괄 중지 · 기동
