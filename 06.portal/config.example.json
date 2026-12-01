@@ -10,6 +10,7 @@
   "describe_service_account": "tf-manager@gcp-sbx-gke01.iam.gserviceaccount.com",
   "gcloud_account": "",
   "areas": ["general", "sa", "com"],
+  "member_domains": ["sonmap.net"],
   "host": "sbx.sonmap.net",
   "zones": ["asia-northeast3-a", "asia-northeast3-b", "asia-northeast3-c"],
   "hub_port": 8081,

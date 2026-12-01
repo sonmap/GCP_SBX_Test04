@@ -316,6 +316,28 @@ class PortalScreenTests(unittest.TestCase):
         page = self.client.get(response.headers['Location']).get_data(as_text=True)
         self.assertIn('workload.area must be one of', page)
 
+    def test_member_typo_is_caught_on_the_form(self):
+        self.login()
+        page = self.client.get('/tasks/new').get_data(as_text=True)
+        self.assertIn('자동으로 만들어지는 자원', page)
+        self.assertIn('pgrp-gcp-dev-{task}@sonmap.net', page)
+        self.assertIn('허용 도메인: sonmap.net', page)
+        response = self.post('/tasks/new', **{**NEW_FORM, 'members': 'user01@sonmap.net\nuser03@sonamp.net'})
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('허용되지 않은 도메인입니다', response.get_data(as_text=True))
+        self.assertIn('user03@sonamp.net', response.get_data(as_text=True))
+        self.assertEqual(self.backend.submitted, [])
+        self.assertEqual(self.db.requests(), [])
+
+    def test_member_check_rules(self):
+        self.assertEqual(documents.checked_members('a@sonmap.net, B@SONMAP.NET', ['sonmap.net']),
+                         ['a@sonmap.net', 'B@SONMAP.NET'])
+        for text, message in (('', '한 명 이상'), ('not-an-email', '형식'), ('a@sonamp.net', '도메인'),
+                              ('a@sonmap.net\nA@sonmap.net', '중복')):
+            with self.assertRaisesRegex(ValueError, message):
+                documents.checked_members(text, ['sonmap.net'])
+        self.assertEqual(documents.member_domains({'names': {'group_email': 'g-{task}@corp.example'}}), ['corp.example'])
+
     def test_image_build_and_status_refresh(self):
         self.login()
         self.assertIn('sbxtest01-jupyter-test', self.client.get('/images').get_data(as_text=True))

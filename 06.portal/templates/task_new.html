@@ -11,6 +11,40 @@
   </div>
   <label>과제원 이메일 <span class="muted">(줄바꿈 또는 쉼표로 구분)</span></label>
   <textarea name="members" required>{{ form.get('members', '') }}</textarea>
+  <p class="muted">허용 도메인: {{ member_domains | join(', ') }} · 과제원은 아래 그룹의 구성원으로 등록됨</p>
+
+  <h2>자동으로 만들어지는 자원 <span class="muted">(과제 ID · 종류로 이름이 정해짐 · 입력 불필요)</span></h2>
+  <div class="scroll">
+  <table id="planned">
+    <tr><th>자원</th><th>이름</th><th>내용</th></tr>
+    <tr><td>그룹 (Google Workspace)</td><td class="wrap" data-name="group_email"></td><td>새로 생성 · 과제원 전원을 구성원으로 등록 · 프로젝트 · 데이터 권한을 이 그룹에 부여</td></tr>
+    <tr><td>프로젝트</td><td class="wrap" data-name="project_id"></td><td>폴더 {{ portal.folder_id or '(설정 필요)' }} 아래 생성 · 결제 계정 연결</td></tr>
+    <tr><td>노트북 서비스 계정</td><td class="wrap" data-name="jupyter_gsa"></td><td>Pod 가 BigQuery · GCS 를 쓸 때의 계정 (Workload Identity)</td></tr>
+    <tr><td>BigQuery 데이터셋</td><td class="wrap" data-name="bigquery_dataset"></td><td>과제 프로젝트 안</td></tr>
+    <tr><td>GCS 버킷</td><td class="wrap" data-name="gcs_bucket"></td><td>과제 프로젝트 안</td></tr>
+    <tr><td>GKE Namespace</td><td class="wrap" data-name="namespace"></td><td>Pod · 디스크 · 권한 (GKE Pod 방식)</td></tr>
+    <tr><td>접속 주소</td><td class="wrap" data-name="url"></td><td>내부 ALB 경로 (GKE Pod 방식)</td></tr>
+  </table>
+  </div>
+  <script>
+  (function () {
+    var templates = {{ portal.names | tojson }};
+    var host = {{ portal.host | tojson }};
+    var form = document.currentScript.closest("form");
+    function refresh() {
+      var task = form.elements.task.value.trim() || "<과제ID>";
+      var area = form.elements.area.value;
+      document.querySelectorAll("#planned [data-name]").forEach(function (cell) {
+        var key = cell.dataset.name;
+        var template = key === "url" ? "https://" + host + templates.base_path : templates[key];
+        cell.textContent = (template || "").split("{task}").join(task).split("{area}").join(area);
+      });
+    }
+    form.elements.task.addEventListener("input", refresh);
+    form.elements.area.addEventListener("change", refresh);
+    refresh();
+  })();
+  </script>
 
   <h2>분석환경</h2>
   <div class="grid">

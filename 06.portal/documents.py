@@ -40,6 +40,39 @@ def split_lines(text: str) -> list[str]:
     return [item.strip() for item in re.split(r"[\n,]", text or "") if item.strip()]
 
 
+EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@([A-Za-z0-9.-]+\.[A-Za-z]{2,})")
+
+
+def member_domains(config: dict) -> list[str]:
+    """Domains the platform accepts for members (Provisioner MEMBER_EMAIL_DOMAINS).
+    Defaults to the domain of the group e-mail template."""
+    domains = config.get("member_domains") or [config["names"]["group_email"].rsplit("@", 1)[1]]
+    return [domain.lower() for domain in domains]
+
+
+def checked_members(text: str, domains: list[str] | None) -> list[str]:
+    """Members from the form, checked before anything is sent: a typo in a domain
+    is shown on the form instead of becoming a rejected request."""
+    members = split_lines(text)
+    if not members:
+        raise ValueError("과제원을 한 명 이상 입력하세요")
+    wrong = [item for item in members if not EMAIL_RE.fullmatch(item)]
+    if wrong:
+        raise ValueError(f"이메일 형식이 아닙니다: {', '.join(wrong)}")
+    if domains:
+        outside = [item for item in members if item.rsplit("@", 1)[1].lower() not in domains]
+        if outside:
+            raise ValueError(f"허용되지 않은 도메인입니다 ({', '.join(domains)} 만 가능): {', '.join(outside)}")
+    if len(set(item.lower() for item in members)) != len(members):
+        raise ValueError("과제원 이메일이 중복되었습니다")
+    return members
+
+
+def planned_names(config: dict, task: str, area: str) -> dict:
+    """Names the platform will create for a new task (shown on the form)."""
+    return {key: value.format(task=task, area=area) for key, value in config["names"].items()}
+
+
 def schedule_from_form(form: dict) -> dict:
     schedule = {}
     for field in ("start", "stop"):
@@ -77,10 +110,8 @@ def new_task_document(config: dict, form: dict, requested_by: str, source: dict)
         raise ValueError("과제 ID 는 영문 소문자로 시작하는 3~20자(소문자·숫자·-)여야 합니다")
     if area not in config["areas"]:
         raise ValueError(f"과제 종류는 {config['areas']} 중 하나여야 합니다")
-    members = split_lines(form.get("members", ""))
-    if not members:
-        raise ValueError("과제원을 한 명 이상 입력하세요")
-    names = {key: value.format(task=task, area=area) for key, value in config["names"].items()}
+    members = checked_members(form.get("members", ""), member_domains(config))
+    names = planned_names(config, task, area)
     zone = form["zone"]
     document = envelope("CREATE", task, requested_by)
     document.update({
@@ -156,7 +187,7 @@ def update_document(current: dict, changed: dict, requested_by: str, latest_sour
     return document
 
 
-def apply_task_form(current: dict, form: dict) -> dict:
+def apply_task_form(current: dict, form: dict, domains: list[str] | None = None) -> dict:
     """The edit form of a single-Pod task: size, image, packages, schedule, members, running."""
     document = copy.deepcopy(current)
     workload = document["workload"]
@@ -166,10 +197,7 @@ def apply_task_form(current: dict, form: dict) -> dict:
     if schedule:
         workload["schedule"] = schedule
     if form.get("members") is not None and document["identity"].get("manage_group"):
-        members = split_lines(form["members"])
-        if not members:
-            raise ValueError("과제원을 한 명 이상 입력하세요")
-        document["identity"]["members"] = members
+        document["identity"]["members"] = checked_members(form["members"], domains)
     if form.get("disk_gb"):
         workload["storage"]["size_gb"] = int(form["disk_gb"])
     if "containers" in workload and workload.get("compute", "gke") == "gke":

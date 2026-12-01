@@ -154,9 +154,11 @@ def create_app(config: dict | None = None, database: Database | None = None, pro
                 payload = documents.new_task_document(config, request.form, user["email"], backend.latest_release())
             except (ValueError, KeyError, ProvisionerError) as error:
                 flash(str(error), "error")
-                return render_template("task_new.html", form=request.form, images=images_or_empty())
+                return render_template("task_new.html", form=request.form, images=images_or_empty(),
+                                       member_domains=documents.member_domains(config))
             return submit(payload, user, "과제 생성")
-        return render_template("task_new.html", form={}, images=images_or_empty())
+        return render_template("task_new.html", form={}, images=images_or_empty(),
+                               member_domains=documents.member_domains(config))
 
     def images_or_empty() -> list[dict]:
         try:
@@ -200,7 +202,7 @@ def create_app(config: dict | None = None, database: Database | None = None, pro
                 if changed.get("task", {}).get("name") != task:
                     raise ValueError("task.name 은 바꿀 수 없습니다")
             else:
-                changed = documents.apply_task_form(current, request.form)
+                changed = documents.apply_task_form(current, request.form, documents.member_domains(config))
             payload = documents.update_document(current, changed, user["email"], backend.latest_release())
         except (ValueError, KeyError, ProvisionerError) as error:
             flash(str(error), "error")
