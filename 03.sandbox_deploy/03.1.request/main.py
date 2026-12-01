@@ -1295,7 +1295,9 @@ def start_image_build(payload: dict):
     build = cloudbuild_v1.Build({
         "steps": [{
             "id": "build-image", "name": "gcr.io/cloud-builders/docker", "entrypoint": "bash",
-            "args": ["-c", "\n".join(commands)],
+            # Cloud Build reads $NAME / ${NAME} in args and env as substitutions and
+            # rejects unknown ones (INVALID_ARGUMENT). $$ hands a literal $ to bash.
+            "args": ["-c", "\n".join(commands).replace("$", "$$")],
             "env": [f"BASE_IMAGE={image['base']}", f"TARGET_IMAGE={target}",
                     f"PIP_INDEX_URL={image.get('index_url', '')}"],
         }],
@@ -1564,9 +1566,11 @@ def provision():
         operation, duplicate = start_build_once(payload, request_uri, bundle_prefix)
     except (KeyError, TypeError, ValueError) as error:
         return jsonify(error=str(error), request_id=request_id), 400
-    except Exception:
+    except Exception as error:
         app.logger.exception("provisioning request failed")
-        return jsonify(error="internal provisioning error", request_id=request_id), 500
+        # The cause goes back to the caller so a failure can be read without the logs.
+        return jsonify(error="internal provisioning error", request_id=request_id,
+                       detail=f"{type(error).__name__}: {error}"[:1000]), 500
     return jsonify(
         request_id=request_id, status="ACCEPTED", bundle_prefix=bundle_prefix,
         operation=operation, duplicate=duplicate, bundle_count=len(manifest["bundles"]),

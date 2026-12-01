@@ -485,6 +485,9 @@ class ImageBuildTests(unittest.TestCase):
         self.assertEqual(build['images'], [f'{REGISTRY}/sbx-user-jupyter-ml:v1'])
         self.assertEqual(build['options']['pool']['name'], ENV['WORKER_POOL'])
         self.assertIn('image-build', build['tags'])
+        # Every $ reaches Cloud Build escaped, or it is read as a substitution.
+        self.assertNotRegex(script.replace('$$', ''), r'\$')
+        self.assertIn('$${BASE_IMAGE}', script)
 
     def test_rejections(self):
         with self.assertRaisesRegex(ValueError, 'registry is not allowed'):
