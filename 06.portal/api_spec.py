@@ -322,3 +322,83 @@ def write_guide_file(path: Path = GUIDE_FILE) -> Path:
 
 if __name__ == "__main__":
     print(write_guide_file(Path(sys.argv[1]) if len(sys.argv) > 1 else GUIDE_FILE))
+
+
+# ------------------------------------------------------------------ data structure
+# Where each piece of state lives. The platform keeps no SQL database: its state is
+# objects in two GCS buckets. The portal keeps its own database (here the reference
+# portal's PostgreSQL tables); the platform never reads it.
+DATA_STORES = [
+    # (owner, location, written by, read by, contents)
+    ("포탈 → 플랫폼", "gs://<요청 버킷>/approved/<request_id>/request.json", "포탈 (① 업로드)", "Provisioner",
+     "승인된 요청 JSON 원본. 덮어쓰기 금지. 플랫폼에 전달하는 유일한 입력"),
+    ("플랫폼", "gs://<번들 버킷>/tasks/<task>/applied-request.json", "Provisioner · 배포 빌드", "GET /tasks · /tasks/{task}",
+     "과제 문서의 현재 상태 (과제당 1개). 성공한 CREATE · UPDATE · 바로 적용 결과로 갱신. 과제 정보의 기준"),
+    ("플랫폼", "gs://<번들 버킷>/requests/<request_id>/<release | direct | scale | image>/", "Provisioner · 배포 빌드",
+     "GET /requests/{id}", "요청별 처리 기록: approved-request.json · dispatch.json (접수) · result.json (바로 적용 결과) · "
+     "postdeploy.json (pip 결과) · 배포 묶음 · manifest.json"),
+    ("플랫폼", "gs://<번들 버킷>/platform-releases/<release_id>/release.json", "릴리스 게시 (운영자)", "Provisioner",
+     "플랫폼 코드 버전. 요청의 source 를 비우면 최신 릴리스로 채움"),
+    ("플랫폼", "Infrastructure Manager 배포 · Cloud Build 이력", "배포 빌드", "GET /requests/{id} 의 stages · build",
+     "단계별 Terraform 상태, 빌드 로그"),
+    ("포탈", "포탈 DB (아래 표)", "포탈", "포탈 화면 · 예약 실행기",
+     "계정 · 권한, 요청 이력, 과제 목록 사본, 예약 실행 기록. 플랫폼은 읽지 않음"),
+]
+
+DB_TABLES = [
+    {"name": "users", "title": "포탈 계정",
+     "description": "포탈 로그인 계정과 권한. 실제 포탈은 사내 SSO · 권한 체계로 대체.",
+     "columns": [("email", "TEXT", "PK", "로그인 ID (이메일)"),
+                 ("password_hash", "TEXT", "", "비밀번호 해시 (werkzeug). 평문 저장 안 함"),
+                 ("role", "TEXT", "", "admin = 운영자 (전체 과제 · 과제 신청 · 일괄 · API 실행해 보기), member = 과제원 (자기 과제만)"),
+                 ("created_at", "TEXT", "", "생성 시각 (UTC, ISO 8601)")]},
+    {"name": "tasks", "title": "과제 목록 사본",
+     "description": "GET /tasks 와 /tasks/{task} 결과의 사본. 화면 표시 · 권한 확인용. 기준은 플랫폼의 과제 문서이며 "
+                    "목록 새로 읽기 · 요청 완료 때마다 통째로 다시 채움 (DELETE 후 INSERT).",
+     "columns": [("task", "TEXT", "PK", "과제 이름 (task.name)"),
+                 ("area", "TEXT", "", "구역 general · sa · com"),
+                 ("display_name", "TEXT", "", "과제 표시 이름"),
+                 ("compute", "TEXT", "", "gke · vm"),
+                 ("running", "INTEGER", "", "1 = 실행 중, 0 = 종료"),
+                 ("members", "TEXT (JSON 배열)", "", "과제원 이메일 목록 (document.identity.members). member 계정이 볼 수 있는 과제 판단"),
+                 ("summary", "TEXT (JSON)", "", "GET /tasks 의 과제 요약 1건 전체 (urls · schedule · pods · document_version 등)"),
+                 ("synced_at", "TEXT", "", "마지막 동기화 시각 (UTC)")]},
+    {"name": "requests", "title": "요청 이력",
+     "description": "포탈이 보낸 모든 요청과 마지막 결과. 진행 중인 요청은 화면을 열 때 GET /requests/{id} 로 갱신.",
+     "columns": [("request_id", "TEXT", "PK", "요청번호 (JSON 의 request_id)"),
+                 ("action", "TEXT", "", "CREATE · UPDATE · SCALE · BUILD_IMAGE"),
+                 ("task", "TEXT", "→ tasks.task", "대상 과제. BUILD_IMAGE 는 이미지 이름, SCALE 은 빈 값"),
+                 ("requested_by", "TEXT", "→ users.email", "요청한 계정. 예약 실행기는 scheduler@portal.local"),
+                 ("status", "TEXT", "", "ACCEPTED · QUEUED · RUNNING · SUCCEEDED · FAILED · PARTIAL, 그리고 포탈 전용 REJECTED (② 가 400 등으로 거절)"),
+                 ("note", "TEXT", "", "화면 표시용 메모 (예: 자원 변경, 예약 종료)"),
+                 ("payload", "TEXT (JSON)", "", "업로드한 요청 JSON 원본"),
+                 ("result", "TEXT (JSON)", "", "② 응답 또는 마지막 GET /requests/{id} 응답"),
+                 ("created_at", "TEXT", "", "요청 시각 (UTC)"),
+                 ("updated_at", "TEXT", "", "마지막 상태 갱신 시각 (UTC)")]},
+    {"name": "schedule_runs", "title": "예약 실행 기록",
+     "description": "예약 실행기(5분 타이머)가 같은 날 같은 일을 두 번 하지 않도록 남기는 기록. "
+                    "저녁 자동 종료 뒤 과제원이 다시 켜면 그날은 다시 끄지 않음.",
+     "columns": [("task", "TEXT", "PK", "과제 이름"),
+                 ("day", "TEXT", "PK", "과제 시간대 기준 날짜 (YYYY-MM-DD)"),
+                 ("kind", "TEXT", "PK", "start · stop"),
+                 ("request_id", "TEXT", "→ requests.request_id", "그때 보낸 SCALE 요청번호")]},
+]
+
+# What a production portal usually adds on top of the reference tables.
+DB_RECOMMENDATIONS = [
+    ("승인", "approvals", "신청 · 결재 단계 (신청자, 결재자, 상태, 결재 시각). 승인 후 요청 JSON 의 approval 블록을 채움"),
+    ("과제원 변경 이력", "requests.payload", "과제원 추가 · 삭제도 UPDATE 요청이므로 별도 테이블 없이 요청 이력으로 추적 가능"),
+    ("문서 버전", "tasks.summary.document_version", "UPDATE 보낼 때 이 값 + 1. 400 (document_version …) 이면 다시 읽고 재작성"),
+    ("이력 보관", "requests", "요청 JSON · 결과는 감사 자료. 삭제하지 않고 기간 보관 정책 적용"),
+]
+
+
+def db_columns_in_schema(schema_sql: str) -> dict[str, list[str]]:
+    """Column names per table from CREATE TABLE statements (for the consistency test)."""
+    import re
+
+    tables = {}
+    for name, body in re.findall(r"CREATE TABLE IF NOT EXISTS (\w+) \((.*?)\);", schema_sql, re.S):
+        tables[name] = [line.split()[0] for line in body.strip().splitlines()
+                        if line.strip() and not line.strip().startswith("PRIMARY KEY")]
+    return tables

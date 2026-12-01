@@ -5,6 +5,8 @@
   .api-layout > div { min-width:0; }
   .api-layout td, .api-layout th { white-space:normal; word-break:break-word; }
   .api-layout td.path, .api-layout td.code, .api-layout td.nw, .api-layout th { white-space:nowrap; word-break:normal; }
+  .api-layout td.loc { font-family:Consolas,monospace; font-size:12.5px; white-space:normal; word-break:break-all; width:30%; }
+  .api-layout td.desc-col { width:34%; }
   .api-layout pre { white-space:pre-wrap; word-break:break-all; }
   .api-nav { position:sticky; top:12px; background:#fff; border:1px solid var(--line); border-radius:8px; padding:12px; font-size:14px; }
   .api-nav a { display:block; padding:3px 0; color:var(--ink); text-decoration:none; }
@@ -46,6 +48,8 @@
   {% for s in schemas %}<a href="#schema-{{ s.name }}">{{ s.title }}</a>{% endfor %}
   <div class="group">기타</div>
   <a href="#status">상태 값</a>
+  <a href="#data">데이터 구조</a>
+  <a href="#db">포탈 DB 테이블</a>
 </nav>
 
 <div>
@@ -184,6 +188,49 @@ bucket.blob(f"approved/{request_id}/request.json").upload_from_string(
     <tr><td>이미지 생성</td><td>4 ~ 15분</td></tr>
     <tr><td>신규 생성</td><td>20 ~ 30분</td></tr>
   </table>
+</section>
+<section class="card" id="data">
+  <h2>데이터 구조 · 상태는 어디에 있나</h2>
+  <p>플랫폼은 SQL DB 를 쓰지 않음. 플랫폼 상태는 GCS 두 버킷의 파일이며 API 로만 읽음.
+     포탈 DB 는 포탈이 화면 · 이력용으로 따로 가짐. <b>과제 정보의 기준은 플랫폼의 과제 문서</b>이고 포탈 DB 의 과제 목록은 사본.</p>
+  <div class="flow">
+    <div><b>포탈 DB</b><br>users · tasks(사본) · requests · schedule_runs<br><span class="muted">포탈만 읽고 씀</span></div>
+    <div><b>요청 버킷</b> (GCS)<br>approved/&lt;request_id&gt;/request.json<br><span class="muted">포탈이 씀 → 플랫폼이 읽음</span></div>
+    <div><b>번들 버킷</b> (GCS)<br>tasks/&lt;task&gt;/applied-request.json · requests/&lt;id&gt;/…<br><span class="muted">플랫폼만 씀 → API 로 조회</span></div>
+  </div>
+  <div class="scroll" style="margin-top:12px">
+  <table>
+    <tr><th>관리 주체</th><th>위치</th><th>쓰는 쪽</th><th>읽는 쪽</th><th>내용</th></tr>
+    {% for owner, location, writer, reader, contents in data_stores %}
+    <tr><td class="nw">{{ owner }}</td><td class="loc">{{ location }}</td><td>{{ writer }}</td><td>{{ reader }}</td><td class="desc-col">{{ contents }}</td></tr>
+    {% endfor %}
+  </table>
+  </div>
+</section>
+
+<section class="card" id="db">
+  <h2>포탈 DB 테이블 (참조 포탈 · PostgreSQL)</h2>
+  <p class="muted">시험 포탈(06.portal) 의 구조. 실제 포탈은 사내 체계에 맞게 따로 설계하며, 플랫폼 연동에 꼭 필요한 것은 요청 이력(request_id · payload · status · result) 과 과제원 매핑뿐임.
+     접속: infra-son01 · <code>DATABASE_URL</code> (06.portal/.env)</p>
+  <table><tr><th>관계</th><th>의미</th></tr>
+    <tr><td class="path">requests.requested_by → users.email</td><td>누가 요청했나</td></tr>
+    <tr><td class="path">requests.task → tasks.task</td><td>어느 과제의 요청인가 (과제 상세 화면의 요청 이력)</td></tr>
+    <tr><td class="path">schedule_runs.request_id → requests.request_id</td><td>예약 실행이 보낸 SCALE 요청</td></tr>
+    <tr><td class="path">tasks.members ∋ users.email</td><td>member 계정이 볼 수 있는 과제</td></tr>
+  </table>
+  <p class="muted">외래 키 제약은 걸지 않음 (tasks 는 동기화 때마다 다시 채우는 사본이라 지워졌다 생김).</p>
+  {% for t in db_tables %}
+  <h3>{{ t.name }} <span class="muted">· {{ t.title }}</span></h3>
+  <p>{{ t.description }}</p>
+  <table><tr><th>컬럼</th><th>형식</th><th>키</th><th>설명</th></tr>
+  {% for name, kind, key, text in t.columns %}<tr><td class="path">{{ name }}</td><td class="nw">{{ kind }}</td><td class="nw">{{ key }}</td><td>{{ text }}</td></tr>{% endfor %}
+  </table>
+  {% endfor %}
+  <h3>실제 포탈에서 고려할 점</h3>
+  <table><tr><th>항목</th><th>위치</th><th>내용</th></tr>
+  {% for item, where, text in db_recommendations %}<tr><td class="nw">{{ item }}</td><td class="path">{{ where }}</td><td>{{ text }}</td></tr>{% endfor %}
+  </table>
+  <details><summary>테이블 생성 SQL</summary><pre>{{ db_schema_sql }}</pre></details>
 </section>
 </div>
 </div>

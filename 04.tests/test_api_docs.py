@@ -52,6 +52,13 @@ class SpecTests(unittest.TestCase):
         self.assertIn('billing_account 필수', rows['project']['description'])
 
 
+class DataStructureTests(unittest.TestCase):
+    def test_documented_tables_match_the_database(self):
+        import db
+        documented = {table['name']: [column[0] for column in table['columns']] for table in api_spec.DB_TABLES}
+        self.assertEqual(documented, api_spec.db_columns_in_schema(db.SCHEMA))
+
+
 class PageTests(unittest.TestCase):
     def setUp(self):
         self.folder = tempfile.TemporaryDirectory()
@@ -78,7 +85,8 @@ class PageTests(unittest.TestCase):
         self.login('dev@sonmap.net', 'dev-password')
         page = self.client.get('/api-docs').get_data(as_text=True)
         for text in ('POST', '/provision', '/requests/{request_id}', '/tasks/{task}/resources', '/images',
-                     'workload.containers[].image', 'ifGenerationMatch=0', 'BUILD_IMAGE'):
+                     'workload.containers[].image', 'ifGenerationMatch=0', 'BUILD_IMAGE',
+                     'schedule_runs', 'applied-request.json', 'CREATE TABLE IF NOT EXISTS requests'):
             self.assertIn(text, page)
         self.assertNotIn('GET 실행', page)  # members read, only operators run calls
 

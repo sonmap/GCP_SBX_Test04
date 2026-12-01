@@ -17,7 +17,7 @@ from werkzeug.security import check_password_hash
 
 import api_spec
 import documents
-from db import FINAL_STATUSES, Database
+from db import FINAL_STATUSES, SCHEMA as DB_SCHEMA_SQL, Database
 from provisioner import Provisioner, ProvisionerError
 
 HERE = Path(__file__).parent
@@ -305,7 +305,9 @@ def create_app(config: dict | None = None, database: Database | None = None, pro
         return render_template(
             "api_docs.html", operations=api_spec.operations_for_page(), schemas=api_spec.schema_sections(),
             statuses=api_spec.STATUS_VALUES, request_bucket=config.get("request_bucket", "<요청 버킷>"),
-            server_url=provisioner_url(), caller=config.get("caller_service_account", "<호출 서비스 계정>"))
+            server_url=provisioner_url(), caller=config.get("caller_service_account", "<호출 서비스 계정>"),
+            data_stores=api_spec.DATA_STORES, db_tables=api_spec.DB_TABLES,
+            db_recommendations=api_spec.DB_RECOMMENDATIONS, db_schema_sql=DB_SCHEMA_SQL.strip())
 
     @app.get("/api-docs/openapi.json")
     @login_required

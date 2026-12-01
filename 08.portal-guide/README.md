@@ -529,3 +529,101 @@ try:
 except SandboxError as error:
     print("거절 또는 오류:", error)
 ```
+
+---
+
+## 9. 데이터 구조
+
+플랫폼은 SQL DB 를 쓰지 않음. 플랫폼 상태는 GCS 두 버킷의 파일이며 API 로만 읽음.
+과제 정보의 기준은 플랫폼의 과제 문서(`tasks/<task>/applied-request.json`)이고, 포탈 DB 의 과제 목록은 사본임.
+시험 포탈 `/api-docs` 화면의 "데이터 구조" · "포탈 DB 테이블" 과 같은 내용임.
+
+```mermaid
+flowchart TB
+  subgraph PORTAL["포탈 영역 · 포탈 담당"]
+    direction LR
+    UI["포탈 화면 · 예약 실행기"] -- "결과 저장 · 과제 사본 갱신" --> PDB[("포탈 DB · PostgreSQL<br/>users · tasks 사본<br/>requests · schedule_runs")]
+  end
+  subgraph BOUNDARY["연동 지점 · 포탈이 쓰고 플랫폼이 읽음"]
+    REQ["요청 버킷 · GCS<br/>approved/&lt;request_id&gt;/request.json"]
+    API["Provisioner API · Cloud Run<br/>POST /provision · GET /requests · /tasks · /images"]
+  end
+  subgraph PLATFORM["플랫폼 영역 · 플랫폼 담당 · SQL DB 없음"]
+    direction LR
+    CB["Cloud Build · Infra Manager<br/>프로젝트 · GKE · ALB 생성"]
+    subgraph BUNDLE["번들 버킷 · GCS · 플랫폼 상태"]
+      DOC["tasks/&lt;task&gt;/applied-request.json<br/>과제 문서 · 기준"]
+      HIS["requests/&lt;id&gt;/…<br/>요청별 처리 기록"]
+    end
+  end
+  UI -- "① 업로드" --> REQ
+  UI -- "② 처리 요청 · ③ 조회" --> API
+  API -- "응답 JSON" --> UI
+  REQ -- "읽기" --> API
+  API -- "배포" --> CB
+  API -- "바로 적용 · 기록" --> BUNDLE
+  CB -- "완료 후 갱신" --> BUNDLE
+  BUNDLE -- "조회 응답의 근거" --> API
+```
+
+| 위치 | 쓰는 쪽 | 읽는 쪽 | 내용 |
+|---|---|---|---|
+| `gs://<요청 버킷>/approved/<request_id>/request.json` | 포탈 | Provisioner | 승인된 요청 JSON 원본. 덮어쓰기 금지 |
+| `gs://<번들 버킷>/tasks/<task>/applied-request.json` | 플랫폼 | `GET /tasks` · `/tasks/{task}` | 과제 문서 현재 상태. 과제 정보의 기준 |
+| `gs://<번들 버킷>/requests/<request_id>/…` | 플랫폼 | `GET /requests/{id}` | 요청별 처리 기록 (접수 · 결과 · pip 결과) |
+| 포탈 DB | 포탈 | 포탈 | 계정 · 요청 이력 · 과제 사본 · 예약 실행 기록. 플랫폼은 읽지 않음 |
+
+### 9-1. 참조 포탈 DB (06.portal · PostgreSQL)
+
+실제 포탈은 사내 체계에 맞게 따로 설계함. 플랫폼 연동에 꼭 필요한 것은 요청 이력(`request_id` · `payload` · `status` · `result`)과 과제원 매핑뿐임.
+
+```mermaid
+erDiagram
+    users {
+        TEXT email PK "로그인 ID"
+        TEXT password_hash "비밀번호 해시"
+        TEXT role "admin 또는 member"
+        TEXT created_at "생성 시각"
+    }
+    tasks {
+        TEXT task PK "과제 이름"
+        TEXT area "general sa com"
+        TEXT display_name "표시 이름"
+        TEXT compute "gke 또는 vm"
+        INTEGER running "1 실행 0 종료"
+        TEXT members "과제원 JSON 배열"
+        TEXT summary "GET tasks 요약 JSON"
+        TEXT synced_at "동기화 시각"
+    }
+    requests {
+        TEXT request_id PK "요청번호"
+        TEXT action "CREATE UPDATE SCALE BUILD_IMAGE"
+        TEXT task FK "대상 과제"
+        TEXT requested_by FK "요청 계정"
+        TEXT status "진행 상태"
+        TEXT note "화면 메모"
+        TEXT payload "요청 JSON 원본"
+        TEXT result "마지막 응답 JSON"
+        TEXT created_at "요청 시각"
+        TEXT updated_at "갱신 시각"
+    }
+    schedule_runs {
+        TEXT task PK "과제 이름"
+        TEXT day PK "날짜"
+        TEXT kind PK "start 또는 stop"
+        TEXT request_id FK "보낸 SCALE 요청"
+    }
+    users ||--o{ requests : "요청함"
+    tasks ||--o{ requests : "대상"
+    requests ||--o{ schedule_runs : "예약 실행"
+    users }o--o{ tasks : "members 로 소속"
+```
+
+| 테이블 | 용도 |
+|---|---|
+| `users` | 포탈 계정 · 권한 (admin 운영자, member 과제원). 실제 포탈은 사내 SSO 로 대체 |
+| `tasks` | `GET /tasks` 결과 사본. 동기화 때마다 통째로 다시 채움 |
+| `requests` | 보낸 요청과 마지막 결과. 진행 중이면 `GET /requests/{id}` 로 갱신. `REJECTED` 는 포탈 전용 (② 가 400) |
+| `schedule_runs` | 예약 실행기가 같은 날 같은 시작 · 종료를 두 번 하지 않도록 남기는 기록 |
+
+컬럼별 설명은 시험 포탈 `/api-docs#db` 화면 참고. 외래 키 제약은 걸지 않음 (`tasks` 는 다시 채우는 사본).
