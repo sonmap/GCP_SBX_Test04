@@ -93,7 +93,7 @@ export COMMIT_SHA="$(git rev-parse HEAD)"
 export RELEASE_ID="git-$(git rev-parse --short=12 HEAD)"
 echo "RELEASE_ID=${RELEASE_ID}"
 gcloud builds submit . --project="${SBX_GKE_PROJECT}" --region="${REGION}" --account="${ADMIN_ACCOUNT}" --impersonate-service-account="${TF_MANAGER}" --service-account="projects/${SBX_GKE_PROJECT}/serviceAccounts/${TF_MANAGER}" --gcs-source-staging-dir="gs://${BUILD_STAGING_BUCKET}/source" --config=03.sandbox_deploy/03.3.gke/cloudbuild/platform-release.yaml --substitutions="_RELEASE_ID=${RELEASE_ID},_COMMIT_SHA=${COMMIT_SHA}"
-./03.sandbox_deploy/provisioner-get.sh /healthz
+./03.sandbox_deploy/provisioner-get.sh /health
 ```
 
 ```bash
@@ -245,7 +245,7 @@ kubectl get pods -A | grep sbx- || echo "실행 중인 과제 Pod 없음"
 
 | 명령 (풀텍스트) | 내용 |
 |---|---|
-| `./03.sandbox_deploy/provisioner-get.sh /healthz` | Cloud Run 기동 확인 |
+| `./03.sandbox_deploy/provisioner-get.sh /health` | Cloud Run 기동 확인 |
 | `./03.sandbox_deploy/provisioner-get.sh /tasks` | 과제 목록 · 실행 여부 · 규격 · 일정 · 접속 주소 |
 | `./03.sandbox_deploy/provisioner-get.sh /tasks/task01` | task01 의 현재 문서 전체 |
 | `./03.sandbox_deploy/provisioner-get.sh /tasks/task01/resources` | task01 의 실행 중인 Pod 와 요청 자원 |
@@ -401,7 +401,7 @@ export TF_MANAGER="tf-manager@gcp-sbx-gke01.iam.gserviceaccount.com"
 gcloud run services describe run-sbxtest01-provisioner --project="${SBX_GKE_PROJECT}" --region="${REGION}" \
   --account="${ADMIN_ACCOUNT}" --impersonate-service-account="${TF_MANAGER}" \
   --format="value(spec.template.spec.containers[0].image)"
-./03.sandbox_deploy/provisioner-get.sh /healthz
+./03.sandbox_deploy/provisioner-get.sh /health
 ```
 
 | 정상 출력 | 실패 시 |
@@ -624,7 +624,7 @@ gcloud builds submit . --project="${SBX_GKE_PROJECT}" --region="${REGION}" --acc
   --gcs-source-staging-dir="gs://${BUILD_STAGING_BUCKET}/source" \
   --config=03.sandbox_deploy/03.3.gke/cloudbuild/platform-release.yaml \
   --substitutions="_RELEASE_ID=${RELEASE_ID},_COMMIT_SHA=${COMMIT_SHA}"
-./03.sandbox_deploy/provisioner-get.sh /healthz
+./03.sandbox_deploy/provisioner-get.sh /health
 ```
 
 ### T8-3. 패키지 적용
@@ -667,7 +667,7 @@ kubectl -n sbx-general-task01 get pod -l '!sandbox/pod' -o jsonpath='{.items[0].
 
 | 설치 기록의 오류 | 원인 | 조치 |
 |---|---|---|
-| `Connection to pypi.org timed out` | 새 릴리스가 반영되지 않아 아직 pypi.org 로 접속 | T8-2 다시, `/healthz` 확인 |
+| `Connection to pypi.org timed out` | 새 릴리스가 반영되지 않아 아직 pypi.org 로 접속 | T8-2 다시, `/health` 확인 |
 | `401` · `403` (`python.pkg.dev`) | 과제 서비스 계정에 저장소 읽기 권한이 없음 | 빌드 로그에서 `google_artifact_registry_repository_iam_member` 오류 확인. T8-1 의 tf-manager 권한 |
 | `404` · `No matching distribution` (`python.pkg.dev`) | 저장소 이름 · 위치가 다름, 또는 패키지 이름 오타 | `PIP_REPOSITORY` 와 T8-1 의 저장소 비교 |
 | `metadata.google.internal` 관련 오류 | 토큰을 받지 못함 (Workload Identity) | `kubectl -n sbx-general-task01 get sa ksa-jupyter-task01 -o yaml` 의 annotation 확인 |

@@ -6,7 +6,7 @@ Cloud Run(Provisioner)이 승인된 요청 JSON 을 받아 검증하고 Cloud Bu
 |---|---|
 | `POST /provision` | 접수. 본문 `{"request_id": "…"}` (JSON 은 요청 버킷 `approved/<요청번호>/request.json` 에 먼저 업로드) |
 | `GET /requests/<요청번호>` | 결과 조회: 상태 · 단계 · 접속 주소 · 실패 위치 |
-| `GET /healthz` | 동작 확인 |
+| `GET /health` | 동작 확인 (Cloud Run 은 `/healthz` 를 막으므로 `/health` 사용) |
 
 요청 · 응답 형식은 [포탈 연동 규격](../README.md#포탈-연동-규격)에 있습니다.
 

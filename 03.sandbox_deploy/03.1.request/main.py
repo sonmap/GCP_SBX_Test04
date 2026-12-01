@@ -1444,6 +1444,10 @@ def task_resources(document: dict) -> dict:
     }
 
 
+# Cloud Run reserves some paths ending in "z" (/healthz answers with Google's own
+# 404 before reaching the service), so the check is /health. /healthz is kept for
+# local runs only.
+@app.get("/health")
 @app.get("/healthz")
 def healthz():
     return {"status": "ok"}

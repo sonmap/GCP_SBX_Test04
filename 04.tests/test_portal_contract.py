@@ -180,6 +180,15 @@ class ReferenceClientTests(unittest.TestCase):
 
 
 
+class HealthTests(unittest.TestCase):
+    def test_health_path_does_not_end_in_z(self):
+        # Cloud Run answers some paths ending in "z" itself (Google 404).
+        client = p.app.test_client()
+        self.assertEqual(client.get('/health').get_json(), {'status': 'ok'})
+        text = (ROOT / '07.e2e-test/README.md').read_text(encoding='utf-8')
+        self.assertNotIn('provisioner-get.sh /healthz', text)
+
+
 class GuideExampleTests(unittest.TestCase):
     def test_json_examples_in_the_guide_follow_the_schema(self):
         import re as _re

@@ -2505,7 +2505,7 @@ flowchart LR
 |---|---|---|
 | `POST /provision` | 요청 접수. 본문은 `{"request_id": "…"}` 하나면 됩니다 (`approved_json_uri` · `generation` · `sha256` 은 선택) | `202 ACCEPTED` (즉시) · `400` 검증 오류 |
 | `GET /requests/<요청번호>` | 결과 조회. 포탈이 주기적으로 호출 | `QUEUED` · `RUNNING` · `SUCCEEDED` · `FAILED` + 단계 상태 · 접속 주소 · 실패 위치 |
-| `GET /healthz` | 동작 확인 | `{"status":"ok"}` |
+| `GET /health` | 동작 확인 (Cloud Run 이 `/healthz` 경로를 막으므로 `/health`) | `{"status":"ok"}` |
 
 | Provisioner 가 하는 일 | 내용 |
 |---|---|
@@ -2572,7 +2572,7 @@ gcloud run services add-iam-policy-binding run-sbxtest01-provisioner --project="
 
 ### 3-22. Provisioner 배포 확인 · 직접 호출
 
-Cloud Run 주소를 확인하고, 포탈 역할 계정의 ID 토큰으로 `/healthz` 를 호출합니다.
+Cloud Run 주소를 확인하고, 포탈 역할 계정의 ID 토큰으로 `/health` 를 호출합니다. (`/healthz` 는 Cloud Run 이 예약한 경로라 Google 의 404 가 나옴)
 
 ```bash
 # 실행 위치: infra-son01 | 대상: gcp-sbx-gke01 | 실행 계정: user01@sonmap.net | 가장: tf-manager · sbx-manager
@@ -2584,7 +2584,7 @@ export SBX_MANAGER="sbx-manager@gcp-sbx-gke01.iam.gserviceaccount.com"
 export PROVISIONER_URL="$(gcloud run services describe run-sbxtest01-provisioner --project="${SBX_GKE_PROJECT}" --region="${REGION}" --account="${ADMIN_ACCOUNT}" --impersonate-service-account="${TF_MANAGER}" --format='value(status.url)')"
 echo "PROVISIONER_URL=${PROVISIONER_URL}"
 export ID_TOKEN="$(gcloud auth print-identity-token --account="${ADMIN_ACCOUNT}" --impersonate-service-account="${SBX_MANAGER}" --audiences="${PROVISIONER_URL}")"
-curl -sS "${PROVISIONER_URL}/healthz" -H "Authorization: Bearer ${ID_TOKEN}" -w '\nHTTP %{http_code}\n'
+curl -sS "${PROVISIONER_URL}/health" -H "Authorization: Bearer ${ID_TOKEN}" -w '\nHTTP %{http_code}\n'
 ```
 
 | 결과 | 의미 |
