@@ -1,0 +1,519 @@
+# 포탈 연동 개발 가이드
+
+포탈 담당자가 Sandbox 플랫폼과 연동하는 부분을 개발하기 위한 문서임.
+플랫폼은 **요청 JSON 을 받아 인프라를 만들고, 결과와 상태를 돌려주는 역할만** 함.
+화면, 로그인, 권한, 승인, 이력 관리는 포탈이 담당함.
+
+| 문서 · 파일 | 내용 |
+|---|---|
+| 이 문서 | 역할 분담, 연동 방법, 기능별 개발 방법, 개발 수준 |
+| [`portal_client.py`](portal_client.py) | 연동 참조 코드 (Python). 다른 언어로 옮길 때 기준 |
+| [`../03.sandbox_deploy/03.1.request/sandbox-request.schema.json`](../03.sandbox_deploy/03.1.request/sandbox-request.schema.json) | 과제 문서 JSON 규격 (JSON Schema) |
+| [`../03.sandbox_deploy/03.1.request/bulk-scale.schema.json`](../03.sandbox_deploy/03.1.request/bulk-scale.schema.json) | 일괄 시작 · 종료 JSON 규격 |
+| [`../03.sandbox_deploy/03.1.request/image-build.schema.json`](../03.sandbox_deploy/03.1.request/image-build.schema.json) | 이미지 빌드 JSON 규격 |
+| [`../03.sandbox_deploy/03.1.request/examples/`](../03.sandbox_deploy/03.1.request/examples/) | 요청 JSON 예시 |
+| [`../06.portal/`](../06.portal/README.md) | 시험용 포탈 (참조 구현). 실제 포탈은 별도 개발 |
+
+기준: GCP_SBX_Test04 `main`. 주소 · 이름은 시험 환경(`sbxtest01`, `sonmap.net`) 값이며 운영에서는 운영 값으로 바뀜.
+
+---
+
+## 1. 역할 분담
+
+```mermaid
+flowchart LR
+    subgraph P["포탈 (포탈 담당)"]
+        UI[화면] --> AUTH[로그인 · 권한 · 승인]
+        AUTH --> JSON[요청 JSON 작성]
+        DB[(포탈 DB<br/>사용자 · 과제 · 요청 이력)]
+    end
+    subgraph S["Sandbox 플랫폼 (플랫폼 담당)"]
+        GCS[(GCS<br/>요청 버킷)]
+        RUN[Cloud Run<br/>Provisioner]
+        INFRA[GKE · ALB · 과제 프로젝트<br/>GPU VM · 이미지]
+    end
+    JSON -->|① JSON 업로드| GCS
+    JSON -->|② POST /provision| RUN
+    RUN --> INFRA
+    RUN -->|③ 결과 · 상태 조회 응답| UI
+```
+
+| 구분 | 포탈 담당 | 플랫폼 담당 |
+|---|---|---|
+| 사용자 | 로그인(SSO), 사용자 · 과제 매핑, 화면별 권한 | 없음 (호출 계정 1개만 검사) |
+| 신청 | 입력 화면, 입력값 검사, 승인 절차, 요청 JSON 작성 | JSON 규격 · 정책 검사, 거절 사유 반환 |
+| 처리 | JSON 업로드, 처리 요청 호출 | 과제 프로젝트 · 그룹 · 데이터 · GKE · ALB · VM · 이미지 생성 · 변경 |
+| 결과 | 상태 조회(주기 호출), 화면 표시, 요청 이력 저장 | 요청 상태 · 단계 · 오류 · 접속 주소 반환 |
+| 상태 확인 | 과제 목록 · 상세 · 자원 현황 화면 | 과제 문서 · 실행 중인 Pod · VM 상태 반환 |
+| 일정 | 시작 · 종료 시각과 예외 입력, 시각이 되면 시작 · 종료 요청 | 시작 · 종료 요청을 바로 적용 |
+| 데이터 원본 | 요청 이력, 승인 기록 | **과제의 현재 상태(과제 문서)** |
+
+> 과제의 현재 설정은 플랫폼이 가진 **과제 문서**가 원본임.
+> 포탈은 변경할 때마다 플랫폼에서 현재 문서를 읽어 값을 고친 뒤 다시 보냄.
+> 포탈 DB 의 과제 정보는 화면 표시용 사본으로만 씀.
+
+---
+
+## 2. 연동 준비
+
+### 2-1. 플랫폼 담당에게 받을 값
+
+| 항목 | 시험 환경 값 | 용도 |
+|---|---|---|
+| Provisioner 주소 | `https://run-sbxtest01-provisioner-<해시>-an.a.run.app` (`gcloud run services describe` 로 확인) | 모든 호출의 주소, ID 토큰의 audience |
+| 요청 버킷 | `gcp-sbx-gke01-sbxtest01-requests` | 요청 JSON 업로드 |
+| 과제 종류 목록 | `general`, `sa`, `com` (4번째 확정 전) | `workload.area` |
+| 이름 규칙 | 아래 2-4 | 과제 문서의 이름 항목 |
+| 허용 이미지 저장소 | `asia-northeast3-docker.pkg.dev/gcp-prod-edp-edge-509423/` | 이미지 주소 검사 |
+| 결제 계정 · 폴더 | 결제 계정 ID, 폴더 ID | 신규 과제 프로젝트 |
+
+### 2-2. 포탈 서버의 호출 계정
+
+포탈 서버는 **서비스 계정 1개**로 플랫폼을 부름. 사용자 개인 계정으로 부르지 않음.
+
+| 포탈 서버 위치 | 인증 방법 | 비고 |
+|---|---|---|
+| GCP VM · GKE | VM(또는 Pod)에 서비스 계정 연결. 메타데이터 서버에서 토큰 발급 | 키 파일 없음. 권장 |
+| GCP 밖 (사내 서버) | Workload Identity Federation 으로 서비스 계정 가장 | 키 파일 없음. 사내 IdP 연동 필요 |
+| 어디든 | 서비스 계정 키 파일 | 보안상 비권장. 폐쇄망 정책 확인 필요 |
+
+플랫폼 담당이 이 서비스 계정에 부여하는 권한.
+
+| 권한 | 대상 | 용도 |
+|---|---|---|
+| `roles/run.invoker` | Cloud Run `run-sbxtest01-provisioner` | 처리 요청 · 조회 호출 |
+| `roles/storage.objectCreator` | 요청 버킷 | 요청 JSON 업로드 (덮어쓰기 없음) |
+
+### 2-3. 네트워크
+
+| 항목 | 내용 |
+|---|---|
+| 호출 대상 | Cloud Run 주소(HTTPS 443), `storage.googleapis.com`(HTTPS 443) |
+| 시험 환경 | Cloud Run 수신 설정 `all` + IAM 인증 |
+| 운영 환경 | Cloud Run 수신을 내부로 제한하면 포탈 서버가 같은 VPC 또는 Private Service Connect 경로에 있어야 함. 플랫폼 담당과 결정 필요 |
+
+### 2-4. 이름 규칙 (과제 문서에 넣는 값)
+
+`<task>` = 과제 ID, `<area>` = 과제 종류. 규칙과 다르면 `400` 으로 거절됨.
+
+| JSON 항목 | 규칙 (시험 환경) | 예 (task01, general) |
+|---|---|---|
+| `task.name` | 영문 소문자로 시작, 소문자 · 숫자 · `-` 3 ~ 20자 | `task01` |
+| `identity.group_email` | `pgrp-gcp-dev-<task>@sonmap.net` | `pgrp-gcp-dev-task01@sonmap.net` |
+| `identity.members[]` | 허용 도메인(`sonmap.net`)의 이메일, 50명 이하 | `user01@sonmap.net` |
+| `identity.jupyter_gsa.email` | `sa-sbx-<task>-notebook-1-user@<project_id>.iam.gserviceaccount.com` | `sa-sbx-task01-notebook-1-user@gcp-sbx-edp-task01.iam.gserviceaccount.com` |
+| `project.project_id` | `gcp-sbx-edp-<task>` | `gcp-sbx-edp-task01` |
+| `data.bigquery_dataset` | `<task>_main` (`-` 는 `_`) | `task01_main` |
+| `data.gcs_bucket` | `gcp-sbx-edp-<task>-data` | `gcp-sbx-edp-task01-data` |
+| `workload.namespace` | `sbx-<area>-<task>` | `sbx-general-task01` |
+| `containers[].host` | `sbx.sonmap.net` | `sbx.sonmap.net` |
+| `containers[].base_path` | `/<area>/<task>/` (Pod 여러 개는 `/<area>/<task>/<pod>/`) | `/general/task01/` |
+| `containers[].hub_port` | 8080 ~ 8089 | `8081` |
+
+> `source`(플랫폼 릴리스)와 `gke`(클러스터) 항목은 **넣지 않음**. 플랫폼이 채움.
+
+---
+
+## 3. 공통 처리 절차
+
+모든 신청 · 변경은 같은 4단계로 처리함.
+
+```mermaid
+sequenceDiagram
+    participant U as 사용자
+    participant P as 포탈
+    participant G as GCS 요청 버킷
+    participant R as Provisioner (Cloud Run)
+    U->>P: 신청 · 변경 · 시작 · 종료
+    P->>P: 권한 · 입력값 검사, 승인, 요청번호 발급
+    P->>G: ① approved/<요청번호>/request.json 업로드 (덮어쓰기 금지)
+    P->>R: ② POST /provision {"request_id"}
+    alt 바로 적용 (시작 · 종료 · 일정 · 일괄)
+        R-->>P: 200 {status: SUCCEEDED}
+    else 배포 필요 (생성 · 자원 변경 · 패키지 · 이미지)
+        R-->>P: 202 {status: ACCEPTED}
+        loop 30 ~ 60초마다
+            P->>R: ③ GET /requests/<요청번호>
+            R-->>P: QUEUED → RUNNING → SUCCEEDED / FAILED
+        end
+    else 거절
+        R-->>P: 400 {error: 사유}
+    end
+    P->>U: 결과 표시 (접속 주소 · 오류)
+```
+
+### 3-1. 요청번호
+
+| 규칙 | 내용 |
+|---|---|
+| 형식 | `^REQ-[A-Z0-9-]{6,64}$` (영문 대문자 · 숫자 · `-`) |
+| 예 | `REQ-TASK01-20261201093000-7F3A` |
+| 유일성 | 한 번 쓴 번호는 다시 못 씀. 실패한 요청도 **새 번호**로 재신청 |
+| 일치 | JSON 안의 `request_id` 와 업로드 경로 · 호출 본문의 번호가 같아야 함 |
+
+### 3-2. ① 업로드
+
+| 항목 | 값 |
+|---|---|
+| 경로 | `gs://<요청 버킷>/approved/<요청번호>/request.json` |
+| 조건 | `ifGenerationMatch=0` (이미 있으면 실패 → 같은 번호 재사용 방지) |
+| 형식 | UTF-8 JSON, `Content-Type: application/json` |
+
+### 3-3. ② 처리 요청
+
+```http
+POST <Provisioner 주소>/provision
+Authorization: Bearer <ID 토큰 (audience = Provisioner 주소)>
+Content-Type: application/json
+
+{"request_id": "REQ-TASK01-20261201093000-7F3A"}
+```
+
+| 응답 코드 | 본문 | 포탈 처리 |
+|---|---|---|
+| `200` | `{"status": "SUCCEEDED" \| "PARTIAL" \| "FAILED", "mode": "direct", …}` | 바로 적용됨. 결과 표시하고 끝 |
+| `202` | `{"status": "ACCEPTED", "status_path": "/requests/<번호>", "duplicate": false}` | 접수됨. ③ 조회 시작 |
+| `202` | `… "duplicate": true` | 이미 접수된 번호. 다시 실행되지 않음. ③ 조회 |
+| `400` | `{"error": "<사유>"}` | 거절. 아무것도 만들어지지 않음. 사유를 화면에 표시 |
+| `401` · `403` | — | 호출 계정 · 권한 문제. 포탈 설정 확인 |
+| `500` | `{"error": "internal provisioning error"}` | 플랫폼 오류. **같은 번호로** 다시 호출해도 안전 |
+
+### 3-4. ③ 결과 조회
+
+```http
+GET <Provisioner 주소>/requests/<요청번호>
+Authorization: Bearer <ID 토큰>
+```
+
+```json
+{
+  "request_id": "REQ-TASK01-20261201093000-7F3A",
+  "status": "SUCCEEDED",
+  "task": "task01",
+  "action": "CREATE",
+  "running": true,
+  "compute": "gke",
+  "urls": ["https://sbx.sonmap.net/general/task01/"],
+  "build": {"id": "428cdcc8-…", "status": "SUCCESS", "log_url": "https://console.cloud.google.com/…"},
+  "stages": [{"stage": "group", "state": "ACTIVE"}, {"stage": "project", "state": "ACTIVE"},
+             {"stage": "workload", "state": "ACTIVE"}]
+}
+```
+
+실패하면 `"status": "FAILED"` 와 함께 `"error": {"step": "<실패한 빌드 단계>", "stage": "<실패한 배포 단계>", "message": "<사유>"}` 가 붙음.
+
+| `status` | 화면 표시 | 다음 동작 |
+|---|---|---|
+| `UPLOADED` | 접수 대기 | ② 호출이 안 되었거나 `400` 거절됨 |
+| `ACCEPTED` · `QUEUED` | 대기 중 | 계속 조회 |
+| `RUNNING` | 생성 중 (`stages` 로 진행 단계 표시) | 계속 조회 |
+| `SUCCEEDED` | 완료, `urls` 안내 | 조회 종료 |
+| `FAILED` | 실패, `error.message` 표시 | 조회 종료. 원인 수정 후 새 번호로 재신청 |
+| `PARTIAL` | 일부 실패 (일괄 작업) | `tasks[]` 의 과제별 결과 표시 |
+| `NOT_FOUND` (`404`) | — | 요청번호 확인 |
+
+| 처리 시간 (시험 환경 대략값) | 값 |
+|---|---|
+| 신규 생성 | 20 ~ 30분 (프로젝트 · 그룹 · 데이터 · 워크로드 5단계) |
+| 자원 변경 · 패키지 | 10 ~ 15분 |
+| 시작 · 종료 · 일정 · 일괄 | 수 초 (바로 적용) |
+| 이미지 빌드 | 5 ~ 15분 |
+| 동시 처리 | 배포는 한 번에 1건씩 처리되고 나머지는 `QUEUED` 로 대기 |
+
+조회 주기는 30 ~ 60초 권장. 1시간이 지나도 끝나지 않으면 플랫폼 담당에게 요청번호를 전달함.
+
+---
+
+## 4. 과제 문서 다루는 규칙
+
+과제 1개 = JSON 문서 1개. 신규 생성(`CREATE`) 후에는 항상 **현재 문서를 읽어 고친 뒤 `UPDATE` 로 다시 보냄**.
+
+```mermaid
+flowchart LR
+    A["GET /tasks/&lt;task&gt;<br/>현재 문서"] --> B[값 수정<br/>예: cpu 8 → 16]
+    B --> C["request_id 새로 발급<br/>action = UPDATE<br/>document_version + 1"]
+    C --> D[업로드 → POST /provision]
+```
+
+| 규칙 | 내용 | 어기면 |
+|---|---|---|
+| 문서 전체 제출 | 바꾼 항목만이 아니라 문서 전체를 보냄 | 빠진 항목은 "없앰" 으로 처리됨 |
+| `document_version` | 현재 값 + 1. 동시 수정 방지 | 다른 사람이 먼저 바꿨으면 `400` (다시 읽고 수정) |
+| 바꿀 수 없는 항목 | `task.name`, `task.origin`, `workload.area`, `workload.namespace`, `project.project_id`, `identity.group_email`, `identity.jupyter_gsa.email`, `workload.storage.zone`, `workload.compute` | `400` |
+| 디스크 | 증설만 가능, 축소 불가 | `400` |
+| Pod 여러 개 | Pod 추가 · 규격 변경 · 중지만 가능. 문서에서 Pod 를 빼면 거절 | `400` |
+| 구성 방식 | `containers`(Pod 1개) ↔ `pods`(여러 개) ↔ `vm`(GPU VM) 사이 전환 불가 | `400` |
+| 빼고 보낼 항목 | `source`, `gke` (플랫폼이 채움) | 넣어도 되지만 불필요 |
+
+바로 적용되는 변경과 배포가 필요한 변경.
+
+| 바뀐 항목 | 처리 | 걸리는 시간 |
+|---|---|---|
+| `workload.running`, `workload.pods[].running` | 바로 적용 | 수 초 |
+| `workload.schedule` | 바로 적용 | 수 초 |
+| 위 두 가지만 바뀐 경우 | 바로 적용 (`200`) | 수 초 |
+| 그 외 (CPU · 메모리 · 디스크 · 이미지 · 패키지 · 과제원 · Pod 추가) | 배포 (`202`) | 10 ~ 15분 |
+
+---
+
+## 5. 기능별 개발 방법
+
+각 기능의 화면 입력값, 보낼 JSON, 결과 처리를 정리함. JSON 전체 예시는 `examples/` 폴더의 파일 이름으로 표시함.
+
+### 5-1. 과제 목록 · 상세 (환경 상태 확인)
+
+| 항목 | 내용 |
+|---|---|
+| 호출 | `GET /tasks` (전체 목록), `GET /tasks/<task>` (현재 문서), `GET /tasks/<task>/resources` (실행 중인 자원) |
+| `/tasks` 응답 항목 | `task`, `area`, `display_name`, `running`, `compute`, `urls[]`, `schedule`, `document_version`, `pods[]`(이름 · 실행 여부 · CPU · 메모리 · 사용자) |
+| `/resources` 응답 항목 | GKE: `pods[]`(이름 · `phase` · 시작 시각 · CPU · 메모리), `requested` 합계. GPU VM: `vm.status` · `machine_type` · `internal_ip` |
+| 권한 처리 | 포탈이 로그인 사용자를 `document.identity.members` 와 대조해 자기 과제만 보여 줌 |
+| 갱신 | 목록은 포탈 DB 에 사본 저장, 주기적으로 `GET /tasks` 로 갱신 |
+| 주의 | `/resources` 는 과제마다 1번 호출. 300개 전체 합산은 호출 수가 많음 (6장 참고) |
+
+### 5-2. 신규 생성
+
+| 항목 | 내용 |
+|---|---|
+| 화면 입력 | 과제 ID, 과제 이름, 종류, 만료일, 과제원 이메일, CPU · 메모리(규격 선택), 디스크, 이미지(파이썬 버전), pip 패키지, 종료 · 시작 시각 |
+| 포탈이 채움 | 이름 규칙 항목(2-4), 결제 계정 · 폴더, `approval`, `request_id`, `document_version: 1` |
+| JSON | `action: CREATE`. 예시 `test-task01-general.json` (Pod 1개), `v21-task31-pods.json` (Pod 여러 개) |
+| 응답 | `202` → 조회. 완료 시 `urls[]` 를 접속 주소로 안내 |
+| 주의 | 같은 과제 ID 로 두 번 `CREATE` 하면 두 번째는 변경으로 처리됨. 과제 ID 중복은 포탈이 먼저 막음 |
+
+과제 문서의 최소 구성 (Pod 1개, 신규).
+
+```json
+{
+  "schema_version": "2.1",
+  "request_id": "REQ-TASK41-20261201093000-7F3A",
+  "requested_by": "user01@sonmap.net",
+  "approval": {"status": "APPROVED", "approval_id": "APR-2026-0101", "approved_at": "2026-12-01T00:30:00Z"},
+  "action": "CREATE",
+  "document_version": 1,
+  "task": {"name": "task41", "display_name": "고객 이탈 분석", "expires_on": "2027-06-30", "origin": "NEW"},
+  "identity": {
+    "group_email": "pgrp-gcp-dev-task41@sonmap.net", "manage_group": true,
+    "members": ["user01@sonmap.net", "user02@sonmap.net"],
+    "jupyter_gsa": {"email": "sa-sbx-task41-notebook-1-user@gcp-sbx-edp-task41.iam.gserviceaccount.com", "create": true}
+  },
+  "project": {"manage": true, "project_id": "gcp-sbx-edp-task41", "create_project": true,
+              "project_name": "Sandbox task41", "billing_account": "<결제 계정 ID>", "folder_id": "<폴더 ID>"},
+  "data": {"manage": true, "bigquery_dataset": "task41_main", "gcs_bucket": "gcp-sbx-edp-task41-data"},
+  "workload": {
+    "area": "general", "namespace": "sbx-general-task41", "running": true,
+    "cpu": 4, "memory_gib": 16,
+    "storage": {"size_gb": 100, "zone": "asia-northeast3-a"},
+    "containers": [{"name": "jupyter", "image": "<저장소>/<이미지>@sha256:<digest>",
+                    "hub_port": 8081, "host": "sbx.sonmap.net", "base_path": "/general/task41/"}],
+    "packages": {"pip": ["pandas==2.2.2"]},
+    "schedule": {"stop": "20:00"}
+  }
+}
+```
+
+### 5-3. 자원 업데이트 (CPU · 메모리 · 디스크 · 이미지 · 과제원)
+
+| 항목 | 내용 |
+|---|---|
+| 절차 | `GET /tasks/<task>` → 값 수정 → `UPDATE` (4장) |
+| 수정 항목 | `workload.cpu`, `workload.memory_gib`, `workload.storage.size_gb`, `workload.containers[0].image`, `identity.members[]` |
+| Pod 여러 개 | `workload.pods[<i>].cpu` 등 Pod 별로 수정 |
+| 응답 | `202` → 조회 |
+| 사용자 안내 | 적용 시 Pod 가 재시작되어 열려 있던 노트북 세션이 끊김. 디스크의 파일 · 패키지는 유지 |
+| 검사 | 메모리는 CPU 의 1 ~ 8배. 디스크는 현재 값 이상 |
+
+### 5-4. 중지 · 기동
+
+| 항목 | 내용 |
+|---|---|
+| 절차 | `GET /tasks/<task>` → `workload.running` 을 `false`/`true` 로 → `UPDATE` |
+| Pod 별 | `workload.pods[<i>].running` 수정 (Pod 여러 개 과제) |
+| 응답 | `200`, `"mode": "direct"`, 수 초 안에 끝남 |
+| 확인 | `GET /tasks/<task>/resources` 에서 Pod 가 사라지거나(중지) `Running`(기동) |
+| 보장 | 중지해도 디스크 · 접속 주소 유지. 기동 시 같은 디스크로 시작 |
+| GPU VM | 같은 방식. VM 이 중지 · 시작됨 |
+
+### 5-5. 일괄 중지 · 기동
+
+| 항목 | 내용 |
+|---|---|
+| JSON | `action: SCALE`. 예시 `v21-scale-tasks.json`(과제 지정), `v21-scale-all.json`(전체) |
+| 대상 지정 | `tasks: ["task01", …]` 또는 `selector: {"all": true}` · `{"area": "sa"}` 중 하나 |
+| 예외 | `selector` 로 종료하면 자동 종료 예외 과제는 빠짐 (`"exclude_exempt": false` 로 포함) |
+| 응답 | `200`, `status` = `SUCCEEDED` · `PARTIAL` · `FAILED`, `tasks[]` 에 과제별 `OK` · `UNCHANGED` · `SKIPPED_EXEMPT` · `FAILED` |
+| 과제 문서 | 각 과제 문서의 `running` 도 플랫폼이 함께 고침 (`document_version` + 1) |
+
+```json
+{
+  "schema_version": "2.1",
+  "request_id": "REQ-SCALE-20261201200000-1A2B",
+  "requested_by": "scheduler@sonmap.net",
+  "approval": {"status": "APPROVED", "approval_id": "SCHEDULE-20261201", "approved_at": "2026-12-01T11:00:00Z"},
+  "action": "SCALE",
+  "selector": {"all": true, "exclude_exempt": true},
+  "workload": {"running": false},
+  "reason": "20:00 자동 종료"
+}
+```
+
+### 5-6. 시작 · 종료 시각, 자동 종료 예외
+
+| 항목 | 내용 |
+|---|---|
+| 저장 | 과제 문서 `workload.schedule` 에 `stop`, `start`(HH:MM), `days[]`(MON ~ SUN), `exempt_until`(날짜), `exempt_reason` |
+| 변경 | `UPDATE` (바로 적용, 수 초) |
+| 실행 주체 | **현재는 포탈**: 5분마다 `GET /tasks` 로 시각이 된 과제를 모아 `SCALE` 1건으로 요청 |
+| 규칙 | 종료는 과제마다 하루 1번. 종료 후 사용자가 다시 켜면 그날은 그대로 둠. 예외 만료일이 오늘 이후면 종료 안 함 |
+| 참조 코드 | `06.portal/documents.py` 의 `due_actions`, `06.portal/scheduler.py` |
+| 승인 | 예외 신청 → 승인은 포탈의 업무 흐름. 승인되면 `exempt_until` 을 넣어 `UPDATE` |
+
+> 예약 실행을 플랫폼(Cloud Scheduler)으로 옮기면 포탈은 `schedule` 값만 넣으면 됨. 결정 필요 (7장).
+
+### 5-7. pip 패키지
+
+| 항목 | 내용 |
+|---|---|
+| 수정 항목 | `workload.packages.pip[]` (예: `pandas==2.2.2`), `upgrade_pip`, `index_url` (사내 저장소 주소) |
+| 적용 | `UPDATE` → Pod 재시작 시 데이터 디스크에 설치, 노트북에서 바로 import |
+| 입력 검사 | 패키지 이름 형식만 허용 (공백 · `;` · `$` 등 거절). 100개 이하 |
+| 결과 | 요청은 배포 성공으로 끝남. **패키지별 설치 성공 여부는 현재 플랫폼이 돌려주지 않음** (6장) |
+| 유지 | 목록에서 빼도 이미 설치된 패키지는 남음 |
+
+### 5-8. 이미지 생성 (관리자 패키지 · 파이썬 버전)
+
+| 항목 | 내용 |
+|---|---|
+| JSON | `action: BUILD_IMAGE`. 예시 `v21-image-build.json` |
+| 입력 | `image.name`, `image.tag`, `image.base`(바탕 이미지 digest), `image.pip[]`, `image.apt[]`, `image.description` |
+| 응답 | `202` → 조회. 완료 시 `image.uri` (`…/sbx-user-<name>@sha256:…`) |
+| 적용 | 받은 `image.uri` 를 과제 문서 `containers[0].image` 에 넣어 `UPDATE` |
+| 목록 | `GET /images` (이름 · 태그 · 주소 · 수정 시각) |
+| 승인 | 빌드는 요청 즉시 실행됨. 승인이 필요하면 포탈이 승인 후에 요청 |
+| 파이썬 버전 | 파이썬 버전은 바탕 이미지가 정함. 버전별 바탕 이미지 목록은 플랫폼이 제공 (준비 중) |
+
+### 5-9. GPU VM
+
+| 항목 | 내용 |
+|---|---|
+| JSON | 신규 생성 문서에서 `workload.compute: "vm"`, `workload.gpu: {"type", "count"}`, `workload.vm: {"machine_type", "boot_image"}`. 예시 `v21-task41-gpu-vm.json` |
+| 빼는 항목 | `cpu`, `memory_gib`, `containers`, `packages` |
+| 선택 목록 | GPU 모델과 영역 조합 (아래). 영역은 `workload.storage.zone` |
+| 접속 | ALB 를 거치지 않음. `GET /tasks/<task>/resources` 의 `vm.internal_ip` 로 안내 |
+| 시작 · 종료 | 5-4 와 같음 |
+
+| GPU 모델 (`gpu.type`) | 서울 리전 영역 |
+|---|---|
+| `nvidia-tesla-t4` | `asia-northeast3-b`, `asia-northeast3-c` |
+| `nvidia-l4` | `asia-northeast3-a`, `asia-northeast3-b` |
+
+### 5-10. Pod 여러 개 (과제원별 환경)
+
+| 항목 | 내용 |
+|---|---|
+| JSON | `workload.pods[]`. Pod 마다 `name`, `owner`, `running`, `cpu`, `memory_gib`, `storage`, `containers[]`, `packages` |
+| 접속 주소 | Pod 마다 `/<area>/<task>/<pod>/` |
+| Pod 추가 | 현재 문서의 `pods[]` 에 항목을 더해 `UPDATE` |
+| Pod 중지 | 해당 Pod 의 `running: false` (삭제는 불가) |
+| 권한 | 과제원은 `owner` 가 자기인 Pod 만 바꾸도록 포탈이 제한 |
+
+### 5-11. 기존 과제 이관 · 종료 과제 복원
+
+| 항목 | 내용 |
+|---|---|
+| JSON | `task.origin: "MIGRATED"`, `workload.storage.existing_disk: "<디스크 이름>"`, 프로젝트 · 그룹 · 데이터는 `manage: false` |
+| 선행 | VM 스냅샷 → 디스크 생성은 **현재 플랫폼 담당이 스크립트로 수행** (`05.migration`). 포탈은 디스크 이름을 받아 요청 |
+| 포탈 화면 | 이관 대상 선택, 디스크 이름 입력, 결과 확인 |
+
+---
+
+## 6. 포탈 개발 수준
+
+요구사항 분석표의 "포탈 추가 개발" 항목을 개발 주체별로 나눔.
+
+| 구분 | 뜻 |
+|---|---|
+| 포탈 단독 | 플랫폼 호출 · JSON 이 이미 있음. 포탈 화면 · 로직만 개발 |
+| 플랫폼 선행 | 플랫폼 기능이 먼저 있어야 포탈 화면을 만들 수 있음 |
+| 포탈 업무 | 플랫폼과 무관한 포탈 고유 업무 (인증 · 승인 등) |
+
+| 번호 | 개발 항목 | 구분 | 난이도 | 포탈이 쓰는 호출 · JSON | 플랫폼 선행 작업 |
+|---|---|---|---|---|---|
+| 1 | 인증 · 보안 (SSO, HTTPS) | 포탈 업무 | 중 | — | 없음 |
+| 2 | 승인 절차 (신청 · 이미지 · 예외) | 포탈 업무 | 중 | 승인 후 `approval` 채워 요청 | 없음 |
+| 3 | 연동 기본 (업로드 · 호출 · 조회 · 이력) | 포탈 단독 | 중 | ①②③ 전체 | 없음 |
+| 4 | 과제 목록 · 상세 · 상태 확인 | 포탈 단독 | 하 | `GET /tasks`, `/tasks/<task>`, `/resources` | 없음 |
+| 5 | 신규 생성 화면 (규격 · 파이썬 버전 선택) | 포탈 단독 | 중 | `CREATE` | 파이썬 버전별 바탕 이미지 목록 |
+| 6 | 자원 업데이트 화면 | 포탈 단독 | 하 | `UPDATE` (`cpu`, `memory_gib`, `storage`, `image`, `members`) | 없음 |
+| 7 | 중지 · 기동 버튼 | 포탈 단독 | 하 | `UPDATE` (`running`) | 없음 |
+| 8 | 일괄 중지 · 기동 | 포탈 단독 | 하 | `SCALE` | 없음 |
+| 9 | 시작 · 종료 시각, 예외 입력 | 포탈 단독 | 하 | `UPDATE` (`schedule`) | 없음 |
+| 10 | 예약 실행 (시각이 되면 시작 · 종료) | 포탈 단독 (결정 필요) | 중 | `GET /tasks` + `SCALE` | 플랫폼으로 옮기면 포탈 개발 없음 |
+| 11 | pip 패키지 입력 | 포탈 단독 | 하 | `UPDATE` (`packages`) | 없음 |
+| 12 | pip 설치 결과 표시 | 플랫폼 선행 | 하 | (미제공) | 설치 결과 조회 API |
+| 13 | 이미지 생성 · 목록 | 포탈 단독 | 중 | `BUILD_IMAGE`, `GET /images` | 없음 |
+| 14 | 이미지 설명 · 파이썬 버전 · 포함 패키지 표시 | 플랫폼 선행 | 하 | `GET /images` | 이미지 정보(라벨) 제공 |
+| 15 | 개인별 Pod (생성 · Pod 별 시작 · 종료 · 규격) | 포탈 단독 | 중 | `UPDATE` (`pods[]`) | 없음 |
+| 16 | GPU VM 신청 · 접속 주소 | 포탈 단독 | 하 | `CREATE` (`compute: vm`), `/resources` | GPU 할당량 · 서브넷 준비 |
+| 17 | 전체 과제 자원 합산 현황 | 포탈 단독 (플랫폼 권장) | 중 | `/tasks/<task>/resources` × 과제 수 | 합산 조회 API 권장 |
+| 18 | 과제별 자원 상한 · 잔여량 | 플랫폼 선행 | 중 | (미제공) | 상한 항목 · 잔여량 조회 |
+| 19 | 과거 자원 사용 이력 | 플랫폼 선행 | 중 | (미제공) | 사용량 내보내기 또는 조회 API |
+| 20 | 이관 · 복원 신청 | 플랫폼 선행 | 중 | `CREATE` (`origin: MIGRATED`) | 스냅샷 → 디스크 단계의 API 화 |
+| 21 | 운영이관 신청 | 결정 필요 | — | — | SSM 적용 · 범위 결정 |
+
+난이도: 하 = 기존 화면에 항목 · 버튼 추가, 중 = 새 화면 또는 업무 흐름, 상 = 없음.
+
+**포탈 단독으로 바로 개발 가능한 범위: 3 ~ 11, 13, 15, 16, 17.**
+신규 생성 · 자원 업데이트 · 중지 · 기동 · 상태 확인은 모두 이 범위에 들어감.
+
+---
+
+## 7. 결정 · 협의 필요 사항
+
+| 번호 | 항목 | 선택지 | 영향 |
+|---|---|---|---|
+| 1 | 예약 실행 주체 | (가) 포탈 (현재 참조 구현) (나) 플랫폼 Cloud Scheduler | (나)면 포탈 6장 10번 개발 없음 |
+| 2 | 포탈 서버 위치 · 인증 | GCP VM / 사내 서버(WIF) / 키 파일 | 2-2 의 설정 방법 |
+| 3 | Cloud Run 네트워크 | 공개 + IAM / 내부 전용 | 포탈 서버의 네트워크 경로 |
+| 4 | 과제 종류 4번째 표기 | 영문 이름 확정 | `workload.area`, URL |
+| 5 | 이름 규칙 | 운영 명명 규칙 | 2-4 표 전체 |
+| 6 | 결과 전달 방식 | (가) 포탈이 조회 (현재) (나) 플랫폼이 포탈로 통지(Webhook · Pub/Sub) | (나)면 포탈에 수신 API 필요 |
+| 7 | 이름 자동 생성 | 이름 규칙 항목(2-4)을 플랫폼이 채우는 짧은 요청 형식 | 포탈 JSON 작성량 감소 |
+
+---
+
+## 8. 개발 · 시험 방법
+
+| 단계 | 방법 |
+|---|---|
+| 규격 검사 | JSON Schema 파일 3개로 포탈에서 미리 검사 (선택) |
+| 연동 시험 | 시험 환경 Provisioner 에 요청. 시험용 호출 계정은 플랫폼 담당이 발급 |
+| 명령어 시험 | `03.sandbox_deploy/submit-request.sh`, `update-task.sh`, `provisioner-get.sh` 가 포탈과 같은 호출을 함 (`07.e2e-test/README.md`) |
+| 참조 화면 | `06.portal` (Flask). 화면 흐름 · JSON 생성 로직 참고용 |
+| 참조 코드 | `portal_client.py` — 업로드 · 호출 · 조회 · 문서 갱신 |
+
+참조 코드 사용 예.
+
+```python
+from portal_client import SandboxClient, SandboxError
+
+client = SandboxClient("https://run-sbxtest01-provisioner-xxxx-an.a.run.app", "gcp-sbx-gke01-sbxtest01-requests")
+
+# 상태 확인
+for task in client.list_tasks():
+    print(task["task"], task["running"], task["urls"])
+
+# 중지 (바로 적용)
+document = client.get_task("task01")["document"]
+document["workload"]["running"] = False
+print(client.submit(client.as_update(document, requested_by="user01@sonmap.net"))["status"])   # SUCCEEDED
+
+# 자원 변경 (배포)
+document = client.get_task("task01")["document"]
+document["workload"]["cpu"], document["workload"]["memory_gib"] = 16, 64
+accepted = client.submit(client.as_update(document, requested_by="user01@sonmap.net"))       # ACCEPTED
+try:
+    result = client.wait(accepted["request_id"])                                                  # SUCCEEDED / FAILED
+except SandboxError as error:
+    print("거절 또는 오류:", error)
+```

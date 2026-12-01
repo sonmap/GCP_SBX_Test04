@@ -9,6 +9,7 @@
 | 3 | [06.portal](06.portal/README.md) | 과제원 · 운영자 화면, 예약 실행기 (infra-son01) | Flask + PostgreSQL |
 | 4 | [05.migration](05.migration/README.md) | 기존 VM 과제를 Pod 로 이전 | 스크립트 + 같은 Terraform |
 | 5 | [07.e2e-test](07.e2e-test/README.md) | **실환경 테스트 절차** (명령어로 단계별 확인) | 명령서 |
+| 6 | [08.portal-guide](08.portal-guide/README.md) | **포탈 연동 개발 가이드** (포탈 담당자용) + 참조 코드 | 문서 + Python |
 | - | [04.tests](04.tests/README.md) | 로컬 검증 | `unittest` |
 
 ## Test04 에서 추가된 것

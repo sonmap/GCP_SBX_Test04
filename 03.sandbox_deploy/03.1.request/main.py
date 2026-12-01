@@ -288,9 +288,46 @@ def download_approved_request(
     if errors:
         location = ".".join(str(value) for value in errors[0].path) or "$"
         raise ValueError(f"request schema validation failed at {location}: {errors[0].message}")
+    if payload["action"] in ("CREATE", "UPDATE") and fill_platform_fields(payload):
+        # What is stored and applied is the completed document.
+        raw = json.dumps(payload, indent=2, ensure_ascii=False).encode("utf-8")
     if payload["action"] in ("CREATE", "UPDATE"):
         validate_semantics(payload)
     return payload, raw
+
+
+_release_sources: dict[str, dict] = {}
+
+
+def platform_release_source() -> dict:
+    """source block of the release this Provisioner was deployed with."""
+    release_id = os.environ.get("PLATFORM_RELEASE_ID", "")
+    if not release_id:
+        raise ValueError("source is required: this Provisioner does not know its release (PLATFORM_RELEASE_ID)")
+    if release_id not in _release_sources:
+        blob = storage.Client().bucket(os.environ["BUNDLE_BUCKET"]).get_blob(
+            f"platform-releases/{release_id}/release.json")
+        if blob is None:
+            raise ValueError(f"release.json of {release_id} was not found")
+        release = json.loads(blob.download_as_bytes())
+        _release_sources[release_id] = {key: release[key] for key in ("release_id", "archive_uri", "generation", "sha256")}
+    return dict(_release_sources[release_id])
+
+
+def fill_platform_fields(payload: dict) -> bool:
+    """Platform values a portal does not need to know: the release (source) and
+    the cluster (gke). Filled only when the request leaves them out."""
+    filled = False
+    if "gke" not in payload:
+        payload["gke"] = {
+            "project_id": os.environ["SBX_GKE_PROJECT"], "cluster_name": os.environ["GKE_CLUSTER_NAME"],
+            "location": os.environ["GCP_REGION"],
+        }
+        filled = True
+    if "source" not in payload:
+        payload["source"] = platform_release_source()
+        filled = True
+    return filled
 
 
 def validate_semantics(payload: dict) -> None:
@@ -931,7 +968,10 @@ def request_status(request_id: str) -> tuple[dict, int]:
 # straight to the cluster (seconds instead of a build per task) and rewrites the
 # task document, so the document stays the single description of the task.
 CLOUD_PLATFORM_SCOPE = "https://www.googleapis.com/auth/cloud-platform"
-RUNTIME_ONLY_IGNORED = ("schema_version", "request_id", "approval", "action", "document_version", "requested_by")
+# A newer release alone is no reason to rebuild: a start/stop is applied directly
+# and the task keeps the release it was last built with.
+RUNTIME_ONLY_IGNORED = ("schema_version", "request_id", "approval", "action", "document_version", "requested_by",
+                        "source")
 _cluster_hosts: dict[str, str] = {}
 
 
@@ -1049,10 +1089,11 @@ def now_utc() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def apply_runtime_update(payload: dict, raw: bytes) -> dict:
-    """UPDATE whose only changes are running flags / schedule."""
+def apply_runtime_update(payload: dict, raw: bytes, built_source: dict | None = None) -> dict:
+    """UPDATE whose only changes are running flags / schedule. The stored task
+    document keeps the release the task was really built with."""
     applied = apply_running(google_session(), payload)
-    save_applied_request(payload)
+    save_applied_request({**payload, "source": built_source} if built_source else payload)
     result = {
         "request_id": payload["request_id"], "status": "SUCCEEDED", "mode": "direct",
         "applied_at": now_utc(), "applied": applied, **request_summary(payload),
@@ -1442,7 +1483,7 @@ def provision():
                 and os.environ.get("DIRECT_RUNTIME_UPDATES", "true") == "true"
                 and only_runtime_changes(payload, applied)):
             try:
-                result = apply_runtime_update(payload, raw)
+                result = apply_runtime_update(payload, raw, applied.get("source"))
                 return jsonify(**result, status_path=status_path), 200
             except Exception:
                 # No route or permission to the cluster: the build can still do it.

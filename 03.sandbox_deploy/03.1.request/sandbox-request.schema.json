@@ -14,9 +14,7 @@
     "identity",
     "project",
     "data",
-    "gke",
-    "workload",
-    "source"
+    "workload"
   ],
   "properties": {
     "schema_version": {
@@ -351,7 +349,8 @@
           "type": "string",
           "pattern": "^[a-z]+-[a-z]+[0-9]$"
         }
-      }
+      },
+      "description": "플랫폼 클러스터. 생략하면 Provisioner 가 환경 값(SBX_GKE_PROJECT, GKE_CLUSTER_NAME, GCP_REGION)으로 채움."
     },
     "workload": {
       "type": "object",
@@ -484,7 +483,8 @@
           "type": "string",
           "pattern": "^[0-9a-f]{64}$"
         }
-      }
+      },
+      "description": "플랫폼 릴리스. 생략하면 Provisioner 가 현재 배포된 릴리스(PLATFORM_RELEASE_ID)로 채움. 포탈은 보통 생략함."
     }
   },
   "$defs": {

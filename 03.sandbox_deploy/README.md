@@ -450,6 +450,8 @@ gcloud builds log "${BUILD_ID}" --project="${SBX_GKE_PROJECT}" --region="${REGIO
 
 ## 포탈 연동 규격
 
+> 포탈 담당자용 전체 가이드는 [08.portal-guide/README.md](../08.portal-guide/README.md) 에 있음. 2.1 부터 요청 JSON 의 `source` · `gke` 는 생략 가능(플랫폼이 채움).
+
 포탈은 **업로드 1번 + 호출 1번**으로 신청하고, **조회**로 결과를 받습니다. `run-request.sh` · `request-status.sh` 가 이 규격의 실행 예제입니다.
 
 | 순서 | 포탈이 하는 일 | 대상 |

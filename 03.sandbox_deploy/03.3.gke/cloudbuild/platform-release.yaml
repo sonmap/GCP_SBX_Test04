@@ -102,11 +102,14 @@ steps:
     args:
       - -ceu
       - |
+        # The Provisioner fills a request's source with the release it runs.
+        cp 03.sandbox_deploy/03.1.request/provisioner-env.yaml /workspace/provisioner-env.yaml
+        printf '\nPLATFORM_RELEASE_ID: "%s"\n' "${_RELEASE_ID}" >> /workspace/provisioner-env.yaml
         gcloud run services update run-sbxtest01-provisioner \
           --project="${_SBX_GKE_PROJECT}" \
           --region="${_REGION}" \
           --image="${_PROVISIONER_IMAGE_REPO}:${_RELEASE_ID}" \
-          --env-vars-file=03.sandbox_deploy/03.1.request/provisioner-env.yaml \
+          --env-vars-file=/workspace/provisioner-env.yaml \
           --clear-network \
           --quiet
 
