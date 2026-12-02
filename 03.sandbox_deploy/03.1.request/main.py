@@ -1365,13 +1365,18 @@ def image_build_files(payload: dict) -> dict[str, str]:
     if any(google_cloud_apt_package(item) for item in image.get("apt", [])):
         # google-cloud-cli* is not in the distribution's own repositories: add
         # Google's signed apt repository first (Debian / Ubuntu bases).
+        # Skipped when the base already has it (an image built earlier with gcloud):
+        # a second entry with another keyring makes apt fail (Signed-By conflict).
+        # gpg --batch --yes: no /dev/tty in a build, and the key file may exist.
         dockerfile += [
-            "RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl gnupg "
+            "RUN if grep -rqs packages.cloud.google.com /etc/apt/sources.list /etc/apt/sources.list.d/; "
+            "then echo 'Google Cloud apt repository already configured in the base image'; "
+            "else apt-get update && apt-get install -y --no-install-recommends ca-certificates curl gnupg "
             "&& curl -fsSL https://packages.cloud.google.com/apt/doc/apt-key.gpg "
-            "| gpg --dearmor -o /usr/share/keyrings/cloud.google.gpg "
+            "| gpg --batch --yes --dearmor -o /usr/share/keyrings/cloud.google.gpg "
             "&& echo 'deb [signed-by=/usr/share/keyrings/cloud.google.gpg] "
             "https://packages.cloud.google.com/apt cloud-sdk main' "
-            "> /etc/apt/sources.list.d/google-cloud-sdk.list",
+            "> /etc/apt/sources.list.d/google-cloud-sdk.list; fi",
         ]
     dockerfile += [
         "RUN if [ -s /tmp/sandbox-build/apt.txt ]; then apt-get update "

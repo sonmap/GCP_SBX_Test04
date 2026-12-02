@@ -494,6 +494,9 @@ class ImageBuildTests(unittest.TestCase):
         install = next(i for i, line in enumerate(lines) if 'xargs -a /tmp/sandbox-build/apt.txt' in line)
         self.assertLess(repo, install)
         self.assertIn('signed-by=/usr/share/keyrings/cloud.google.gpg', dockerfile)
+        # 2026-12-02: base already had the repo -> gpg asked to overwrite via /dev/tty (exit 2)
+        self.assertIn('gpg --batch --yes --dearmor', dockerfile)
+        self.assertIn('if grep -rqs packages.cloud.google.com /etc/apt/sources.list', dockerfile)
 
     def test_build_never_puts_package_text_in_the_script(self):
         payload = self.payload()
