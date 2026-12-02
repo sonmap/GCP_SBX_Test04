@@ -30,13 +30,59 @@ def now():
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+SECRET_WORDS = ("secret", "token", "password", "private_key", "client_id")
+MAX_DIFFS = 12
+
+
+def _short(value):
+    text = json.dumps(value, ensure_ascii=False, sort_keys=True) if not isinstance(value, str) else value
+    return text if len(text) <= 160 else text[:157] + "..."
+
+
+def attribute_diffs(before, after, unknown=None, sensitive=None, path=""):
+    """[{path, before, after}] where a value changes. Values known only after
+    apply are "(known after apply)"; sensitive or secret-like values are hidden."""
+    if isinstance(unknown, bool) and unknown:
+        return [{"path": path or "(all)", "before": _short(before), "after": "(known after apply)"}]
+    if isinstance(sensitive, bool) and sensitive or any(word in path.lower() for word in SECRET_WORDS):
+        return [] if before == after else [{"path": path, "before": "(hidden)", "after": "(hidden)"}]
+    if isinstance(before, dict) and isinstance(after, dict):
+        diffs = []
+        for key in sorted(set(before) | set(after)):
+            diffs += attribute_diffs(before.get(key), after.get(key),
+                                     unknown.get(key) if isinstance(unknown, dict) else None,
+                                     sensitive.get(key) if isinstance(sensitive, dict) else None,
+                                     f"{path}.{key}" if path else key)
+        return diffs
+    if isinstance(before, list) and isinstance(after, list) and len(before) == len(after):
+        diffs = []
+        for index, (old, new) in enumerate(zip(before, after)):
+            diffs += attribute_diffs(old, new,
+                                     unknown[index] if isinstance(unknown, list) and index < len(unknown) else None,
+                                     sensitive[index] if isinstance(sensitive, list) and index < len(sensitive) else None,
+                                     f"{path}[{index}]")
+        return diffs
+    if before == after or (before in (None, "", [], {}) and after in (None, "", [], {})):
+        return []
+    return [{"path": path, "before": _short(before), "after": _short(after)}]
+
+
 def plan_changes(plan):
-    """[{address, actions}] of a Terraform JSON plan, without no-op / read."""
+    """[{address, actions, diffs}] of a Terraform JSON plan, without no-op / read.
+    diffs = the attributes that change (first MAX_DIFFS), to see why."""
     changes = []
     for item in plan.get("resource_changes", []):
-        actions = [action for action in item.get("change", {}).get("actions", []) if action not in IGNORED_ACTIONS]
+        change = item.get("change", {})
+        actions = [action for action in change.get("actions", []) if action not in IGNORED_ACTIONS]
         if actions:
-            changes.append({"address": item.get("address", ""), "actions": actions})
+            entry = {"address": item.get("address", ""), "actions": actions}
+            if actions == ["update"]:
+                diffs = attribute_diffs(change.get("before"), change.get("after"), change.get("after_unknown"),
+                                        change.get("after_sensitive"))
+                entry["diffs"] = diffs[:MAX_DIFFS]
+                if len(diffs) > MAX_DIFFS:
+                    entry["diffs_more"] = len(diffs) - MAX_DIFFS
+            changes.append(entry)
     return changes
 
 
@@ -89,6 +135,9 @@ def main():
         print(f"[{checked['status']}] {item['task']} {item['stage']} "
               + ", ".join(f"{change['address']} {'/'.join(change['actions'])}" for change in checked["changes"]),
               flush=True)
+        for change in checked["changes"]:
+            for diff in change.get("diffs", []):
+                print(f"    {diff['path']}: {diff['before']} -> {diff['after']}", flush=True)
         items.append(checked)
     counts = {}
     for item in items:

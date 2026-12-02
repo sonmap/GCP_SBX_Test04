@@ -504,6 +504,23 @@ class RemoveRoutesTests(unittest.TestCase):
 
 # ------------------------------------------------------------------ ⑨ drift
 class DriftTests(unittest.TestCase):
+    def test_update_shows_which_values_change(self):
+        before = {'metadata': [{'annotations': {'sandbox/request-id': 'REQ-A'}}],
+                  'spec': [{'replicas': '1', 'template': [{'spec': [{'init_container': [
+                      {'resources': [{'limits': {'cpu': '4', 'memory': '32Gi'}}]}]}]}]}]}
+        after = json.loads(json.dumps(before))
+        after['spec'][0]['template'][0]['spec'][0]['init_container'][0]['resources'][0]['limits']['cpu'] = '4000m'
+        after['metadata'][0]['annotations']['sandbox/request-id'] = 'REQ-B'
+        plan = {'resource_changes': [{'address': 'module.pod["_single"].kubernetes_deployment.jupyter',
+                                      'change': {'actions': ['update'], 'before': before, 'after': after,
+                                                 'after_unknown': {}, 'after_sensitive': {}}}]}
+        diffs = drift.plan_changes(plan)[0]['diffs']
+        self.assertEqual([(item['path'], item['before'], item['after']) for item in diffs], [
+            ('metadata[0].annotations.sandbox/request-id', 'REQ-A', 'REQ-B'),
+            ('spec[0].template[0].spec[0].init_container[0].resources[0].limits.cpu', '4', '4000m')])
+        secret = drift.attribute_diffs({'data': {'client_secret': 'a'}}, {'data': {'client_secret': 'b'}})
+        self.assertEqual(secret, [{'path': 'data.client_secret', 'before': '(hidden)', 'after': '(hidden)'}])
+
     def test_only_real_changes_count(self):
         plan = {'resource_changes': [
             {'address': 'a', 'change': {'actions': ['no-op']}},
@@ -512,8 +529,8 @@ class DriftTests(unittest.TestCase):
              'change': {'actions': ['no-op']}},
             {'address': 'c', 'change': {'actions': ['update']}},
             {'address': 'd', 'change': {'actions': ['delete', 'create']}}]}
-        self.assertEqual(drift.plan_changes(plan), [{'address': 'c', 'actions': ['update']},
-                                                    {'address': 'd', 'actions': ['delete', 'create']}])
+        self.assertEqual([(item['address'], item['actions']) for item in drift.plan_changes(plan)],
+                         [('c', ['update']), ('d', ['delete', 'create'])])
 
 
 class DriftStartTests(GcsTestCase):
