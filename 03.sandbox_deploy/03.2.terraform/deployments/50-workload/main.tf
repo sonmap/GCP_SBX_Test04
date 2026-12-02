@@ -53,7 +53,10 @@ locals {
     python3 -m pip install --upgrade --no-warn-script-location --target "$target" -r /etc/sandbox/pip/requirements.txt >> "$out" 2>&1
     code=$?
     {
-      echo "== $(date -u +%Y-%m-%dT%H:%M:%SZ) request ${var.request_id}"
+      # No request ID here: the script is part of the Pod template, so a value that
+      # changes with every request would restart the Pod on every apply (T22).
+      # The packages (pip-hash annotation) decide when the Pod restarts.
+      echo "== $(date -u +%Y-%m-%dT%H:%M:%SZ) pip install"
       cat "$out"
       echo "pip exit code: $code"
     } >> "$log"

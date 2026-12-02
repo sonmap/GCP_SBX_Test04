@@ -655,6 +655,14 @@ class WorkloadMoveTests(unittest.TestCase):
         self.assertNotIn('kubernetes_persistent_volume.pod["b"]', moves)
         self.assertNotIn('pod_pip["b"]', moves)
 
+    def test_pod_template_does_not_change_with_the_request_id(self):
+        root = (DEPLOY / '03.2.terraform/deployments/50-workload/main.tf').read_text()
+        script = root[root.index('pip_script = <<-EOT'):root.index('  EOT', root.index('pip_script = <<-EOT'))]
+        self.assertNotIn('request_id', script)
+        pod = (DEPLOY / '03.2.terraform/deployments/50-workload/modules/jupyter-pod/main.tf').read_text()
+        template = pod[pod.index('    template {'):pod.index('# ------------------------------------------------------------------ service')]
+        self.assertNotIn('request_id', template)
+
     def test_autopilot_defaults_are_not_drift(self):
         pod = (DEPLOY / '03.2.terraform/deployments/50-workload/modules/jupyter-pod/main.tf').read_text()
         start = pod.index('resource "kubernetes_deployment" "jupyter"')
