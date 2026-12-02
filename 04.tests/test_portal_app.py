@@ -268,7 +268,9 @@ class PortalScreenTests(unittest.TestCase):
         page = self.client.get('/').get_data(as_text=True)
         self.assertIn('sbx03', page)
         self.assertNotIn('일괄 종료', page)
-        self.assertEqual(self.client.get('/tasks/new').status_code, 403)
+        # Members apply too (상시 Sandbox 신청 → 승인 대기); operator screens stay closed.
+        self.assertEqual(self.client.get('/tasks/new').status_code, 200)
+        self.assertEqual(self.client.get('/ops').status_code, 403)
         self.assertEqual(self.post('/scale', running='false', scope='all').status_code, 403)
         self.client.post('/logout')
         self.login('other@sonmap.net', 'other-password')
@@ -476,6 +478,103 @@ class PortalScreenTests(unittest.TestCase):
         result = scheduler.housekeeping(self.db, self.backend)
         self.assertEqual((result['started'], result['notified'], result['refreshed']), (1, 1, 1))
         self.assertEqual(self.db.request(request_id)['status'], 'SUCCEEDED')
+
+
+    # ------------------------------------------------------------------ 상시 Sandbox 신청 (existing portal format)
+    APPLY = {'task': 'task31', 'display_name': '고객 이탈 분석', 'data_type': 'MNO', 'purpose': '이탈 예측 모델',
+             'plan': '월간 캠페인 대상 선정', 'period_start': '2026-12-01', 'period_end': '2027-06-30',
+             'department': '데이터레이크팀', 'area': 'general', 'hub_use': 'jupyter', 'cpu': '4', 'memory_gib': '32',
+             'disk_gb': '100', 'zone': 'asia-northeast3-a', 'layout': 'single', 'image': IMAGE, 'origin': 'NEW',
+             'compute': 'gke'}
+
+    def apply(self, step='request', **changes):
+        from werkzeug.datastructures import MultiDict
+        form = MultiDict({**self.APPLY, **changes, 'csrf': self.csrf, 'step': step})
+        for email, department, delegate in (('tester01@sonmap.net', '데이터레이크팀', 'N'), ('user02@sonmap.net', '협력사', 'Y')):
+            form.add('member_email', email)
+            form.add('member_dept', department)
+            form.add('member_delegate', delegate)
+        return self.client.post('/tasks/new', data=form)
+
+    def test_form_has_the_sections_of_the_existing_portal(self):
+        self.login()
+        page = self.client.get('/tasks/new').get_data(as_text=True)
+        for text in ('상시 Sandbox 신청', '임시 저장', '승인 요청', '기본 정보', '과제 코드', '중복확인', '상시 Sandbox명',
+                     '분석 데이터 유형', 'MVNO', '분석목적', '활용계획', '분석 기간', '사업 부서', '첨부파일', '과제 인원',
+                     '대표관리자', '대행 여부', 'Jupyter Hub 정보', 'BigQuery Only', 'Slot', 'vCPU', 'MEM(GB)', 'Disk(GB)',
+                     '바로가기', 'admin@sonmap.net'):
+            self.assertIn(text, page)
+
+    def test_member_application_waits_for_approval(self):
+        self.login('tester01@sonmap.net', 'member-password')
+        response = self.apply()
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(self.backend.submitted, [])
+        self.assertEqual(self.db.application('task31')['status'], 'PENDING')
+        page = self.client.get('/').get_data(as_text=True)
+        for text in ('TASK31', '고객 이탈 분석', '데이터레이크팀', 'tester01@sonmap.net', 'user02@sonmap.net', 'MNO', '승인대기'):
+            self.assertIn(text, page)
+        self.assertIn('승인을 기다리는', self.client.get('/applications/task31').get_data(as_text=True))
+        # Another member cannot see it or take the code.
+        self.client.post('/logout')
+        self.login('other@sonmap.net', 'other-password')
+        self.assertEqual(self.client.get('/applications/task31').status_code, 404)
+        self.assertFalse(self.client.get('/tasks/check?task=task31').get_json()['available'])
+        # The operator approves: one CREATE as the applicant, members from the 과제 인원 rows.
+        self.client.post('/logout')
+        self.login()
+        self.assertIn('반려', self.client.get('/applications/task31').get_data(as_text=True))
+        self.post('/applications/task31/approve')
+        payload = self.backend.submitted[-1]
+        self.assertEqual(schema_errors(payload), [])
+        self.assertEqual((payload['action'], payload['requested_by'], payload['task']['expires_on']),
+                         ('CREATE', 'tester01@sonmap.net', '2027-06-30'))
+        self.assertEqual(payload['identity']['members'], ['tester01@sonmap.net', 'user02@sonmap.net'])
+        self.assertEqual((payload['workload']['cpu'], payload['workload']['memory_gib'], payload['workload']['running']),
+                         (4, 32, True))
+        self.assertEqual(self.db.application('task31')['status'], 'SUBMITTED')
+        self.assertIn('발의', self.client.get('/').get_data(as_text=True))
+
+    def test_draft_reject_and_checks(self):
+        self.login('tester01@sonmap.net', 'member-password')
+        self.apply(step='draft', purpose='')
+        self.assertEqual(self.db.application('task31')['status'], 'DRAFT')
+        page = self.client.get('/tasks/new?draft=task31').get_data(as_text=True)
+        self.assertIn('value="고객 이탈 분석"', page)
+        self.assertIn('user02@sonmap.net', page)
+        self.assertIn('임시저장', self.client.get('/').get_data(as_text=True))
+        # Required fields and the vCPU/MEM rule are checked before anything is saved as a request.
+        self.assertIn('분석목적을 입력하세요', self.apply(purpose='').get_data(as_text=True))
+        self.assertIn('MEM 은 vCPU 의 1~8배', self.apply(cpu='2', memory_gib='32').get_data(as_text=True))
+        self.apply()
+        self.client.post('/logout')
+        self.login()
+        self.post('/applications/task31/reject', reason='목적 보완')
+        self.assertEqual(self.db.application('task31')['reason'], '목적 보완')
+        self.assertIn('반려', self.client.get('/').get_data(as_text=True))
+        self.assertTrue(self.client.get('/tasks/check?task=task99').get_json()['available'])
+        self.assertFalse(self.client.get('/tasks/check?task=sbx03').get_json()['available'] if
+                         self.post('/sync') else False)
+
+    def test_operator_application_is_submitted_and_bigquery_only_stays_stopped(self):
+        self.login()
+        self.apply(hub_use='bigquery')
+        payload = self.backend.submitted[-1]
+        self.assertEqual(schema_errors(payload), [])
+        self.assertFalse(payload['workload']['running'])
+        self.assertEqual(self.db.application('task31')['request_id'], payload['request_id'])
+
+    def test_list_filters_and_detail_sections(self):
+        self.login()
+        self.post('/sync')
+        self.apply()
+        page = self.client.get('/', query_string={'stage': '분석'}).get_data(as_text=True)
+        self.assertIn('<td>SBX03</td>', page)
+        self.assertNotIn('<td>TASK31</td>', page)
+        self.assertIn('<td>TASK31</td>', self.client.get('/', query_string={'q': '이탈'}).get_data(as_text=True))
+        detail = self.client.get('/tasks/sbx03').get_data(as_text=True)
+        for text in ('기본정보', '과제 인원', 'Sandbox 정보', '데이터 관리', '분석 모형', '진행 현황', '바로가기'):
+            self.assertIn(text, detail)
 
 
 if __name__ == '__main__':

@@ -1,19 +1,27 @@
 {% extends "base.html" %}
+{% set workload = document.workload %}{% set schedule = workload.get('schedule', {}) %}{% set life = document.get('lifecycle', {}) %}
+{% block pagebar %}
+<div class="pagebar"><span class="code">{{ task|upper }}</span><h1>{{ document.task.display_name }}</h1><span aria-hidden="true">★</span>
+  {% if life.get('status', 'ACTIVE') != 'ACTIVE' %}<span class="tag bad">{{ '보관됨' if life.status == 'ARCHIVED' else '삭제됨' }}</span>{% endif %}
+  <div class="actions"><a class="button" href="{{ url_for('request_list', task=task) }}">진행 현황</a><a class="button black" href="{{ url_for('index') }}">목록</a></div></div>
+{% endblock %}
 {% block content %}
-{% set workload = document.workload %}{% set schedule = workload.get('schedule', {}) %}
-<h1>{{ task }} <span class="muted">{{ document.task.display_name }}</span>
-  <span class="tag {{ 'on' if workload.running else 'off' }}">{{ '실행 중' if workload.running else '종료' }}</span>
-  {% set life = document.get('lifecycle', {}) %}{% if life.get('status', 'ACTIVE') != 'ACTIVE' %}<span class="tag bad">{{ '보관됨' if life.status == 'ARCHIVED' else '삭제됨' }}</span>{% endif %}</h1>
 {% if life.get('status') %}
 <div class="flash error">{{ '보관됨' if life.status == 'ARCHIVED' else '삭제됨' }} · {{ life.changed_at }} · {{ life.request_id }}
   {% if life.snapshots %}· 스냅샷 {{ life.snapshots|join(', ') }}{% endif %}</div>
 {% endif %}
+<div class="with-nav"><div>
+{% set expires = document.task.expires_on %}{% set fallback_name = document.task.display_name %}
+{% set fallback_members = document.identity.get('members', []) %}{% set area = workload.area %}
+{% include "_sandbox_info.html" %}
+
+<section class="section" id="sandbox">
+<h2>Sandbox 정보</h2>
 <div class="card">
-  <div class="grid">
-    <div><b>종류</b><br>{{ workload.area }}</div>
-    <div><b>Namespace</b><br>{{ workload.namespace }}</div>
-    <div><b>프로젝트</b><br>{{ document.project.project_id }}</div>
-    <div><b>문서 버전</b><br>{{ document.get('document_version', '-') }} · {{ document.request_id }}</div>
+  <div class="view">
+    <div><b>상태</b><span class="tag {{ 'on' if workload.running else 'off' }}">{{ '실행 중' if workload.running else '종료' }}</span></div>
+    <div><b>방식 · 규격</b>{% if workload.get('compute') == 'vm' %}GPU VM {{ workload.gpu.type }} × {{ workload.gpu.count }}{% else %}{% for pod in summary.pods %}{{ pod.name or 'jupyter' }} {{ pod.cpu }} vCPU / {{ pod.memory_gib }} GB{{ ' · ' if not loop.last }}{% endfor %}{% endif %}</div>
+    <div><b>문서 버전</b>{{ document.get('document_version', '-') }} · {{ document.request_id }}</div>
   </div>
   <p>{% for url in summary.urls %}<a href="{{ url }}" target="_blank" rel="noopener">{{ url }}</a><br>{% endfor %}
      {% if summary.vm %}GPU VM: {{ summary.vm.name }} ({{ summary.vm.zone }}){% endif %}</p>
@@ -85,16 +93,48 @@
 </form>
 {% endif %}
 
-<div class="card scroll"><h2 style="margin-top:0">요청 이력</h2>
+</section>
+
+<section class="section" id="data">
+<h2>데이터 관리</h2>
+<table>
+  <tr><th>자원</th><th>이름</th><th>관리</th></tr>
+  <tr><td>프로젝트</td><td class="wrap">{{ document.project.project_id }}</td><td>{{ '플랫폼이 생성' if document.project.manage else '기존 것 사용' }}</td></tr>
+  <tr><td>그룹</td><td class="wrap">{{ document.identity.group_email }}</td><td>{{ '플랫폼이 생성' if document.identity.manage_group else '기존 것 사용' }}</td></tr>
+  <tr><td>노트북 서비스 계정</td><td class="wrap">{{ document.identity.jupyter_gsa.email }}</td><td>{{ '플랫폼이 생성' if document.identity.jupyter_gsa.create else '기존 것 사용' }}</td></tr>
+  <tr><td>BigQuery 데이터셋</td><td class="wrap">{{ document.data.get('bigquery_dataset') or '-' }}</td><td>{{ '플랫폼이 생성' if document.data.manage else '기존 것 사용' }}</td></tr>
+  <tr><td>GCS 버킷</td><td class="wrap">{{ document.data.get('gcs_bucket') or '-' }}</td><td>{{ '플랫폼이 생성' if document.data.manage else '기존 것 사용' }}</td></tr>
+  <tr><td>GKE Namespace</td><td class="wrap">{{ workload.namespace }}</td><td>종류 {{ workload.area }}</td></tr>
+</table>
+</section>
+
+<section class="section" id="model">
+<h2>분석 모형</h2>
+<table>
+  <tr><th>Pod · 컨테이너</th><th>이미지</th><th>pip 패키지</th><th>실행 방식</th></tr>
+  {% if workload.get('compute') == 'vm' %}<tr><td>GPU VM</td><td class="wrap">{{ workload.vm.boot_image }}</td><td></td><td>VM</td></tr>
+  {% else %}{% for pod in (workload.pods if workload.get('pods') else [{'name': '', 'containers': workload.containers, 'packages': workload.get('packages', {})}]) %}
+    {% for container in pod.containers %}<tr><td>{{ pod.name or 'jupyter' }} · {{ container.name }}</td><td class="wrap">{{ container.image }}</td>
+      <td class="wrap">{{ (pod.get('packages') or workload.get('packages', {})).get('pip', [])|join(', ') }}</td>
+      <td>{{ '이미지 설정' if workload.get('hub_config') == 'IMAGE' else '플랫폼 JupyterHub' }}</td></tr>{% endfor %}
+  {% endfor %}{% endif %}
+</table>
+</section>
+
+<section class="section" id="history">
+<h2>진행 현황</h2>
+<div class="scroll">
   <table><tr><th>요청</th><th>종류</th><th>상태</th><th>요청자</th><th>내용</th><th>시각 (UTC)</th></tr>
   {% for row in history %}<tr><td><a href="{{ url_for('request_detail', request_id=row.request_id) }}">{{ row.request_id }}</a></td><td>{{ row.action }}</td>
     <td><span class="tag {{ 'on' if row.status == 'SUCCEEDED' else ('bad' if row.status in ('FAILED', 'REJECTED', 'PARTIAL') else '') }}">{{ row.status }}</span></td>
     <td>{{ row.requested_by }}</td><td class="wrap">{{ row.note }}</td><td>{{ row.created_at }}</td></tr>
   {% else %}<tr><td colspan="6" class="muted">포탈에서 낸 요청이 없습니다.</td></tr>{% endfor %}</table>
 </div>
+</section>
 {% if user.role == 'admin' %}
-<div class="card">
-  <h2 style="margin-top:0">종료 · 보관 · 삭제</h2>
+<section class="section" id="lifecycle">
+<h2>종료 · 보관 · 삭제</h2>
+<div class="card" style="margin-top:12px">
   {% if life.get('status') == 'ARCHIVED' %}
   <form method="post" action="{{ url_for('task_restore', task=task) }}" class="row"><input type="hidden" name="csrf" value="{{ csrf }}">
     <button>복원 (다시 시작 · ALB 경로 다시 연결)</button><span class="muted">Terraform 빌드로 적용됨 (수 분)</span></form>
@@ -118,5 +158,10 @@
   </form>
   {% endif %}
 </div>
+</section>
 {% endif %}
+</div>
+<nav class="jump"><b>바로가기</b><a href="#basic">기본 정보</a><a href="#people">과제 인원</a><a href="#sandbox">Sandbox 정보</a>
+  <a href="#data">데이터 관리</a><a href="#model">분석 모형</a><a href="#history">진행 현황</a>{% if user.role == 'admin' %}<a href="#lifecycle">종료 · 보관</a>{% endif %}</nav>
+</div>
 {% endblock %}

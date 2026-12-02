@@ -1,6 +1,9 @@
 {% extends "base.html" %}
+{% block pagebar %}
+<div class="pagebar"><h1>상시 Sandbox</h1>
+  <div class="actions"><a class="button pink" href="{{ url_for('task_new') }}">상시 Sandbox 신청 →</a></div></div>
+{% endblock %}
 {% block content %}
-<h1>과제</h1>
 {% if expiring %}
 <div class="flash error">만료 임박 · 지남:
   {% for item in expiring %}<a href="{{ url_for('task_detail', task=item.task) }}">{{ item.task }}</a>
@@ -9,37 +12,56 @@
   <span class="muted">· 과제 화면에서 연장(만료일 변경) 또는 종료·보관</span>
 </div>
 {% endif %}
-<form method="post" action="{{ url_for('sync') }}" class="row" style="margin:0 0 12px">
-  <input type="hidden" name="csrf" value="{{ csrf }}">
-  <button class="plain">목록 새로 읽기</button>
-  <span class="muted">과제 문서(GCS)와 요청 상태를 다시 읽습니다.</span>
+
+<form method="get" class="filters">
+  <label>진행단계</label>
+  <select name="stage"><option value="">전체</option>{% for stage in stages %}<option {{ 'selected' if filters.stage == stage }}>{{ stage }}</option>{% endfor %}</select>
+  <label>요청일</label>
+  <input type="date" name="date_from" value="{{ filters.date_from }}"> ~ <input type="date" name="date_to" value="{{ filters.date_to }}">
+  <input type="text" name="q" value="{{ filters.q }}" placeholder="과제코드 · Sandbox명 · 부서 · 관리자" style="min-width:260px">
+  <a class="button plain" href="{{ url_for('index') }}">↻ 초기화</a>
+  <button>검색</button>
 </form>
+
 <form method="post" action="{{ url_for('scale') }}">
 <input type="hidden" name="csrf" value="{{ csrf }}">
-<div class="card scroll">
-<table>
-  <tr>{% if user.role == 'admin' %}<th></th>{% endif %}<th>과제</th><th>종류</th><th>이름</th><th>방식</th><th>상태</th><th>규격</th><th>종료 · 시작</th><th>접속</th><th></th></tr>
-  {% for row in rows %}{% set s = row.summary %}
+<div class="row" style="margin:0 0 8px">
+  <span>전체 <b style="color:var(--link)">{{ total }}</b>건</span>
+  <span class="muted" style="margin-left:auto">과제 문서(GCS) · 요청 상태를 다시 읽기</span>
+  <button class="plain" form="sync-form">목록 새로 읽기</button>
+</div>
+<div class="scroll">
+<table class="list">
+  <tr>{% if user.role == 'admin' %}<th></th>{% endif %}<th>번호</th><th>과제코드</th><th>상시 Sandbox명</th><th>수행부서</th><th>대표관리자</th>
+      <th>대행여부</th><th>대행담당자</th><th>분석데이터유형</th><th>요청일</th><th>과제진행단계</th><th>Jupyter</th><th>접속</th></tr>
+  {% for item in items %}{% set row = item.task_row %}
   <tr>
-    {% if user.role == 'admin' %}<td><input type="checkbox" name="task" value="{{ row.task }}" aria-label="{{ row.task }} 선택"></td>{% endif %}
-    <td><a href="{{ url_for('task_detail', task=row.task) }}">{{ row.task }}</a></td>
-    <td>{{ row.area }}</td><td>{{ row.display_name }}</td>
-    <td>{{ 'GPU VM' if row.compute == 'vm' else ('Pod ' ~ s.pods|length ~ '개') }}</td>
-    <td><span class="tag {{ 'on' if row.running else 'off' }}">{{ '실행 중' if row.running else '종료' }}</span>
-        {% if s.get('lifecycle', 'ACTIVE') != 'ACTIVE' %}<span class="tag bad">{{ '보관' if s.lifecycle == 'ARCHIVED' else '삭제' }}</span>{% endif %}</td>
-    <td>{% for pod in s.pods %}{{ pod.name or 'jupyter' }}: {{ pod.cpu }} CPU / {{ pod.memory_gib }} GiB{% if not pod.running %} (중지){% endif %}<br>{% endfor %}
-        {% if s.vm %}{{ s.vm.name }}{% endif %}</td>
-    <td>{{ s.schedule.get('stop', portal.default_stop) }}{% if s.schedule.get('start') %} · {{ s.schedule.start }}{% endif %}
-        {% if s.schedule.get('exempt_until') %}<br><span class="tag">예외 ~{{ s.schedule.exempt_until }}</span>{% endif %}</td>
-    <td>{% for url in s.urls %}<a href="{{ url }}" target="_blank" rel="noopener">{{ url.split('/', 3)[3] }}</a><br>{% endfor %}</td>
-    <td><button class="plain" form="run-{{ row.task }}">{{ '종료' if row.running else '시작' }}</button></td>
+    {% if user.role == 'admin' %}<td>{% if row %}<input type="checkbox" name="task" value="{{ item.task }}" aria-label="{{ item.task }} 선택">{% endif %}</td>{% endif %}
+    <td>{{ total - (page - 1) * size - loop.index0 }}</td>
+    <td>{{ item.task|upper }}</td>
+    <td class="name"><a href="{{ url_for('task_detail', task=item.task) if row else url_for('application_detail', task=item.task) }}">{{ item.name or item.task }}</a></td>
+    <td>{{ item.department }}</td><td>{{ item.manager }}</td><td>{{ item.delegate }}</td><td>{{ item.delegate_name }}</td>
+    <td>{{ item.data_type }}</td><td>{{ item.requested }}</td>
+    <td><span class="tag {{ 'on' if item.stage == '분석' else ('bad' if item.stage in ('반려', '실패', '삭제') else ('off' if item.stage in ('임시저장', '보관') else '')) }}">{{ item.stage }}</span></td>
+    <td>{% if row %}<span class="tag {{ 'on' if row.running else 'off' }}">{{ '실행 중' if row.running else '종료' }}</span>
+        <button class="plain" form="run-{{ item.task }}">{{ '종료' if row.running else '시작' }}</button>{% endif %}</td>
+    <td>{% if row %}{% for url in row.summary.urls %}<a href="{{ url }}" target="_blank" rel="noopener">열기</a>{{ ' ' if not loop.last }}{% endfor %}{% endif %}</td>
   </tr>
-  {% else %}<tr><td colspan="10" class="muted">표시할 과제가 없습니다. '목록 새로 읽기' 를 눌러 보세요.</td></tr>
+  {% else %}<tr><td colspan="13" class="empty">조회된 데이터가 없습니다. '목록 새로 읽기' 를 눌러 보세요.</td></tr>
   {% endfor %}
 </table>
 </div>
+{% if pages > 1 %}
+<div class="pager">
+  {% for number in range(1, pages + 1) %}
+    {% if number == page %}<span class="now">{{ number }}</span>
+    {% else %}<a href="{{ url_for('index', page=number, **filters) }}">{{ number }}</a>{% endif %}
+  {% endfor %}
+</div>
+{% endif %}
+
 {% if user.role == 'admin' %}
-<div class="card">
+<div class="card" style="margin-top:22px">
   <h2 style="margin-top:0">일괄 시작 · 종료</h2>
   <div class="grid">
     <div><label>대상</label>
@@ -58,6 +80,7 @@
 </div>
 {% endif %}
 </form>
+<form id="sync-form" method="post" action="{{ url_for('sync') }}"><input type="hidden" name="csrf" value="{{ csrf }}"></form>
 {% for row in rows %}
 <form id="run-{{ row.task }}" method="post" action="{{ url_for('task_running', task=row.task) }}">
   <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="running" value="{{ 'false' if row.running else 'true' }}">

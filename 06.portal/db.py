@@ -34,6 +34,17 @@ CREATE TABLE IF NOT EXISTS requests (
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS applications (
+    task TEXT PRIMARY KEY,
+    status TEXT NOT NULL,
+    requested_by TEXT NOT NULL,
+    info TEXT NOT NULL,
+    form TEXT NOT NULL,
+    request_id TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS schedule_runs (
     task TEXT NOT NULL,
     day TEXT NOT NULL,
@@ -126,6 +137,36 @@ class Database:
     def update_request(self, request_id: str, status: str, result: dict) -> None:
         self.execute("UPDATE requests SET status = ?, result = ?, updated_at = ? WHERE request_id = ?",
                      (status, json.dumps(result, ensure_ascii=False), now(), request_id))
+
+    # ------------------------------------------------------------------ applications (상시 Sandbox 신청)
+    # DRAFT 임시 저장 · PENDING 승인 대기 · REJECTED 반려 · SUBMITTED 승인되어 CREATE 제출됨.
+    # info = 화면 정보 (분석 목적 · 기간 · 부서 · 인원 …), form = 신청 화면 값 (다시 열기 · 승인 때 사용).
+    def save_application(self, task: str, status: str, requested_by: str, info: dict, form: dict,
+                         request_id: str = "", reason: str = "") -> None:
+        current = self.application(task)
+        created = current["created_at"] if current else now()
+        self.execute("DELETE FROM applications WHERE task = ?", (task,))
+        self.execute(
+            "INSERT INTO applications (task, status, requested_by, info, form, request_id, reason, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (task, status, requested_by, json.dumps(info, ensure_ascii=False), json.dumps(form, ensure_ascii=False),
+             request_id, reason, created, now()))
+
+    def application(self, task: str) -> dict | None:
+        rows = self.execute("SELECT * FROM applications WHERE task = ?", (task,))
+        return self._application(rows[0]) if rows else None
+
+    def applications(self) -> list[dict]:
+        return [self._application(row) for row in self.execute("SELECT * FROM applications ORDER BY created_at DESC")]
+
+    @staticmethod
+    def _application(row: dict) -> dict:
+        row["info"] = json.loads(row["info"])
+        row["form"] = json.loads(row["form"])
+        return row
+
+    def delete_application(self, task: str) -> None:
+        self.execute("DELETE FROM applications WHERE task = ?", (task,))
 
     def requests(self, limit: int = 100, task: str = "") -> list[dict]:
         if task:

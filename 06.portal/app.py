@@ -15,6 +15,7 @@ from functools import wraps
 from pathlib import Path
 
 from flask import Flask, abort, flash, jsonify, redirect, render_template, request, session, url_for
+from werkzeug.datastructures import MultiDict
 from werkzeug.security import check_password_hash
 
 import api_spec
@@ -134,11 +135,53 @@ def create_app(config: dict | None = None, database: Database | None = None, pro
     @app.get("/")
     @login_required
     def index(user):
+        """상시 Sandbox 목록: applications (신청) and tasks (적용된 과제) in one table."""
         rows = [row for row in db.tasks() if visible(user, row)]
         today = datetime.now(timezone.utc).date()
         notice = documents.expiring([dict(row["summary"], task=row["task"]) for row in rows], today,
                                     int(config.get("expiry_notice_days", 7)))
-        return render_template("tasks.html", rows=rows, expiring=notice)
+        items = sandbox_items(user)
+        filters = {key: request.args.get(key, "").strip() for key in ("stage", "date_from", "date_to", "q")}
+        if filters["stage"]:
+            items = [item for item in items if item["stage"] == filters["stage"]]
+        if filters["date_from"]:
+            items = [item for item in items if item["requested"] and item["requested"] >= filters["date_from"]]
+        if filters["date_to"]:
+            items = [item for item in items if item["requested"] and item["requested"] <= filters["date_to"]]
+        if filters["q"]:
+            word = filters["q"].lower()
+            items = [item for item in items if any(word in str(item[key]).lower()
+                                                   for key in ("task", "name", "department", "manager"))]
+        size = 10
+        pages = max((len(items) + size - 1) // size, 1)
+        page = min(max(int(request.args.get("page", "1") or 1), 1), pages)
+        return render_template("tasks.html", rows=rows, expiring=notice, items=items[(page - 1) * size:page * size],
+                               total=len(items), page=page, pages=pages, size=size, filters=filters,
+                               stages=documents.STAGE_LABELS)
+
+    def sandbox_items(user: dict) -> list[dict]:
+        applications = {item["task"]: item for item in db.applications()}
+        tasks = {row["task"]: row for row in db.tasks()}
+        items = []
+        for code in set(applications) | set(tasks):
+            application, task_row = applications.get(code), tasks.get(code)
+            mine = application is not None and application["requested_by"] == user["email"]
+            if user["role"] != "admin" and not mine and not (task_row and visible(user, task_row)):
+                continue
+            request_row = db.request(application["request_id"]) if application and application["request_id"] \
+                and task_row is None else None
+            info = application["info"] if application else {}
+            delegate = next((item for item in info.get("people", []) if item.get("delegate") == "Y"), None)
+            items.append({
+                "task": code, "name": info.get("display_name") or (task_row or {}).get("display_name", ""),
+                "department": info.get("department", ""), "manager": application["requested_by"] if application else "",
+                "delegate": "Y" if delegate else ("N" if application else ""),
+                "delegate_name": delegate["email"] if delegate else "", "data_type": info.get("data_type", ""),
+                "requested": application["created_at"][:10] if application else "",
+                "stage": documents.stage_of(application, task_row, request_row), "task_row": task_row,
+                "application": application,
+            })
+        return sorted(items, key=lambda item: (item["requested"], item["task"]), reverse=True)
 
     @app.post("/sync")
     @login_required
@@ -152,25 +195,140 @@ def create_app(config: dict | None = None, database: Database | None = None, pro
             flash(f"과제 목록을 읽지 못했습니다: {error}", "error")
         return redirect(request.form.get("back") or url_for("index"))
 
+    # ------------------------------------------------------------------ 상시 Sandbox 신청
+    def form_page(form, user: dict, status: int = 200):
+        return render_template("task_new.html", form=form, **image_browser(),
+                               member_domains=documents.member_domains(config), layouts=documents.LAYOUTS,
+                               hub=documents.hub_options(config), data_types=documents.DATA_TYPES,
+                               representative=user["email"]), status
+
+    def code_in_use(task: str, user: dict) -> str:
+        """Why a task code cannot be applied for, or ""."""
+        if task in {row["task"] for row in db.tasks()}:
+            return f"이미 있는 과제입니다: {task} · 과제 화면에서 시작 · 자원 변경을 하세요"
+        application = db.application(task)
+        if application and (application["requested_by"] != user["email"] and user["role"] != "admin"):
+            return f"다른 신청이 쓰고 있는 과제 코드입니다 (중복): {task}"
+        if application and application["status"] in ("PENDING", "SUBMITTED") and documents.stage_of(
+                application, None, db.request(application["request_id"]) if application["request_id"] else None) != "실패":
+            return f"이미 신청된 과제 코드입니다 (중복): {task}"
+        return ""
+
+    def default_image() -> str:
+        if config.get("default_image"):
+            return config["default_image"]
+        images = images_or_empty()
+        return images[0]["uri"] if images else ""
+
+    def build_create(form, applicant: str) -> dict:
+        merged = documents.request_form(form, {"image": default_image() if (form.get("layout") or "single") == "single" else ""})
+        payload = documents.new_task_document(config, merged, applicant, backend.latest_release())
+        if form.get("hub_use") == "bigquery":
+            # BigQuery Only: the notebook exists but stays stopped until someone starts it.
+            payload["workload"]["running"] = False
+        return payload
+
     @app.route("/tasks/new", methods=["GET", "POST"])
-    @admin_required
+    @login_required
     def task_new(user):
-        if request.method == "POST":
-            try:
-                existing = {row["task"] for row in db.tasks()}
-                if request.form.get("task", "").strip() in existing:
-                    raise ValueError(f"이미 있는 과제입니다: {request.form['task'].strip()} · "
-                                     "과제 화면에서 시작 · 자원 변경을 하세요")
-                payload = documents.new_task_document(config, request.form, user["email"], backend.latest_release())
-            except (ValueError, KeyError, ProvisionerError) as error:
-                flash(str(error), "error")
-                return render_template("task_new.html", form=request.form, **image_browser(),
-                                       member_domains=documents.member_domains(config),
-                               layouts=documents.LAYOUTS)
-            return submit(payload, user, "과제 생성")
-        return render_template("task_new.html", form={}, **image_browser(),
-                               member_domains=documents.member_domains(config),
-                               layouts=documents.LAYOUTS)
+        """상시 Sandbox 신청. 임시 저장 = DRAFT. 승인 요청: 운영자는 바로 제출(자체 승인),
+        과제원은 승인 대기(PENDING) → 운영자가 신청 화면에서 승인 · 반려."""
+        if request.method == "GET":
+            draft = db.application(request.args.get("draft", ""))
+            if draft and (draft["requested_by"] == user["email"] or user["role"] == "admin"):
+                return form_page(MultiDict(draft["form"]), user)
+            return form_page(MultiDict(), user)
+        form = request.form
+        task = (form.get("task") or "").strip()
+        step = form.get("step", "request")
+        try:
+            reason = code_in_use(task, user)
+            if reason:
+                raise ValueError(reason)
+            if step == "draft":
+                if not documents.TASK_RE.fullmatch(task):
+                    raise ValueError("과제 코드를 먼저 입력하세요 (영문 소문자로 시작 3~20자)")
+                db.save_application(task, "DRAFT", user["email"], documents.application_info(form, user["email"]),
+                                    documents.form_lists(form))
+                flash(f"임시 저장했습니다 · {task}", "ok")
+                return redirect(url_for("application_detail", task=task))
+            if form.get("data_type") is not None:
+                documents.check_application(form, documents.member_domains(config))
+            payload = build_create(form, user["email"])
+        except (ValueError, KeyError, ProvisionerError) as error:
+            flash(str(error), "error")
+            return form_page(form, user)
+        info = documents.application_info(form, user["email"])
+        if user["role"] != "admin":
+            db.save_application(task, "PENDING", user["email"], info, documents.form_lists(form))
+            flash(f"승인 요청했습니다 · {task} (운영자 승인 후 생성)", "ok")
+            return redirect(url_for("application_detail", task=task))
+        db.save_application(task, "SUBMITTED", user["email"], info, documents.form_lists(form), payload["request_id"])
+        return submit(payload, user, "과제 생성")
+
+    @app.get("/tasks/check")
+    @login_required
+    def task_code_check(user):
+        """중복확인 button."""
+        task = request.args.get("task", "").strip()
+        if not documents.TASK_RE.fullmatch(task):
+            return jsonify(available=False, message="영문 소문자로 시작하는 3~20자(소문자·숫자·-)")
+        reason = code_in_use(task, user)
+        return jsonify(available=not reason, message=reason or "사용할 수 있는 과제 코드입니다")
+
+    def own_application(user: dict, task: str) -> dict:
+        application = db.application(task)
+        if application is None or (user["role"] != "admin" and application["requested_by"] != user["email"]):
+            abort(404)
+        return application
+
+    @app.get("/applications/<task>")
+    @login_required
+    def application_detail(user, task):
+        task_row = next((row for row in db.tasks() if row["task"] == task), None)
+        if task_row is not None and (user["role"] == "admin" or visible(user, task_row)):
+            return redirect(url_for("task_detail", task=task))
+        application = own_application(user, task)
+        request_row = db.request(application["request_id"]) if application["request_id"] else None
+        return render_template("application_detail.html", application=application, info=application["info"],
+                               stage=documents.stage_of(application, None, request_row), request_row=request_row)
+
+    @app.post("/applications/<task>/approve")
+    @admin_required
+    def application_approve(user, task):
+        application = own_application(user, task)
+        if application["status"] != "PENDING":
+            flash("승인 대기 중인 신청만 승인할 수 있습니다", "error")
+            return redirect(url_for("application_detail", task=task))
+        try:
+            payload = build_create(MultiDict(application["form"]), application["requested_by"])
+        except (ValueError, KeyError, ProvisionerError) as error:
+            flash(f"승인할 수 없습니다: {error}", "error")
+            return redirect(url_for("application_detail", task=task))
+        db.save_application(task, "SUBMITTED", application["requested_by"], application["info"], application["form"],
+                            payload["request_id"])
+        return submit(payload, {"email": application["requested_by"]}, f"과제 생성 (승인: {user['email']})")
+
+    @app.post("/applications/<task>/reject")
+    @admin_required
+    def application_reject(user, task):
+        application = own_application(user, task)
+        reason = request.form.get("reason", "").strip() or "사유 없음"
+        db.save_application(task, "REJECTED", application["requested_by"], application["info"], application["form"],
+                            application["request_id"], reason)
+        flash(f"반려했습니다 · {task}", "ok")
+        return redirect(url_for("application_detail", task=task))
+
+    @app.post("/applications/<task>/delete")
+    @login_required
+    def application_delete(user, task):
+        application = own_application(user, task)
+        if application["status"] not in ("DRAFT", "REJECTED"):
+            flash("임시 저장 · 반려된 신청만 지울 수 있습니다", "error")
+            return redirect(url_for("application_detail", task=task))
+        db.delete_application(task)
+        flash(f"신청을 지웠습니다 · {task}", "ok")
+        return redirect(url_for("index"))
 
     def images_or_empty(repository: str = "") -> list[dict]:
         path = "/images" + (f"?repository={quote(repository, safe='')}" if repository else "")
@@ -219,8 +377,10 @@ def create_app(config: dict | None = None, database: Database | None = None, pro
                 token = migration.login_token(workload["namespace"])
             except (ValueError, OSError) as error:
                 flash(str(error), "error")
+        application = db.application(task)
         return render_template(
             "task_detail.html", task=task, document=document, summary=current["summary"], simple=simple,
+            application=application, info=(application or {}).get("info", {}),
             document_json=json.dumps(document, ensure_ascii=False, indent=2), resources=resources,
             history=db.requests(20, task), images=images_or_empty() if simple else [], token=token)
 
@@ -385,10 +545,13 @@ def create_app(config: dict | None = None, database: Database | None = None, pro
     @app.get("/requests")
     @login_required
     def request_list(user):
-        rows = db.requests(200)
+        """요청 이력 (?task=<과제> 이면 그 과제의 진행 현황)."""
+        task = request.args.get("task", "")
+        rows = db.requests(200, task)
         if user["role"] != "admin":
-            rows = [row for row in rows if row["requested_by"] == user["email"]]
-        return render_template("requests.html", rows=rows)
+            rows = [row for row in rows if row["requested_by"] == user["email"]
+                    or (task and any(item["task"] == task and visible(user, item) for item in db.tasks()))]
+        return render_template("requests.html", rows=rows, task=task)
 
     @app.get("/requests/<request_id>")
     @login_required

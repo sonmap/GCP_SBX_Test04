@@ -1,16 +1,91 @@
 {% extends "base.html" %}
+{% block pagebar %}
+<div class="pagebar"><h1>상시 Sandbox 신청</h1>
+  <div class="actions">
+    <button form="apply" name="step" value="draft">임시 저장</button>
+    <button form="apply" class="pink" name="step" value="request">승인 요청</button>
+    <a class="button black" href="{{ url_for('index') }}">목록</a>
+  </div></div>
+{% endblock %}
 {% block content %}
-<h1>과제 신청</h1>
-{% include "_repository_picker.html" %}
-<form method="post" class="card">
+{% set people_emails = form.getlist('member_email') if form.getlist('member_email') else ((form.get('members') or '').replace(',', '\n').split('\n') | map('trim') | select | list) %}
+{% if not people_emails %}{% set people_emails = [representative] %}{% endif %}
+<div class="with-nav">
+<form method="post" id="apply" action="{{ url_for('task_new') }}">
   <input type="hidden" name="csrf" value="{{ csrf }}">
-  <div class="grid">
-    <div><label>과제 ID</label><input type="text" name="task" value="{{ form.get('task', '') }}" required pattern="[a-z][a-z0-9-]{2,19}" placeholder="예: task31"></div>
-    <div><label>과제 이름</label><input type="text" name="display_name" value="{{ form.get('display_name', '') }}" required minlength="3" maxlength="80"></div>
-    <div><label>종류</label><select name="area">{% for area in portal.areas %}<option {{ 'selected' if form.get('area') == area }}>{{ area }}</option>{% endfor %}</select></div>
-    <div><label>만료일</label><input type="date" name="expires_on" value="{{ form.get('expires_on', '') }}" required></div>
-  </div>
-  <h2>신청 유형</h2>
+
+  <section class="section" id="basic">
+    <h2>기본 정보</h2>
+    <div class="fields">
+      <div><label class="req">과제 코드</label>
+        <div class="inputrow"><input type="text" name="task" value="{{ form.get('task', '') }}" required pattern="[a-z][a-z0-9-]{2,19}" placeholder="과제코드를 입력해주세요 (예: task31)">
+          <button type="button" class="plain" id="code-check">중복확인</button></div>
+        <span class="muted" id="code-result">영문 소문자로 시작 3~20자 · 과제 ID 로 쓰임</span></div>
+      <div><label class="req">상시 Sandbox명</label><input type="text" name="display_name" value="{{ form.get('display_name', '') }}" required minlength="3" maxlength="80" placeholder="과제명을 입력해주세요"></div>
+      <div><label class="req">분석 데이터 유형</label>
+        <div style="padding-top:6px">{% for item in data_types %}<label class="inline"><input type="radio" name="data_type" value="{{ item }}" {{ 'checked' if form.get('data_type', 'MNO') == item }}> {{ item }}</label>{% endfor %}</div></div>
+      <div class="full"><label class="req">분석목적</label><textarea name="purpose" placeholder="과제의 목적을 상세히 작성해주세요">{{ form.get('purpose', '') }}</textarea></div>
+      <div class="full"><label class="req">활용계획</label><textarea name="plan" placeholder="내용을 입력해주세요">{{ form.get('plan', '') }}</textarea></div>
+      <div><label class="req">분석 기간</label>
+        <div class="inputrow"><input type="date" name="period_start" value="{{ form.get('period_start', '') }}"> <span style="align-self:center">-</span>
+          <input type="date" name="period_end" value="{{ form.get('period_end', form.get('expires_on', '')) }}"></div>
+        <span class="muted">종료일 = 과제 만료일</span></div>
+      <div><label>사업 부서</label><input type="text" name="department" value="{{ form.get('department', '') }}" placeholder="예: 데이터레이크팀"></div>
+      <div><label>종류 (영역)</label><select name="area">{% for area in portal.areas %}<option {{ 'selected' if form.get('area') == area }}>{{ area }}</option>{% endfor %}</select></div>
+      <div class="full"><label>첨부파일</label>
+        <table><tr><th>첨부파일 요약</th><th>설명</th><th>첨부파일</th></tr>
+          <tr><td colspan="3" class="empty">조회된 데이터가 없습니다 <span class="muted">(시험 포탈은 첨부를 저장하지 않음)</span></td></tr></table></div>
+    </div>
+  </section>
+
+  <section class="section" id="people">
+    <h2>과제 인원</h2>
+    <div class="fields two">
+      <div><label class="req">대표관리자</label><input type="text" value="{{ representative }}" readonly></div>
+      <div><label>사업 부서</label><input type="text" id="department-copy" value="{{ form.get('department', '') }}" readonly></div>
+    </div>
+    <table class="list rows" id="member-rows">
+      <tr><th style="width:60px">번호</th><th>이름 (이메일)</th><th>부서</th><th>대행 여부 (대표관리자)</th><th style="width:150px"></th></tr>
+      {% set departments = form.getlist('member_dept') %}{% set delegates = form.getlist('member_delegate') %}
+      {% for email in people_emails %}
+      <tr><td data-number>{{ loop.index }}</td>
+        <td><input type="text" name="member_email" value="{{ email }}" placeholder="user01@{{ member_domains[0] if member_domains else '' }}"></td>
+        <td><input type="text" name="member_dept" value="{{ departments[loop.index0] if loop.index0 < departments|length }}"></td>
+        <td><select name="member_delegate" style="width:90px">{% for value in ('N', 'Y') %}<option {{ 'selected' if (delegates[loop.index0] if loop.index0 < delegates|length else 'N') == value }}>{{ value }}</option>{% endfor %}</select></td>
+        <td><button type="button" class="plain" data-add-row="member-rows">추가</button> <button type="button" class="plain" data-remove-row>삭제</button></td></tr>
+      {% endfor %}
+    </table>
+    <p class="muted">허용 도메인: {{ member_domains | join(', ') }} · 과제 인원은 과제 그룹의 구성원으로 등록됨 · 대행 여부 Y = 대표관리자 업무를 대신함</p>
+  </section>
+
+  <section class="section" id="hub">
+    <h2>Jupyter Hub 정보</h2>
+    <div class="fields two">
+      <div><label>Jupyter Hub(Python/R) 사용 여부</label>
+        <div style="padding-top:6px">
+          <label class="inline"><input type="radio" name="hub_use" value="bigquery" {{ 'checked' if form.get('hub_use') == 'bigquery' }}> BigQuery Only</label>
+          <label class="inline"><input type="radio" name="hub_use" value="jupyter" {{ 'checked' if form.get('hub_use', 'jupyter') != 'bigquery' }}> Jupyter Hub(Python/R) 사용</label></div></div>
+      <div><label>Slot</label><div style="padding-top:6px">{{ portal.get('bigquery_slots', 100) }}</div></div>
+    </div>
+    <div id="hub-size">
+      <label>Jupyter Hub 구성</label>
+      <table class="list">
+        <tr><th colspan="3">Jupyter Hub</th></tr>
+        <tr><th>vCPU</th><th>MEM(GB)</th><th>Disk(GB)</th></tr>
+        <tr>{% for name, default in (('cpu', 4), ('memory_gib', 32), ('disk_gb', 100)) %}
+          <td><select name="{{ name }}" style="max-width:220px">{% for value in hub[name] %}<option {{ 'selected' if (form.get(name) or default)|string == value|string }}>{{ value }}</option>{% endfor %}</select></td>{% endfor %}</tr>
+      </table>
+      <p class="muted">MEM 은 vCPU 의 1~8배 (예: vCPU 4 → 4~32 GB)</p>
+    </div>
+    <p class="muted" id="hub-bigquery" style="display:none">BigQuery Only: 노트북 환경은 만들어지지만 중지 상태로 둠. 필요할 때 과제 화면에서 시작.</p>
+    <div class="notice">과제 발의 후 변경 요청으로 자원(vCPU · MEM · Disk)을 늘릴 수 있습니다. (요청부서 비용 발생)</div>
+  </section>
+
+  <section class="section" id="platform">
+    <h2>플랫폼 설정 <span class="muted">(운영자 · 기본값이면 그대로 둠)</span></h2>
+    <details {{ 'open' if form.get('origin') == 'MIGRATED' or form.get('layout', 'single') != 'single' or form.get('compute') == 'vm' or user.role == 'admin' }}>
+    <summary>신청 유형 · 신청 형식 · 이미지 · 패키지 · GPU VM · 시작/종료 시간</summary>
+  <h3>신청 유형</h3>
   <div class="row">
     <label class="inline"><input type="radio" name="origin" value="NEW" {{ 'checked' if form.get('origin', 'NEW') != 'MIGRATED' }}> 신규 과제 <span class="muted">(그룹 · 프로젝트 · 데이터를 새로 만듦)</span></label>
     <label class="inline"><input type="radio" name="origin" value="MIGRATED" {{ 'checked' if form.get('origin') == 'MIGRATED' }}> 이전 과제 <span class="muted">(기존 VM 과제 · 기존 프로젝트와 데이터 디스크를 그대로 씀)</span></label>
@@ -20,10 +95,6 @@
     <div><label>기존 노트북 서비스 계정</label><input type="text" name="existing_gsa" value="{{ form.get('existing_gsa', '') }}" placeholder="sa-…@<프로젝트>.iam.gserviceaccount.com"></div>
   </div>
   <p class="muted" data-show="migrated">데이터 디스크는 스냅샷에서 복원해 GKE 프로젝트({{ portal.gke_project }})에 미리 만들어 둔 PD 이름을 아래 "기존 디스크" 칸에 넣음. 플랫폼이 그 디스크로 PV · PVC 를 만들어 Pod 에 붙임.</p>
-
-  <label>과제원 이메일 <span class="muted">(줄바꿈 또는 쉼표로 구분)</span></label>
-  <textarea name="members" required>{{ form.get('members', '') }}</textarea>
-  <p class="muted">허용 도메인: {{ member_domains | join(', ') }} · 과제원은 아래 그룹의 구성원으로 등록됨</p>
 
   <h2>자동으로 만들어지는 자원 <span class="muted">(과제 ID · 종류로 이름이 정해짐 · 입력 불필요)</span></h2>
   <div class="scroll">
@@ -63,7 +134,6 @@
   <h2>분석환경</h2>
   <div class="grid">
     <div><label>방식</label><select name="compute"><option value="gke">GKE Pod</option><option value="vm" {{ 'selected' if form.get('compute') == 'vm' }}>GPU VM</option></select></div>
-    <div><label>디스크 (GB)</label><input type="number" name="disk_gb" min="10" max="4000" value="{{ form.get('disk_gb', 100) }}" required></div>
     <div><label>영역</label><select name="zone">{% for zone in portal.zones %}<option {{ 'selected' if form.get('zone') == zone }}>{{ zone }}</option>{% endfor %}</select></div>
   </div>
 
@@ -85,16 +155,9 @@
   </table>
   <p class="muted">형식은 신청 후 바꿀 수 없음. 사용자별 Pod 는 나중에 추가 · 중지는 되지만 삭제는 안 됨.</p>
 
-  <div data-layout="single multi">
-    <div class="grid">
-      <div><label>Pod CPU</label><input type="number" name="cpu" min="1" max="64" value="{{ form.get('cpu', 4) }}"></div>
-      <div><label>Pod 메모리 (GiB)</label><input type="number" name="memory_gib" min="1" max="512" value="{{ form.get('memory_gib', 16) }}"></div>
-    </div>
-    <p class="muted">권장 규격: {% for size in portal.sizes %}{{ size.label }}{{ ' · ' if not loop.last }}{% endfor %}. 메모리는 CPU 의 1~8배.</p>
-  </div>
-
+  <p class="muted" data-layout="single multi">Pod CPU · 메모리 · 디스크는 위 "Jupyter Hub 구성" 값을 씀. 여러 컨테이너는 그 값을 나눠 씀.</p>
   <div data-layout="single">
-    <label>이미지 (digest)</label>
+    <label>이미지 (digest) <span class="muted">(비우면 기본 이미지)</span></label>
     <input type="text" name="image" list="image-list" value="{{ form.get('image', '') }}" placeholder="…/이미지@sha256:…">
   </div>
 
@@ -198,6 +261,35 @@
     toggle();
   })();
   </script>
-  <div class="row"><button>신청</button><a class="button plain" href="{{ url_for('index') }}">취소</a></div>
+    </details>
+  </section>
+  <script>
+  (function () {
+    var form = document.getElementById("apply");
+    var result = document.getElementById("code-result");
+    document.getElementById("code-check").addEventListener("click", function () {
+      var code = form.elements.task.value.trim();
+      fetch({{ url_for('task_code_check')|tojson }} + "?task=" + encodeURIComponent(code), {credentials: "same-origin"})
+        .then(function (response) { return response.json(); })
+        .then(function (body) { result.textContent = body.message; result.style.color = body.available ? "#1c7c3c" : "#c62828"; });
+    });
+    form.elements.department.addEventListener("input", function () {
+      document.getElementById("department-copy").value = form.elements.department.value;
+    });
+    function hub() {
+      var bigquery = (form.querySelector("input[name=hub_use]:checked") || {}).value === "bigquery";
+      document.getElementById("hub-size").style.display = bigquery ? "none" : "";
+      document.getElementById("hub-bigquery").style.display = bigquery ? "" : "none";
+    }
+    form.addEventListener("change", hub);
+    hub();
+    new MutationObserver(function () {
+      document.querySelectorAll("#member-rows [data-number]").forEach(function (cell, index) { cell.textContent = index + 1; });
+    }).observe(document.getElementById("member-rows"), {childList: true, subtree: true});
+  })();
+  </script>
 </form>
+<nav class="jump"><b>바로가기</b>
+  <a href="#basic">기본 정보</a><a href="#people">과제 인원</a><a href="#hub">Jupyter Hub 정보</a><a href="#platform">플랫폼 설정</a></nav>
+</div>
 {% endblock %}

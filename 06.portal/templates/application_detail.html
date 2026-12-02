@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block pagebar %}
+<div class="pagebar"><span class="code">{{ application.task|upper }}</span><h1>{{ info.get('display_name') or application.task }}</h1>
+  <span class="tag" style="background:#fff">{{ stage }}</span>
+  <div class="actions">
+    {% if user.role == 'admin' and application.status == 'PENDING' %}
+      <button form="approve" class="pink">승인</button>
+    {% endif %}
+    {% if application.status in ('DRAFT', 'REJECTED') or stage == '실패' %}
+      <a class="button" href="{{ url_for('task_new', draft=application.task) }}">{{ '다시 신청' if stage in ('반려', '실패') else '이어서 작성' }}</a>
+    {% endif %}
+    {% if request_row %}<a class="button" href="{{ url_for('request_detail', request_id=request_row.request_id) }}">진행 현황</a>{% endif %}
+    <a class="button black" href="{{ url_for('index') }}">목록</a>
+  </div></div>
+{% endblock %}
+{% block content %}
+<div class="with-nav"><div>
+  {% if application.status == 'REJECTED' %}<div class="flash error">반려 · {{ application.reason }}</div>{% endif %}
+  {% if stage == '실패' and request_row %}<div class="flash error">생성 실패 · {{ request_row.result.get('error', {}).get('message') if request_row.result.get('error') is mapping else request_row.result.get('error', '') }}</div>{% endif %}
+  {% if stage == '승인대기' %}<div class="notice">운영자 승인을 기다리는 중입니다. 승인되면 과제(그룹 · 프로젝트 · 데이터 · Jupyter)가 만들어집니다.</div>{% endif %}
+  {% set expires = info.get('period_end') %}{% set fallback_name = application.task %}{% set fallback_members = [] %}{% set area = info.get('area') %}
+  {% include "_sandbox_info.html" %}
+  <section class="section" id="hub">
+    <h2>Jupyter Hub 정보</h2>
+    <div class="view">
+      <div><b>Jupyter Hub(Python/R) 사용 여부</b>{{ 'BigQuery Only' if info.get('hub_use') == 'bigquery' else 'Jupyter Hub(Python/R) 사용' }}</div>
+      <div><b>Slot</b>{{ portal.get('bigquery_slots', 100) }}</div>
+      <div><b>vCPU · MEM · Disk</b>{{ info.get('cpu') }} · {{ info.get('memory_gib') }} GB · {{ info.get('disk_gb') }} GB</div>
+    </div>
+  </section>
+  <section class="section" id="progress">
+    <h2>진행</h2>
+    <div class="view">
+      <div><b>과제진행단계</b>{{ stage }}</div><div><b>신청 시각 (UTC)</b>{{ application.created_at }}</div><div><b>변경 시각 (UTC)</b>{{ application.updated_at }}</div>
+    </div>
+    {% if user.role == 'admin' and application.status == 'PENDING' %}
+    <form id="approve" method="post" action="{{ url_for('application_approve', task=application.task) }}"><input type="hidden" name="csrf" value="{{ csrf }}"></form>
+    <form method="post" action="{{ url_for('application_reject', task=application.task) }}" class="row">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="text" name="reason" placeholder="반려 사유" style="max-width:420px"><button class="danger">반려</button>
+    </form>
+    {% endif %}
+    {% if application.status in ('DRAFT', 'REJECTED') %}
+    <form method="post" action="{{ url_for('application_delete', task=application.task) }}" class="row">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><button class="plain">신청 삭제</button></form>
+    {% endif %}
+  </section>
+</div>
+<nav class="jump"><b>바로가기</b><a href="#basic">기본 정보</a><a href="#people">과제 인원</a><a href="#hub">Jupyter Hub 정보</a><a href="#progress">진행</a></nav>
+</div>
+{% endblock %}

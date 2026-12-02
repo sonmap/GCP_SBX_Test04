@@ -499,3 +499,108 @@ def expiring(summaries: list[dict], today, days: int = 7) -> list[dict]:
             found.append({"task": item["task"], "expires_on": expires, "days_left": left})
     return sorted(found, key=lambda item: item["days_left"])
 
+
+
+# ------------------------------------------------------------------ 상시 Sandbox 신청 화면
+# Business information of an application (purpose, period, department, people) is
+# kept by the portal (table applications). The request JSON gets only what the
+# platform needs: task code, name, expiry (= end of the analysis period), members.
+DATA_TYPES = ("MNO", "MVNO", "타사")
+HUB_OPTIONS = {"cpu": [2, 4, 8, 16], "memory_gib": [8, 16, 32, 64, 128], "disk_gb": [50, 100, 200, 500]}
+STAGE_LABELS = ("임시저장", "승인대기", "반려", "발의", "실패", "분석", "보관", "삭제")
+
+
+def hub_options(config: dict) -> dict:
+    return {**HUB_OPTIONS, **config.get("hub_options", {})}
+
+
+def form_lists(form) -> dict:
+    """Form values as {name: [values]} (saved with an application, reloaded as a MultiDict)."""
+    if hasattr(form, "getlist"):
+        return {key: form.getlist(key) for key in form.keys() if key != "csrf"}
+    return {key: (value if isinstance(value, list) else [value]) for key, value in form.items() if key != "csrf"}
+
+
+def people_from_form(form) -> list[dict]:
+    """과제 인원 rows: e-mail, department, 대행 여부 (Y/N)."""
+    if not hasattr(form, "getlist"):
+        return []
+    emails, departments, delegates = (form.getlist(name) for name in ("member_email", "member_dept", "member_delegate"))
+    people = []
+    for index, email in enumerate(emails):
+        email = email.strip()
+        if email:
+            people.append({"email": email, "department": (departments[index] if index < len(departments) else "").strip(),
+                           "delegate": "Y" if index < len(delegates) and delegates[index] == "Y" else "N"})
+    return people
+
+
+def application_info(form, requested_by: str) -> dict:
+    get = form.get
+    return {
+        "display_name": (get("display_name") or "").strip(), "data_type": get("data_type") or "",
+        "purpose": (get("purpose") or "").strip(), "plan": (get("plan") or "").strip(),
+        "period_start": get("period_start") or "", "period_end": get("period_end") or get("expires_on") or "",
+        "department": (get("department") or "").strip(), "area": get("area") or "",
+        "hub_use": get("hub_use") or "jupyter", "representative": requested_by, "people": people_from_form(form),
+        "cpu": get("cpu") or "", "memory_gib": get("memory_gib") or "", "disk_gb": get("disk_gb") or "",
+    }
+
+
+def check_application(form, domains: list[str] | None) -> None:
+    """Required fields of the 상시 Sandbox form (the screen of the existing portal)."""
+    task = (form.get("task") or "").strip()
+    if not TASK_RE.fullmatch(task):
+        raise ValueError("과제 코드는 영문 소문자로 시작하는 3~20자(소문자·숫자·-)여야 합니다")
+    if len((form.get("display_name") or "").strip()) < 3:
+        raise ValueError("상시 Sandbox명을 3자 이상 입력하세요")
+    if form.get("data_type") not in DATA_TYPES:
+        raise ValueError("분석 데이터 유형을 선택하세요")
+    for field, label in (("purpose", "분석목적"), ("plan", "활용계획")):
+        if not (form.get(field) or "").strip():
+            raise ValueError(f"{label}을 입력하세요")
+    start, end = form.get("period_start") or "", form.get("period_end") or ""
+    if not start or not end:
+        raise ValueError("분석 기간을 입력하세요")
+    if start > end:
+        raise ValueError("분석 기간의 시작일이 종료일보다 늦습니다")
+    people = people_from_form(form)
+    if not people:
+        raise ValueError("과제 인원을 한 명 이상 입력하세요")
+    checked_members(",".join(item["email"] for item in people), domains)
+    if form.get("hub_use", "jupyter") == "jupyter":
+        cpu, memory = positive_int(form.get("cpu"), "vCPU"), positive_int(form.get("memory_gib"), "MEM")
+        if memory < cpu or memory > 8 * cpu:
+            raise ValueError(f"MEM 은 vCPU 의 1~8배여야 합니다 (vCPU {cpu} → {cpu}~{8 * cpu} GB)")
+
+
+def request_form(form, defaults: dict):
+    """The form new_task_document reads: members from the 과제 인원 rows, expiry from
+    the end of the analysis period, image from the default when none was picked."""
+    from werkzeug.datastructures import MultiDict
+
+    merged = MultiDict(form_lists(form))
+    people = people_from_form(form)
+    if people:
+        merged.setlist("members", ["\n".join(item["email"] for item in people)])
+    if form.get("period_end"):
+        merged.setlist("expires_on", [form["period_end"]])
+    for name, value in defaults.items():
+        if value and not (merged.get(name) or "").strip():
+            merged.setlist(name, [value])
+    return merged
+
+
+def stage_of(application: dict | None, task_row: dict | None, request_row: dict | None) -> str:
+    """과제진행단계 shown in the list (same words as the existing portal where they exist)."""
+    if task_row is not None:
+        lifecycle = task_row["summary"].get("lifecycle", "ACTIVE")
+        return {"ARCHIVED": "보관", "DELETED": "삭제"}.get(lifecycle, "분석")
+    if application is None:
+        return "분석"
+    status = application["status"]
+    if status in ("DRAFT", "PENDING", "REJECTED"):
+        return {"DRAFT": "임시저장", "PENDING": "승인대기", "REJECTED": "반려"}[status]
+    if request_row is not None and request_row["status"] in ("FAILED", "REJECTED", "PARTIAL"):
+        return "실패"
+    return "발의"
