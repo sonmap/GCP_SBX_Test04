@@ -1,5 +1,5 @@
 """What a portal has to send and gets back: short requests (no source, no gke)
-and the reference client in 08.portal-guide."""
+and the reference client in 06.portal/portal-guide."""
 import copy
 import importlib.util
 import json
@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('provisioner_contract', ROOT / '03.sandbox_deploy/03.1.request/main.py')
 p = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(p)
-sys.path.insert(0, str(ROOT / '08.portal-guide'))
+sys.path.insert(0, str(ROOT / '06.portal/portal-guide'))
 import portal_client  # noqa: E402
 
 RELEASE = {'release_id': 'git-abc', 'archive_uri': 'gs://gcp-sbx-gke01-sbxtest01-bundles/platform-releases/git-abc/sandbox-source.zip',
@@ -185,14 +185,14 @@ class HealthTests(unittest.TestCase):
         # Cloud Run answers some paths ending in "z" itself (Google 404).
         client = p.app.test_client()
         self.assertEqual(client.get('/health').get_json(), {'status': 'ok'})
-        text = (ROOT / '07.e2e-test/README.md').read_text(encoding='utf-8')
+        text = (ROOT / '04.tests/e2e-test/README.md').read_text(encoding='utf-8')
         self.assertNotIn('provisioner-get.sh /healthz', text)
 
 
 class GuideExampleTests(unittest.TestCase):
     def test_json_examples_in_the_guide_follow_the_schema(self):
         import re as _re
-        text = (ROOT / '08.portal-guide/README.md').read_text(encoding='utf-8')
+        text = (ROOT / '06.portal/portal-guide/README.md').read_text(encoding='utf-8')
         blocks = [json.loads(block) for block in _re.findall(r"```json\n(.*?)```", text, _re.S)]
         checked = 0
         for block in blocks:

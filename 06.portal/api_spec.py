@@ -3,7 +3,7 @@
 One source for three outputs:
   * the web page /api-docs of this portal
   * /api-docs/openapi.json (OpenAPI 3.1, for Swagger UI / Postman / code generators)
-  * 08.portal-guide/openapi.json in the repository (written by `python3 api_spec.py`)
+  * 06.portal/portal-guide/openapi.json in the repository (written by `python3 api_spec.py`)
 
 The request bodies are the JSON Schemas the Provisioner itself validates with
 (03.sandbox_deploy/03.1.request/*.schema.json), so the page never drifts from them."""
@@ -13,7 +13,7 @@ from pathlib import Path
 
 HERE = Path(__file__).parent
 REQUEST_DIR = HERE.parent / "03.sandbox_deploy" / "03.1.request"
-GUIDE_FILE = HERE.parent / "08.portal-guide" / "openapi.json"
+GUIDE_FILE = HERE / "portal-guide" / "openapi.json"
 
 SCHEMAS = {
     "TaskDocument": ("sandbox-request.schema.json", "과제 문서 (CREATE · UPDATE)",

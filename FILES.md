@@ -8,14 +8,17 @@ flowchart LR
   classDef run fill:#e8f1ff,stroke:#2f6fd0,color:#222
   classDef ui fill:#fbeff2,stroke:#c2185b,color:#222
   classDef test fill:#e9f7ee,stroke:#1c7c3c,color:#222
-  A["02.infra-setup<br/>1차 인프라 (수작업 명령서)"]:::doc --> B["03.sandbox_deploy<br/>과제 자동화 (Provisioner · Terraform · 실행기)"]:::run
-  B --> C["06.portal<br/>시험 포탈 (Flask · PostgreSQL)"]:::ui
-  B --> D["05.migration<br/>VM 과제 일괄 이전"]:::run
-  C --> E["08.portal-guide<br/>실제 포탈 개발 가이드"]:::doc
-  B --> F["07.e2e-test<br/>실환경 시험 절차"]:::doc
-  B -.-> G["04.tests<br/>로컬 검증"]:::test
-  H["09.architecture<br/>구성도 · 개선점"]:::doc
-  I["10.pc-connect · 11.daily-ops<br/>PC 연결 · 매일 중지/시작"]:::doc
+  subgraph MAIN["주 업무 폴더"]
+    A["02.infra-setup<br/>1차 인프라 (수작업 명령서)"]:::doc --> B["03.sandbox_deploy<br/>과제 자동화 (Provisioner · Terraform · 실행기)"]:::run
+    B --> D["05.migration<br/>VM 과제 일괄 이전"]:::run
+    B --> C["06.portal<br/>시험 포탈 · portal-guide (실제 포탈 개발 가이드)"]:::ui
+  end
+  subgraph SUB["보조 폴더"]
+    H["01.docs<br/>시작 안내 · architecture (구성도 · 개선점)"]:::doc
+    G["04.tests<br/>로컬 검증 · e2e-test (실환경 시험 절차)"]:::test
+    I["10.pc-connect · 11.daily-ops<br/>PC 연결 · 매일 중지/시작"]:::doc
+  end
+  B -.-> G
 ```
 
 | 표시 | 뜻 |
@@ -32,7 +35,7 @@ flowchart LR
 | `README.md` | 문서 | 저장소 소개 · 폴더 순서 · Test04 에서 추가된 기능 |
 | `FILES.md` | 문서 | 이 파일 |
 | `.gitignore` | 설정 | Terraform 상태 · `.local/` · 포탈 설정(`config.json`) · DB 파일 제외 |
-| `01.docs/README.md` | 문서 | 시작 안내 3줄 (1차 구축 → 과제 자동화 → 이전). **최상위 README 와 중복 · 정리 후보** |
+| `01.docs/README.md` | 문서 | 문서 목차 · 시작 순서 (구성도 · 개선점 · 파일 안내로 연결) |
 
 ## 02.infra-setup — 1차 인프라 (수작업)
 
@@ -169,17 +172,17 @@ flowchart LR
 | `templates/` (15개) | 실행 | 화면: `base` · `tasks` · `task_new` · `application_detail` · `task_detail` · `_sandbox_info` · `images` · `requests` · `request_detail` · `migrate` · `ops` · `api_docs` · `login` · `_schedule` · `_repository_picker` |
 | `README.md` | 문서 | 설치 · 화면 구성 · 진행단계 |
 
-## 07 ~ 11 문서
+## 01.docs · 04.tests/e2e-test · 06.portal/portal-guide · 10 · 11
 
 | 파일 | 내용 |
 |---|---|
-| `07.e2e-test/README.md` | 실환경 시험 T3 ~ T23 · 결과 기록표 |
-| `08.portal-guide/README.md` | 실제 포탈 개발 가이드 (호출 순서 · JSON · 상태 값 · DB · 선택 기능) |
-| `08.portal-guide/openapi.json` | OpenAPI 3.1 (`api_spec.py` 가 생성 · 손으로 고치지 않음) |
-| `08.portal-guide/portal_client.py` | 포탈 개발자용 참조 클라이언트 |
-| `09.architecture/README.md` · `01~04 .mmd/.png` | 전체 구성 · 요청 흐름 · 네트워크 · 과제 구조 그림 |
-| `09.architecture/big.json` | 큰 그림 렌더링 설정 (Mermaid ELK). 그림을 다시 만들 때만 |
-| `09.architecture/improvements/` (30개) | 개선점 13개 AS-IS / TO-BE 그림 · 구현 후 흐름(14) · 상태표 |
+| `04.tests/e2e-test/README.md` | 실환경 시험 T3 ~ T23 · 결과 기록표 (실제 업무가 아니라 시험 절차라 04.tests 아래) |
+| `06.portal/portal-guide/README.md` | 실제 포탈 개발 가이드 (호출 순서 · JSON · 상태 값 · DB · 선택 기능) |
+| `06.portal/portal-guide/openapi.json` | OpenAPI 3.1 (`api_spec.py` 가 생성 · 손으로 고치지 않음) |
+| `06.portal/portal-guide/portal_client.py` | 포탈 개발자용 참조 클라이언트 |
+| `01.docs/architecture/README.md` · `01~04 .mmd/.png` | 전체 구성 · 요청 흐름 · 네트워크 · 과제 구조 그림 |
+| `01.docs/architecture/big.json` | 큰 그림 렌더링 설정 (Mermaid ELK). 그림을 다시 만들 때만 |
+| `01.docs/architecture/improvements/` (30개) | 개선점 13개 AS-IS / TO-BE 그림 · 구현 후 흐름(14) · 상태표 |
 | `10.pc-connect/` | PC 에서 포탈 · Jupyter 연결 (PowerShell) |
 | `11.daily-ops/README.md` | 매일 중지 · 시작 · 상태 확인 |
 
@@ -188,8 +191,7 @@ flowchart LR
 | 대상 | 이유 | 권장 |
 |---|---|---|
 | `03.1.request/examples/new-task.json` · `migrated-task.json` · `migrated-multi-container.json` | 2.0 초기 예시 · 참조 없음 · 같은 내용을 `v21-*` · `test-task*` 가 대신함 | 삭제 |
-| `01.docs/README.md` | 최상위 README 와 중복 · 참조 없음 | 삭제 (최상위 README 로 충분) |
 | `run-request.sh` | `submit-request.sh` 와 역할 중복 (2.0 시험 과제 전용) | 명령서 · e2e · 테스트의 참조를 `submit-request.sh` 로 바꾼 뒤 삭제 |
-| `09.architecture/01~04` 그림 | 개선 ③~⑪ 이전 구성 (대기열 · 보관 · 드리프트 없음) | 다시 그리거나 `improvements/14-implemented` 를 같이 보도록 안내 |
+| `01.docs/architecture/01~04` 그림 | 개선 ③~⑪ 이전 구성 (대기열 · 보관 · 드리프트 없음) | 다시 그리거나 `improvements/14-implemented` 를 같이 보도록 안내 |
 | `02.infra-setup/reference/cloudbuild-private-gke-vpn-design.md` · `check-private-gke.yaml` | VPN 방식 검토 자료 · 지금은 DNS 엔드포인트 사용 | 유지 (운영 폐쇄망에서 다시 볼 수 있음) |
 | 저장소 밖: `ar-sbxtest01-platform` 플랫폼 이미지 | 릴리스마다 쌓임 | 명령서 5-12 정리 정책 |

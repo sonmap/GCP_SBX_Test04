@@ -450,7 +450,7 @@ gcloud builds log "${BUILD_ID}" --project="${SBX_GKE_PROJECT}" --region="${REGIO
 
 ## 포탈 연동 규격
 
-> 포탈 담당자용 전체 가이드는 [08.portal-guide/README.md](../08.portal-guide/README.md) 에 있음. 2.1 부터 요청 JSON 의 `source` · `gke` 는 생략 가능(플랫폼이 채움).
+> 포탈 담당자용 전체 가이드는 [06.portal/portal-guide/README.md](../06.portal/portal-guide/README.md) 에 있음. 2.1 부터 요청 JSON 의 `source` · `gke` 는 생략 가능(플랫폼이 채움).
 
 포탈은 **업로드 1번 + 호출 1번**으로 신청하고, **조회**로 결과를 받습니다. `run-request.sh` · `request-status.sh` 가 이 규격의 실행 예제입니다.
 
@@ -579,11 +579,11 @@ Provisioner 가 GKE 의 Deployment replicas(GPU VM 은 VM 시작 · 종료)를 �
 | `POST /drift` · `GET /drift` | Infra Manager 미리보기로 상태 ↔ 실제 비교 | `ops-check.sh drift-wait` |
 | `POST /tick` · `NOTIFY_TOPIC` | 대기열 처리 + 완료 알림(Pub/Sub, 1회) | 포탈 예약 실행기가 5분마다 |
 
-권한 · 설정: 1차 명령서 5-8 ~ 5-11. 실환경 시험: [07.e2e-test](../07.e2e-test/README.md) T18 ~ T23.
+권한 · 설정: 1차 명령서 5-8 ~ 5-11. 실환경 시험: [04.tests/e2e-test](../04.tests/e2e-test/README.md) T18 ~ T23.
 
 ### 포탈 없이 시험하기
 
-단계별 실환경 테스트 순서는 [07.e2e-test/README.md](../07.e2e-test/README.md) 에 있습니다. 쓰는 스크립트는 네 가지입니다.
+단계별 실환경 테스트 순서는 [04.tests/e2e-test/README.md](../04.tests/e2e-test/README.md) 에 있습니다. 쓰는 스크립트는 네 가지입니다.
 
 | 스크립트 | 하는 일 |
 |---|---|

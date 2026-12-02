@@ -2,18 +2,23 @@
 
 [Test03](https://github.com/sonmap/GCP_SBX_Test03) `main`(`c4bbb9c`)을 그대로 복사한 뒤(첫 커밋), 고객 요구사항을 받기 위한 기능을 더한 저장소입니다. Test03 은 그대로 둡니다.
 
+**주 업무 폴더 4개**
+
 | 순서 | 폴더 | 내용 | 방식 |
 |---|---|---|---|
 | 1 | [02.infra-setup](02.infra-setup/infra-setup-commend.md) | VPC · GKE · 내부 ALB · AR · 버킷 · 계정. **5장 = Test04 추가 권한** | **수작업** (명령서) |
-| 2 | [03.sandbox_deploy](03.sandbox_deploy/README.md) | 과제 생성 · 변경 · 시작 · 종료 · 이미지 빌드 | **Terraform 자동화** + 직접 적용 |
-| 3 | [06.portal](06.portal/README.md) | 과제원 · 운영자 화면, 예약 실행기 (infra-son01) | Flask + PostgreSQL |
-| 4 | [05.migration](05.migration/README.md) | 기존 VM 과제를 Pod 로 이전 | 스크립트 + 같은 Terraform |
-| 5 | [07.e2e-test](07.e2e-test/README.md) | **실환경 테스트 절차** (명령어로 단계별 확인) | 명령서 |
-| 6 | [08.portal-guide](08.portal-guide/README.md) | **포탈 연동 개발 가이드** (포탈 담당자용) + 참조 코드 | 문서 + Python |
-| 7 | [09.architecture](09.architecture/README.md) | 구성도 (Mermaid + PNG) · 개선점 AS-IS / TO-BE | 문서 |
-| 8 | [10.pc-connect](10.pc-connect/README.md) · [11.daily-ops](11.daily-ops/README.md) | PC 에서 내부망 연결 · 매일 중지 / 시작 | 스크립트 + 문서 |
-| - | [04.tests](04.tests/README.md) | 로컬 검증 | `unittest` |
-| - | [FILES.md](FILES.md) | **폴더 · 파일 하나하나 설명** · 정리 후보 | 문서 |
+| 2 | [03.sandbox_deploy](03.sandbox_deploy/README.md) | 과제 생성 · 변경 · 시작 · 종료 · 이미지 빌드 · 보관 · 갱신 | **Terraform 자동화** + 직접 적용 |
+| 3 | [05.migration](05.migration/README.md) | 기존 VM 과제를 Pod 로 이전 (일괄) | 스크립트 + 같은 Terraform |
+| 4 | [06.portal](06.portal/README.md) | 과제원 · 운영자 화면, 예약 실행기 (infra-son01) · **포탈 개발 가이드** [portal-guide](06.portal/portal-guide/README.md) | Flask + PostgreSQL |
+
+**보조 폴더**
+
+| 폴더 | 내용 |
+|---|---|
+| [01.docs](01.docs/README.md) | 시작 안내 · 구성도 [architecture](01.docs/architecture/README.md) (Mermaid + PNG · 개선점 AS-IS / TO-BE) |
+| [04.tests](04.tests/README.md) | 로컬 검증 (`unittest`) · 실환경 시험 절차 [e2e-test](04.tests/e2e-test/README.md) |
+| [10.pc-connect](10.pc-connect/README.md) · [11.daily-ops](11.daily-ops/README.md) | PC 에서 내부망 연결 · 매일 중지 / 시작 |
+| [FILES.md](FILES.md) | **폴더 · 파일 하나하나 설명** · 정리 후보 |
 
 ## Test04 에서 추가된 것
 

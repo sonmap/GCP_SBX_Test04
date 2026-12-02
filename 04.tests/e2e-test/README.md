@@ -310,7 +310,7 @@ cat ~/.ssh/gcp_sbx_test04.pub
 if [ -d ~/GCP_SBX_Test04/.git ]; then git -C ~/GCP_SBX_Test04 pull -q origin main; else git clone -q git@github-test04:sonmap/GCP_SBX_Test04.git ~/GCP_SBX_Test04; fi
 cd ~/GCP_SBX_Test04
 git log --oneline -1
-ls 03.sandbox_deploy/update-task.sh 06.portal/install.sh 07.e2e-test/README.md
+ls 03.sandbox_deploy/update-task.sh 06.portal/install.sh 04.tests/e2e-test/README.md
 ```
 
 | 정상 출력 | 실패 시 |

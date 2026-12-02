@@ -9,11 +9,11 @@
 | 이 문서 | 역할 분담, 연동 방법, 기능별 개발 방법, 개발 수준 |
 | [`openapi.json`](openapi.json) | API 명세 (OpenAPI 3.1). Swagger UI · Postman 으로 가져와 사용. 시험 포탈 `/api-docs` 화면과 같은 내용 |
 | [`portal_client.py`](portal_client.py) | 연동 참조 코드 (Python). 다른 언어로 옮길 때 기준 |
-| [`../03.sandbox_deploy/03.1.request/sandbox-request.schema.json`](../03.sandbox_deploy/03.1.request/sandbox-request.schema.json) | 과제 문서 JSON 규격 (JSON Schema) |
-| [`../03.sandbox_deploy/03.1.request/bulk-scale.schema.json`](../03.sandbox_deploy/03.1.request/bulk-scale.schema.json) | 일괄 시작 · 종료 JSON 규격 |
-| [`../03.sandbox_deploy/03.1.request/image-build.schema.json`](../03.sandbox_deploy/03.1.request/image-build.schema.json) | 이미지 빌드 JSON 규격 |
-| [`../03.sandbox_deploy/03.1.request/examples/`](../03.sandbox_deploy/03.1.request/examples/) | 요청 JSON 예시 |
-| [`../06.portal/`](../06.portal/README.md) | 시험용 포탈 (참조 구현). 실제 포탈은 별도 개발 |
+| [`../03.sandbox_deploy/03.1.request/sandbox-request.schema.json`](../../03.sandbox_deploy/03.1.request/sandbox-request.schema.json) | 과제 문서 JSON 규격 (JSON Schema) |
+| [`../03.sandbox_deploy/03.1.request/bulk-scale.schema.json`](../../03.sandbox_deploy/03.1.request/bulk-scale.schema.json) | 일괄 시작 · 종료 JSON 규격 |
+| [`../03.sandbox_deploy/03.1.request/image-build.schema.json`](../../03.sandbox_deploy/03.1.request/image-build.schema.json) | 이미지 빌드 JSON 규격 |
+| [`../03.sandbox_deploy/03.1.request/examples/`](../../03.sandbox_deploy/03.1.request/examples/) | 요청 JSON 예시 |
+| [`../06.portal/`](../../06.portal/README.md) | 시험용 포탈 (참조 구현). 실제 포탈은 별도 개발 |
 
 기준: GCP_SBX_Test04 `main`. 주소 · 이름은 시험 환경(`sbxtest01`, `sonmap.net`) 값이며 운영에서는 운영 값으로 바뀜.
 
@@ -502,7 +502,7 @@ flowchart LR
 |---|---|
 | 규격 검사 | JSON Schema 파일 3개로 포탈에서 미리 검사 (선택) |
 | 연동 시험 | 시험 환경 Provisioner 에 요청. 시험용 호출 계정은 플랫폼 담당이 발급 |
-| 명령어 시험 | `03.sandbox_deploy/submit-request.sh`, `update-task.sh`, `provisioner-get.sh` 가 포탈과 같은 호출을 함 (`07.e2e-test/README.md`) |
+| 명령어 시험 | `03.sandbox_deploy/submit-request.sh`, `update-task.sh`, `provisioner-get.sh` 가 포탈과 같은 호출을 함 (`04.tests/e2e-test/README.md`) |
 | 참조 화면 | `06.portal` (Flask). 화면 흐름 · JSON 생성 로직 참고용 |
 | 참조 코드 | `portal_client.py` — 업로드 · 호출 · 조회 · 문서 갱신 |
 

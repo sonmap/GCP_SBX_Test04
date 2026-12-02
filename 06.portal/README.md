@@ -191,4 +191,4 @@ journalctl -u sandbox-portal-scheduler.service -n 20 --no-pager
 
 개발자 계정 추가: `.venv/bin/python manage.py add-user <이메일> member`
 
-명세 원본은 `api_spec.py` 이며 요청 JSON 규격은 Provisioner 가 검사에 쓰는 `*.schema.json` 을 그대로 읽음. 바꾼 뒤 `python3 06.portal/api_spec.py` 로 `08.portal-guide/openapi.json` 을 다시 만듦.
+명세 원본은 `api_spec.py` 이며 요청 JSON 규격은 Provisioner 가 검사에 쓰는 `*.schema.json` 을 그대로 읽음. 바꾼 뒤 `python3 06.portal/api_spec.py` 로 `06.portal/portal-guide/openapi.json` 을 다시 만듦.
