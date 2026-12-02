@@ -1601,6 +1601,16 @@
                 }
               }
             }
+          },
+          "options": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "요청 처리 선택 사항. full_apply=true: UPDATE 라도 바뀌지 않은 단계를 건너뛰지 않고 모든 단계를 다시 적용함 (기본 false).",
+            "properties": {
+              "full_apply": {
+                "type": "boolean"
+              }
+            }
           }
         },
         "$defs": {

@@ -189,8 +189,109 @@ class BundleAndBuildTests(unittest.TestCase):
         self.assertTrue(alb['name'].endswith('sbxtest01-automation-runner:git-test123'))
 
 
-if __name__ == '__main__':
-    unittest.main()
+@mock.patch.dict(os.environ, ENV)
+class SkipUnchangedStageTests(unittest.TestCase):
+    """UPDATE applies only the stages whose bundle changes (2026-12-02: an image
+    change ran all five Infrastructure Manager deployments, 10-15 minutes)."""
+
+    def assemble(self, request, applied):
+        bucket = mock.Mock()
+        bucket.name = ENV['BUNDLE_BUCKET']
+        bucket.blob.side_effect = lambda name: name
+        calls = []
+
+        def download(source, destination):
+            calls.append(source['release_id'])
+            shutil.copytree(TF, destination / 'deployments')
+            return destination
+        with mock.patch.object(p.storage, 'Client') as client, \
+                mock.patch.object(p, 'download_source_archive', side_effect=download), \
+                mock.patch.object(p, 'upload_immutable'):
+            client.return_value.bucket.return_value = bucket
+            _, manifest = p.assemble_bundles(request, b'{}', applied=applied)
+        return manifest, calls
+
+    @staticmethod
+    def update_of(applied, **changes):
+        request = copy.deepcopy(applied)
+        request.update(action='UPDATE', request_id='REQ-LOCAL-TEST-002')
+        for path, value in changes.items():
+            target = request
+            keys = path.split('.')
+            for key in keys[:-1]:
+                target = target[int(key)] if key.isdigit() else target[key]
+            target[keys[-1]] = value
+        return request
+
+    def test_image_change_applies_only_the_workload(self):
+        applied = make_request()
+        request = self.update_of(applied, **{'workload.containers.0.image': applied['workload']['containers'][0]['image'][:-4] + 'ffff'})
+        manifest, calls = self.assemble(request, applied)
+        self.assertEqual(list(manifest['bundles']), ['50-workload'])
+        self.assertEqual(manifest['skipped_stages'], ['05-group', '10-project', '30-project-iam', '40-data'])
+        self.assertEqual(calls, ['git-test123'])   # same release: one download
+
+    def test_member_change_also_applies_the_group(self):
+        applied = make_request()
+        request = self.update_of(applied, **{'identity.members': ['tester01@sonmap.net']})
+        manifest, _ = self.assemble(request, applied)
+        self.assertEqual(sorted(manifest['bundles']), ['05-group', '50-workload'])
+
+    def test_new_release_with_the_same_stage_code_still_skips(self):
+        applied = make_request()
+        request = self.update_of(applied, **{'workload.cpu': 4, 'source.release_id': 'git-new456'})
+        manifest, calls = self.assemble(request, applied)
+        self.assertEqual(list(manifest['bundles']), ['50-workload'])
+        self.assertEqual(sorted(calls), ['git-new456', 'git-test123'])
+
+    def test_comparison_error_means_a_full_apply(self):
+        applied = make_request()
+        request = self.update_of(applied, **{'workload.cpu': 4})
+        with mock.patch.object(p, 'unchanged_stages', side_effect=RuntimeError('boom')):
+            manifest, _ = self.assemble(request, applied)
+        self.assertEqual(len(manifest['bundles']), 5)
+        self.assertEqual(manifest['skipped_stages'], [])
+
+    def test_build_applies_only_the_bundled_stages(self):
+        request = self.update_of(make_request(), **{'workload.cpu': 4})
+        with mock.patch.object(p, 'bundle_manifest', return_value={'bundles': {'50-workload': {}}}), \
+                mock.patch.object(p.cloudbuild_v1, 'CloudBuildClient'), \
+                mock.patch.object(p.cloudbuild_v1, 'Build', side_effect=lambda spec: spec), \
+                mock.patch.object(p.cloudbuild_v1, 'CreateBuildRequest', side_effect=lambda **kw: kw) as create:
+            p.start_build(request, 'gs://r/x', 'gs://b/requests/x/git-test123')
+        script = create.call_args.kwargs['build']['steps'][0]['args'][-1]
+        self.assertEqual(script.count('gcloud infra-manager deployments apply'), 1)
+        self.assertIn('-workload', script)
+        self.assertNotIn('sleep 60', script)   # the group wait only follows 05-group
+
+    def test_when_skipping_is_allowed(self):
+        applied = dict(make_request(), action='UPDATE')
+        update = dict(applied, request_id='REQ-LOCAL-TEST-002')
+        with mock.patch.object(p, 'task_busy', return_value=False), \
+                mock.patch.object(p, 'task_queued', return_value=False), \
+                mock.patch.object(p, 'last_deploy_succeeded', return_value=True):
+            self.assertTrue(p.skip_unchanged_allowed(update, applied))
+            self.assertFalse(p.skip_unchanged_allowed(dict(update, action='CREATE'), applied))
+            self.assertFalse(p.skip_unchanged_allowed(update, None))
+            self.assertFalse(p.skip_unchanged_allowed(dict(update, options={'full_apply': True}), applied))
+            self.assertFalse(p.skip_unchanged_allowed(update, dict(applied, lifecycle={'status': 'ARCHIVED'})))
+            with mock.patch.dict(os.environ, {'SKIP_UNCHANGED_STAGES': 'false'}):
+                self.assertFalse(p.skip_unchanged_allowed(update, applied))
+        with mock.patch.object(p, 'task_busy', return_value=False), \
+                mock.patch.object(p, 'task_queued', return_value=False), \
+                mock.patch.object(p, 'last_deploy_succeeded', return_value=False):
+            self.assertFalse(p.skip_unchanged_allowed(update, applied))   # last deployment failed
+        with mock.patch.object(p, 'task_busy', return_value=True):
+            self.assertFalse(p.skip_unchanged_allowed(update, applied))
+        with mock.patch.object(p, 'task_busy', return_value=False), \
+                mock.patch.object(p, 'task_queued', return_value=False), \
+                mock.patch.object(p, 'last_deploy_succeeded', side_effect=RuntimeError('api')):
+            self.assertFalse(p.skip_unchanged_allowed(update, applied))
+
+    def test_full_apply_option_is_valid_in_the_schema(self):
+        request = dict(make_request(), action='UPDATE', options={'full_apply': True})
+        self.assertEqual(schema_errors(request), [])
+        self.assertTrue(schema_errors(dict(request, options={'full_apply': 'yes'})))
 
 
 class ProviderSourceTests(unittest.TestCase):
@@ -207,3 +308,7 @@ class ProviderSourceTests(unittest.TestCase):
             self.assertEqual(p.provider_source_flag("10-project"), "--provider-source=SERVICE_MAINTAINED ")
         with mock.patch.dict(os.environ, {"PROVIDER_SOURCE": "mirror"}), self.assertRaises(ValueError):
             p.provider_source_flag("10-project")
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
 RUNTIME_ONLY_IGNORED = ("schema_version", "request_id", "approval", "action", "document_version", "requested_by",
-                        "lifecycle")
+                        "lifecycle", "options")
 DAYS = ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"]
 TASK_RE = re.compile(r"^[a-z][a-z0-9-]{2,19}$")
 TIME_RE = re.compile(r"^([01][0-9]|2[0-3]):[0-5][0-9]$")
@@ -365,6 +365,10 @@ def update_document(current: dict, changed: dict, requested_by: str, latest_sour
 def apply_task_form(current: dict, form: dict, domains: list[str] | None = None) -> dict:
     """The edit form of a single-Pod task: size, image, packages, schedule, members, running."""
     document = copy.deepcopy(current)
+    # options are per request: never carried over from the applied document.
+    document.pop("options", None)
+    if form.get("full_apply"):
+        document["options"] = {"full_apply": True}
     workload = document["workload"]
     workload["running"] = bool(form.get("running"))
     schedule = schedule_from_form(form)

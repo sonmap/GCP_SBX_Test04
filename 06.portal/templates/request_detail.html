@@ -26,7 +26,7 @@
 {% if r.get('stages') %}
 <div class="card scroll"><h2 style="margin-top:0">단계</h2>
   <table><tr><th>단계</th><th>상태</th><th>배포 이름</th></tr>
-  {% for stage in r.stages %}<tr><td>{{ stage.stage }}</td><td>{{ stage.state }}</td><td>{{ stage.deployment }}</td></tr>{% endfor %}</table></div>
+  {% for stage in r.stages %}<tr><td>{{ stage.stage }}</td><td>{% if stage.skipped %}<span class="muted">건너뜀 (변경 없음 · {{ stage.state }})</span>{% else %}{{ stage.state }}{% endif %}</td><td>{{ stage.deployment }}</td></tr>{% endfor %}</table></div>
 {% endif %}
 {% if r.get('tasks') and row.action in ('SCALE', 'UPGRADE') %}
 <div class="card scroll"><h2 style="margin-top:0">과제별 결과</h2>

@@ -84,7 +84,8 @@
   <label>과제원 이메일</label><textarea name="members">{{ document.identity.get('members', [])|join('\n') }}</textarea>
   {% endif %}
   {% include "_schedule.html" %}
-  <div class="row"><button>변경 요청</button><span class="muted">실행 여부와 시간만 바꾸면 바로 적용되고, 그 외는 배포가 실행됩니다.</span></div>
+  <label class="inline"><input type="checkbox" name="full_apply"> 전체 단계 다시 적용 <span class="muted">(보통은 끔 · 바뀐 단계만 적용되어 빠름. 손으로 고친 설정을 되돌릴 때만 켬)</span></label>
+  <div class="row"><button>변경 요청</button><span class="muted">실행 여부와 시간만 바꾸면 바로 적용되고, 그 외는 바뀐 단계만 배포됩니다 (이미지 · 사양 · pip: 50-workload 만).</span></div>
 </form>
 
 {% if user.role == 'admin' %}

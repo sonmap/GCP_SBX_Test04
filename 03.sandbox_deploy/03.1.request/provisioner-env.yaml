@@ -43,6 +43,8 @@ WI_IMPERSONATE_SA: ""
 # true = running·schedule 만 바뀐 UPDATE 와 SCALE 을 Cloud Build 없이 GKE 에 바로 적용.
 # sbx-manager 에 GKE 권한(1차 3-25)과 GKE_ENDPOINT_MODE=dns 가 필요하다.
 DIRECT_RUNTIME_UPDATES: "true"
+# UPDATE 는 바뀐 단계만 적용 (이미지 · 사양 · pip → 50-workload 만). "false" = 매번 모든 단계
+SKIP_UNCHANGED_STAGES: "true"
 # --- pip 패키지 저장소 (workload.packages) -------------------------------------
 # Artifact Registry PyPI 원격 저장소. index_url 이 없는 요청은 이 저장소에서 설치한다.
 # 과제 서비스 계정에 읽기 권한을 준다 (50-workload). 비우면 이미지 기본값(pypi.org).

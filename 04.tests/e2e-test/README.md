@@ -1383,6 +1383,34 @@ gcloud pubsub subscriptions pull "${NOTIFY_SUBSCRIPTION_NAME}" --project="${SBX_
 
 정상: `REQ-TASK02-… UPDATE SUCCEEDED task02` 1줄 (같은 요청은 한 번만).
 
+## T24. 바뀐 단계만 적용 (UPDATE 단축)
+
+이미지 · CPU · 메모리 · pip 만 바꾼 UPDATE 는 50-workload 하나와 ALB 확인만 실행됨. 05 · 10 · 30 · 40 은 "단계 코드 + 생성 파일 + 입력 값" 이 지금 적용된 것과 같으면 건너뜀.
+
+| 건너뛰지 않는 경우 (전체 적용) | 이유 |
+|---|---|
+| CREATE · RETRY · UPGRADE · 보관 복원 | 처음부터 맞춰야 함 |
+| 과제의 마지막 배포 빌드가 실패 · 취소 | 단계가 반쯤 적용됐을 수 있음 |
+| 같은 과제 요청이 진행 중 · 대기열에 있음 | 앞 요청이 값을 바꿀 수 있음 |
+| 포탈 "전체 단계 다시 적용" 체크 (`options.full_apply`) · `SKIP_UNCHANGED_STAGES: "false"` | 운영자 선택 |
+
+포탈: task01 → 변경 → 이미지만 바꿔 변경 요청. 요청 상세의 단계 표에서 05 · 10 · 30 · 40 이 "건너뜀 (변경 없음)" 이면 정상. 걸린 시간은 아래로 확인함.
+
+```bash
+# 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: Cloud Build 기록 (읽기 전용) | 실행 계정: user01@sonmap.net
+export SBX_GKE_PROJECT="gcp-sbx-gke01"
+export REGION="asia-northeast3"
+export ADMIN_ACCOUNT="user01@sonmap.net"
+export TASK_NAME="task01"
+gcloud builds list --project="${SBX_GKE_PROJECT}" --region="${REGION}" --account="${ADMIN_ACCOUNT}" \
+  --filter="tags=task-${TASK_NAME} AND tags=sandbox-deploy" --sort-by="~createTime" --limit=5 \
+  --format="table(createTime.date('%m-%d %H:%M', tz=Asia/Seoul), status, duration(start=startTime,end=finishTime,precision=0), tags[2])"
+```
+
+| 정상 | 실패 시 |
+|---|---|
+| 이미지 변경 빌드가 이전 빌드보다 짧음 (대략 절반 이하) · 로그에 `infra-manager deployments apply` 1번 | 요청 상세 오류 문구 · 빌드 로그 전달 |
+
 ## 결과 기록표
 
 | 단계 | 결과 (성공 / 실패) | 요청 번호 또는 비고 |
@@ -1407,6 +1435,7 @@ gcloud pubsub subscriptions pull "${NOTIFY_SUBSCRIPTION_NAME}" --project="${SBX_
 | T21 사전 점검 · 다시 시도 | 성공 | 없는 이미지 400 · REQ-RETRY-20261202005631 |
 | T22 릴리스 갱신 | 성공 | REQ-UPGRADE-20261202015113 · pip 있는 과제 재시작 → 수정 `a8db622` |
 | T23 ALB 대조 · 드리프트 · 알림 | 성공 (알림 미시험) | ALB 문제 0건 · drift-20261202t030453 IN_SYNC · Autopilot 기본값 무시 `b38d609` |
+| T24 바뀐 단계만 적용 | | |
 
 ## 이 절차에 없는 것
 

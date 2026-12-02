@@ -694,37 +694,82 @@ def upload_immutable(blob, content: bytes, content_type: str) -> None:
         return
 
 
+def prepare_stage(source_root: Path, stage: str, payload: dict, variables: dict, work: Path) -> Path:
+    """Root module of one stage with the request's generated files and variables."""
+    source = source_root / SOURCE_DEPLOYMENTS_DIR / stage
+    if not source.is_dir():
+        raise ValueError(f"missing Terraform root module: {stage}")
+    shutil.copytree(source, work)
+    if stage == "05-group":
+        write_static_group_imports(work, payload)
+    if stage == "40-data":
+        write_static_data_imports(work, payload)
+    if stage == "50-workload":
+        write_workload_moves(work, payload)
+    (work / "terraform.auto.tfvars.json").write_text(
+        json.dumps(variables[stage], indent=2, sort_keys=True), encoding="utf-8"
+    )
+    return work
+
+
+def tree_digest(root: Path) -> str:
+    """sha256 over the relative paths and contents (not times) of every file."""
+    digest = hashlib.sha256()
+    for path in sorted(root.rglob("*")):
+        if path.is_file():
+            digest.update(path.relative_to(root).as_posix().encode() + b"\0")
+            digest.update(hashlib.sha256(path.read_bytes()).digest())
+    return digest.hexdigest()
+
+
+def unchanged_stages(payload: dict, applied: dict, source_root: Path, temp: Path) -> list[str]:
+    """Stages whose bundle (Terraform code of the stage + generated files +
+    variables) is the same for the new document as for the applied one. The
+    last stage (50-workload / 60-gpu-vm) is never in the list."""
+    same_release = payload["source"]["release_id"] == applied.get("source", {}).get("release_id")
+    applied_root = source_root if same_release else download_source_archive(applied["source"], temp / "applied-source")
+    new_variables, old_variables = stage_variables(payload), stage_variables(applied)
+    old_stages = set(enabled_stages(applied))
+    skipped = []
+    for stage in enabled_stages(payload)[:-1]:
+        if stage not in old_stages:
+            continue
+        new = tree_digest(prepare_stage(source_root, stage, payload, new_variables, temp / "compare-new" / stage))
+        old = tree_digest(prepare_stage(applied_root, stage, applied, old_variables, temp / "compare-old" / stage))
+        if new == old:
+            skipped.append(stage)
+    return skipped
+
+
 def assemble_bundles(payload: dict, raw_request: bytes, prefix: str = "",
-                     stages: list[str] | None = None) -> tuple[str, dict]:
+                     stages: list[str] | None = None, applied: dict | None = None) -> tuple[str, dict]:
     """Per-stage Terraform bundles of one task document. prefix / stages are
-    given by the drift check (bundles of the applied document, last stage only)."""
+    given by the drift check (bundles of the applied document, last stage only).
+    applied: compare with this document and leave out the stages that would not
+    change (UPDATE fast path; see skip_unchanged_allowed). The build applies
+    exactly the stages of manifest["bundles"]."""
     request_id = payload["request_id"]
     release_id = payload["source"]["release_id"]
     prefix = prefix or f"requests/{request_id}/{release_id}"
     bucket = storage.Client().bucket(os.environ["BUNDLE_BUCKET"])
     variables = stage_variables(payload)
-    manifest = {"request_id": request_id, "release_id": release_id, "bundles": {}}
+    manifest = {"request_id": request_id, "release_id": release_id, "bundles": {}, "skipped_stages": []}
 
     with tempfile.TemporaryDirectory() as temp_dir:
         temp = Path(temp_dir)
         source_root = download_source_archive(payload["source"], temp / "source")
-        deployment_root = source_root / SOURCE_DEPLOYMENTS_DIR
-        for stage in stages or enabled_stages(payload):
+        selected = list(stages or enabled_stages(payload))
+        if applied is not None and stages is None:
+            try:
+                manifest["skipped_stages"] = unchanged_stages(payload, applied, source_root, temp)
+            except Exception:
+                # Comparison is an optimisation only: any doubt means a full apply.
+                app.logger.warning("stage comparison failed; applying every stage", exc_info=True)
+                manifest["skipped_stages"] = []
+            selected = [stage for stage in selected if stage not in manifest["skipped_stages"]]
+        for stage in selected:
             archive_name = STAGES[stage][0]
-            source = deployment_root / stage
-            if not source.is_dir():
-                raise ValueError(f"missing Terraform root module: {stage}")
-            work = temp / "work" / stage
-            shutil.copytree(source, work)
-            if stage == "05-group":
-                write_static_group_imports(work, payload)
-            if stage == "40-data":
-                write_static_data_imports(work, payload)
-            if stage == "50-workload":
-                write_workload_moves(work, payload)
-            (work / "terraform.auto.tfvars.json").write_text(
-                json.dumps(variables[stage], indent=2, sort_keys=True), encoding="utf-8"
-            )
+            work = prepare_stage(source_root, stage, payload, variables, temp / "work" / stage)
             archive = zip_directory(work)
             object_name = f"{prefix}/{archive_name}"
             upload_immutable(bucket.blob(object_name), archive, "application/zip")
@@ -757,7 +802,7 @@ def start_build(payload: dict, request_uri: str, bundle_prefix: str):
     service_account = f"projects/{project}/serviceAccounts/{tf_manager}"
 
     commands = ["set -euo pipefail"]
-    for stage in enabled_stages(payload):
+    for stage in bundle_stages(payload, bundle_prefix):
         archive = STAGES[stage][0]
         provider_source = provider_source_flag(stage)
         commands.append(
@@ -818,6 +863,63 @@ def start_build(payload: dict, request_uri: str, bundle_prefix: str):
         project_id=project,
         build=build,
     ))
+
+
+def bundle_manifest(bundle_prefix: str) -> dict:
+    """manifest.json of a bundle prefix; {} when it cannot be read. Then every
+    enabled stage is applied, and a stage left out of the bundle makes the
+    build fail on its missing zip (never a silent partial apply)."""
+    try:
+        bucket_name, prefix = parse_gs_uri(bundle_prefix)
+        blob = storage.Client().bucket(bucket_name).get_blob(f"{prefix}/manifest.json")
+        manifest = json.loads(blob.download_as_bytes()) if blob is not None else {}
+        return manifest if isinstance(manifest, dict) else {}
+    except Exception:
+        app.logger.warning("manifest of %s is unreadable", bundle_prefix, exc_info=True)
+        return {}
+
+
+def bundle_stages(payload: dict, bundle_prefix: str) -> list[str]:
+    """Stages the build applies: the bundles that were written (in stage order).
+    An older bundle without a manifest applies every enabled stage."""
+    bundles = bundle_manifest(bundle_prefix).get("bundles")
+    if not bundles:
+        return enabled_stages(payload)
+    return [stage for stage in enabled_stages(payload) if stage in bundles]
+
+
+def last_deploy_succeeded(task: str) -> bool:
+    """The newest deployment build of the task finished with SUCCESS. A failed or
+    cancelled one may have left a stage half-applied: then nothing is skipped."""
+    project, region = os.environ["SBX_GKE_PROJECT"], os.environ["GCP_REGION"]
+    builds = cloudbuild_client().list_builds(request=cloudbuild_v1.ListBuildsRequest(
+        parent=f"projects/{project}/locations/{region}", project_id=project, page_size=5,
+        filter=f'tags="task-{task}" AND tags="{DEPLOY_TAG}"',
+    ))
+    newest = None
+    for build in builds:
+        created = getattr(build, "create_time", None)
+        if newest is None or (created is not None and getattr(newest, "create_time", None) is not None
+                              and created > newest.create_time):
+            newest = build
+    return newest is not None and enum_name(newest.status) == "SUCCESS"
+
+
+def skip_unchanged_allowed(payload: dict, applied: dict | None) -> bool:
+    """UPDATE fast path: apply only the stages that change. Never for CREATE,
+    RETRY, UPGRADE, a restore, a busy task or after a failed deployment."""
+    if os.environ.get("SKIP_UNCHANGED_STAGES", "true") != "true":
+        return False
+    if applied is None or payload["action"] != "UPDATE" or lifecycle_status(applied) != "ACTIVE":
+        return False
+    if payload.get("options", {}).get("full_apply") or "source" not in applied:
+        return False
+    task = payload["task"]["name"]
+    try:
+        return not task_busy(task) and not task_queued(task) and last_deploy_succeeded(task)
+    except Exception:
+        app.logger.warning("cannot check the last deployment of %s; applying every stage", task, exc_info=True)
+        return False
 
 
 def provider_source_flag(stage: str) -> str:
@@ -1096,6 +1198,17 @@ def _request_status(request_id: str) -> tuple[dict, int, str]:
             result["error"] = {"step": "lifecycle", "stage": "", "message": f"build {build_status.lower()} (see log_url)"}
         return result, 200, prefix
     result["stages"] = stage_states(payload)
+    try:
+        stored_manifest = bucket.get_blob(f"{prefix}/manifest.json")
+        skipped = json.loads(stored_manifest.download_as_bytes()).get("skipped_stages", []) if stored_manifest else []
+    except Exception:
+        skipped = []
+    if skipped:
+        names = {STAGES[stage][1] for stage in skipped}
+        for item in result["stages"]:
+            if item["stage"] in names:
+                item["skipped"] = True   # unchanged by this request: not applied (state is the earlier apply)
+        result["skipped_stages"] = skipped
     postdeploy = bucket.get_blob(f"{prefix}/postdeploy.json")
     if postdeploy is not None:
         # The infrastructure is in place; a failed package install is a warning.
@@ -1128,7 +1241,7 @@ CLOUD_PLATFORM_SCOPE = "https://www.googleapis.com/auth/cloud-platform"
 # A newer release alone is no reason to rebuild: a start/stop is applied directly
 # and the task keeps the release it was last built with.
 RUNTIME_ONLY_IGNORED = ("schema_version", "request_id", "approval", "action", "document_version", "requested_by",
-                        "source", "lifecycle")
+                        "source", "lifecycle", "options")
 _cluster_hosts: dict[str, str] = {}
 
 
@@ -1772,6 +1885,17 @@ def queue_blobs() -> list:
     return sorted(bundle_bucket().list_blobs(prefix="queue/"), key=lambda blob: blob.name)
 
 
+def task_queued(task: str) -> bool:
+    """A request of this task is waiting in the queue (it would run first)."""
+    for blob in queue_blobs():
+        try:
+            if json.loads(blob.download_as_bytes()).get("task") == task:
+                return True
+        except NotFound:
+            continue
+    return False
+
+
 def queue_position(request_id: str) -> int:
     names = [blob.name for blob in queue_blobs()]
     return next((index + 1 for index, name in enumerate(names) if name.endswith(f"-{request_id}.json")), 0)
@@ -2022,7 +2146,7 @@ def preflight(payload: dict, applied: dict | None) -> list[str]:
 
 
 # ------------------------------------------------------------------ deploy one task document
-def deploy_document(payload: dict, raw: bytes, request_uri: str, applied: dict | None) -> dict:
+def deploy_document(payload: dict, raw: bytes, request_uri: str, applied: dict | None, full: bool = False) -> dict:
     """CREATE / UPDATE (and the documents RETRY and UPGRADE make): direct apply
     of running/schedule changes, else bundles + build (now or queued)."""
     validate_against_applied(payload, applied)
@@ -2041,11 +2165,14 @@ def deploy_document(payload: dict, raw: bytes, request_uri: str, applied: dict |
             # No route or permission to the cluster: the build can still do it.
             app.logger.exception("direct update failed; falling back to a build")
     # An archived task is restored by a build: the runner adds its ALB routes back.
-    bundle_prefix, manifest = assemble_bundles(payload, raw)
+    compare = applied if not full and skip_unchanged_allowed(payload, applied) else None
+    bundle_prefix, manifest = assemble_bundles(payload, raw, applied=compare)
     dispatched = dispatch_deploy(payload, request_uri, bundle_prefix)
     return {
         "request_id": payload["request_id"], "bundle_prefix": bundle_prefix,
-        "bundle_count": len(manifest["bundles"]), **dispatched, **({"warnings": warnings} if warnings else {}),
+        "bundle_count": len(manifest["bundles"]), "stages": list(manifest["bundles"]),
+        "skipped_stages": manifest.get("skipped_stages", []),
+        **dispatched, **({"warnings": warnings} if warnings else {}),
     }
 
 
@@ -2130,7 +2257,7 @@ def run_retry(payload: dict) -> dict:
     if again["action"] in LIFECYCLE_ACTIONS:
         result = run_lifecycle(again, raw)
     else:
-        result = deploy_document(again, raw, "", load_applied_request(again["task"]["name"]))
+        result = deploy_document(again, raw, "", load_applied_request(again["task"]["name"]), full=True)
     return {**result, "retry_of": original_id, "action": again["action"]}
 
 

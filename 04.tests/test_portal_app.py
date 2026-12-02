@@ -162,6 +162,14 @@ class DocumentTests(unittest.TestCase):
         kept = documents.apply_task_form(current, {**base, 'image': '', 'image_manual': ''})
         self.assertEqual(kept['workload']['containers'][0]['image'], current['workload']['containers'][0]['image'])
 
+    def test_full_apply_is_set_per_request_only(self):
+        current = dict(make_request(), options={'full_apply': True})   # left over in the applied document
+        size = current['workload']
+        base = {'running': 'on', 'cpu': '4', 'memory_gib': str(size['memory_gib']),
+                'disk_gb': str(size['storage']['size_gb'])}
+        self.assertNotIn('options', documents.apply_task_form(current, base))
+        self.assertEqual(documents.apply_task_form(current, {**base, 'full_apply': 'on'})['options'], {'full_apply': True})
+
     def test_a_size_change_moves_to_the_newest_release(self):
         current = make_request()
         changed = documents.apply_task_form(current, {'running': 'on', 'cpu': '16', 'memory_gib': '64', 'disk_gb': '200',
