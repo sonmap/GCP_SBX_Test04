@@ -51,10 +51,10 @@ flowchart LR
 
 | 항목 | 확인 |
 |---|---|
-| 2차 배포가 이미 동작 | `./03.sandbox_deploy/run-request.sh` 로 과제를 만들 수 있는 상태 |
+| 2차 배포가 이미 동작 | `./03.sandbox_deploy/submit-request.sh` 로 과제를 만들 수 있는 상태 |
 | Test04 릴리스 게시 | `03.sandbox_deploy/README.md` 1번. 규격 2.1 을 처리하는 Provisioner 가 배포됨 |
 | 1차 5-1 ~ 5-3 권한 | `02.infra-setup/infra-setup-commend.md` 5장 |
-| VM 의 gcloud 로그인 | `user01@sonmap.net` 으로 로그인되어 있고 `sbx-manager` · `tf-manager` 를 가장할 수 있음 (run-request.sh 와 같은 조건) |
+| VM 의 gcloud 로그인 | `user01@sonmap.net` 으로 로그인되어 있고 `sbx-manager` · `tf-manager` 를 가장할 수 있음 (submit-request.sh 와 같은 조건) |
 
 ## 1. 설치
 

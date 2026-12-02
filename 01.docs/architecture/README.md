@@ -1,16 +1,18 @@
 # 현재 자원 구성도 (2026-12-01 기준)
 
 기준: `./03.sandbox_deploy/inventory.sh` 조회 결과 (2026-12-01 16:50 KST) 와 GCP_SBX_Test04 `main` 코드.
-GitHub 화면은 Mermaid 를 바로 그림. 확대가 필요하면 같은 폴더의 고해상도 PNG 를 열어 봄.
+GitHub 화면은 아래 Mermaid 를 바로 그림. (2026-12-02 정리: 따로 두던 `01~04 .mmd · .png` 8개는 이 문서와 내용이 같아 삭제함)
 
-| 그림 | 내용 | 파일 |
-|---|---|---|
-| 1. 전체 구성 | 프로젝트별 자원과 연결 (사용자 · Shared VPC · 플랫폼 · AR · 과제 · 데이터 레이크 · Workspace) | [01-overall.png](01-overall.png) |
-| 2. 요청 처리 흐름 | 포탈 → 요청 버킷 → Provisioner → 바로 적용 / 배포 / 이미지 빌드 → 결과 조회 | [02-request-flow.png](02-request-flow.png) |
-| 3. 네트워크 상세 | 서브넷 · IP 대역 · 방화벽 · NAT · Private DNS · Restricted VIP · ALB 트래픽 경로 | [03-network.png](03-network.png) |
-| 4. 과제 1개의 자원 | task01 기준 배포 단계별 Terraform 자원과 ALB 연결 | [04-task.png](04-task.png) |
+> 이 4장은 2026-12-01 자원 조회 기준이며 개선 ③~⑪ (대기열 · 보관 · 재시도 · 갱신 · 드리프트 · ALB 대조) 이전 모습임. 구현 후 흐름은 [improvements/14-implemented.png](improvements/14-implemented.png) 를 함께 봄.
 
-PNG 다시 만들기: `mmdc -i 01-overall.mmd -o 01-overall.png -w 3000 -s 2 -b white -c big.json` (ELK 배치)
+| 그림 | 내용 |
+|---|---|
+| 1. 전체 구성 | 프로젝트별 자원과 연결 (사용자 · Shared VPC · 플랫폼 · AR · 과제 · 데이터 레이크 · Workspace) |
+| 2. 요청 처리 흐름 | 포탈 → 요청 버킷 → Provisioner → 바로 적용 / 배포 / 이미지 빌드 → 결과 조회 |
+| 3. 네트워크 상세 | 서브넷 · IP 대역 · 방화벽 · NAT · Private DNS · Restricted VIP · ALB 트래픽 경로 |
+| 4. 과제 1개의 자원 | task01 기준 배포 단계별 Terraform 자원과 ALB 연결 |
+
+고해상도 PNG 가 필요하면 해당 Mermaid 블록을 `x.mmd` 로 저장해 `mmdc -i x.mmd -o x.png -w 3000 -s 2 -b white -c big.json` (ELK 배치)
 
 ## 1. 전체 구성
 

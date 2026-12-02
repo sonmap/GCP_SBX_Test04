@@ -36,7 +36,6 @@ T9 와 T10 은 각각 새 과제 프로젝트를 만들고 결제 계정에 연�
 | `03.sandbox_deploy/provisioner-get.sh <경로>` | 조회 한 번 | 과제 목록 · 상세 · 자원 현황 화면 |
 | `03.sandbox_deploy/update-task.sh <과제> <항목>=<값> [<항목>=<값>] [--watch] [--dry-run]` | 기존 과제 변경. 항목: `running` `cpu` `memory_gib` `disk_gb` `image` `pip` `upgrade_pip` `stop` `start` `exempt_until` | 과제 상세의 변경 · 시작 · 종료 |
 | `03.sandbox_deploy/submit-request.sh <JSON 파일>` | 요청 JSON 1건 제출 | 일괄 시작 · 종료, 이미지 생성, 과제 신청 |
-| `03.sandbox_deploy/run-request.sh <JSON 파일>` | 2.0 예시로 과제 생성 | 과제 신청 |
 | `03.sandbox_deploy/request-status.sh <요청번호>` | 요청 결과 조회 | 요청 상세 화면 |
 | `03.sandbox_deploy/migrate-task.sh --task … --disk … --image … --project … --gsa … [--check-only] [--watch]` | 기존 VM 과제 이전 (점검 · JSON · 제출) | 과제 신청 · 이전 과제 |
 
@@ -149,7 +148,7 @@ kubectl -n sbx-general-task01 exec deploy/jupyter -c jupyter -- ls /home/jupyter
 ```bash
 # [T9] 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: 새 과제 task11 | 실행 계정: user01@sonmap.net | 가장: sbx-manager
 cd ~/GCP_SBX_Test04
-./03.sandbox_deploy/run-request.sh test-task11-sa.json --watch
+./03.sandbox_deploy/submit-request.sh .local/task11-create.json --watch   # v21-task01-create.json 에서 이름 · 영역 변경한 파일
 kubectl -n sbx-sa-task11 get deployment,service,pvc,resourcequota
 curl -sk -o /dev/null -w "HTTP %{http_code}\n" --resolve sbx.sonmap.net:443:172.31.96.2 https://sbx.sonmap.net/sa/task11/hub/login
 ```
@@ -681,12 +680,14 @@ kubectl -n sbx-general-task01 get pod -l '!sandbox/pod' -o jsonpath='{.items[0].
 
 ## T9. 신규 생성 (Pod 1개)
 
+> 2026-12-02 정리: `run-request.sh` · 2.0 예시 `test-task*.json` 삭제. 다시 할 때는 `submit-request.sh` 와 `v21-task01-create.json` 을 복사해 이름 · 영역을 바꾼 파일을 사용함.
+
 2.0 형식 예시로 새 과제 `task11`(종류 `sa`)을 만듭니다. Test04 의 Terraform 으로 과제가 처음부터 만들어지는지 확인합니다.
 
 ```bash
 # 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: 새 과제 task11 | 실행 계정: user01@sonmap.net | 가장: sbx-manager
 cd ~/GCP_SBX_Test04
-./03.sandbox_deploy/run-request.sh test-task11-sa.json --watch
+./03.sandbox_deploy/submit-request.sh .local/task11-create.json --watch   # v21-task01-create.json 에서 이름 · 영역 변경한 파일
 ```
 
 ```bash
@@ -795,7 +796,7 @@ cd ~/GCP_SBX_Test04
 mkdir -p .local
 python3 - <<'PY'
 import json
-path = "03.sandbox_deploy/03.1.request/examples/test-task11-sa.json"
+path = ".local/task11-create.json"   # T9 에서 만든 파일
 document = json.load(open(path, encoding="utf-8"))
 document["project"]["create_project"] = False   # 이미 있는 gcp-sbx-edp-task11 을 사용
 json.dump(document, open(".local/test-task11-adopt.json", "w", encoding="utf-8"), indent=2, ensure_ascii=False)

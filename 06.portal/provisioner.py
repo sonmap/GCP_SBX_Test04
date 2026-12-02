@@ -1,6 +1,6 @@
 """What the portal does towards the platform: put the request JSON in the request
 bucket and call the Provisioner (Cloud Run). Both go through gcloud, with the
-same identities run-request.sh uses, so the VM needs nothing but gcloud."""
+same identities submit-request.sh uses, so the VM needs nothing but gcloud."""
 import json
 import subprocess
 import tempfile

@@ -4,7 +4,7 @@
 
 ```mermaid
 flowchart LR
-    J["포탈<br/>(테스트: run-request.sh)"] -->|"① 요청 JSON 업로드"| G["GCS approved/"]
+    J["포탈<br/>(테스트: submit-request.sh)"] -->|"① 요청 JSON 업로드"| G["GCS approved/"]
     J -->|"② POST /provision"| R["Cloud Run Provisioner<br/>검증 · 번들"]
     G --> R
     J -.->|"③ GET /requests/요청번호"| R
@@ -47,7 +47,7 @@ flowchart TD
 ```mermaid
 sequenceDiagram
     autonumber
-    actor U as 포탈 (테스트: infra-son01 · run-request.sh)
+    actor U as 포탈 (테스트: infra-son01 · submit-request.sh)
     participant G as GCS requests/approved
     participant R as Cloud Run<br/>run-sbxtest01-provisioner
     participant B as GCS bundles
@@ -205,9 +205,9 @@ gcloud storage cat "gs://${BUNDLE_BUCKET}/platform-releases/${RELEASE_ID}/releas
 
 | 영역 | 과제 | 접속 주소 | Namespace | 요청 파일 |
 |---|---|---|---|---|
-| general | task01 | `https://sbx.sonmap.net/general/task01/` | `sbx-general-task01` | `test-task01-general.json` |
-| sa | task11 | `https://sbx.sonmap.net/sa/task11/` | `sbx-sa-task11` | `test-task11-sa.json` |
-| com | task21 | `https://sbx.sonmap.net/com/task21/` | `sbx-com-task21` | `test-task21-com.json` |
+| general | task01 | `https://sbx.sonmap.net/general/task01/` | `sbx-general-task01` | `v21-task01-create.json` |
+| sa | task11 | `https://sbx.sonmap.net/sa/task11/` | `sbx-sa-task11` | task01 파일을 복사해 이름 · 영역(`sa`) 변경 |
+| com | task21 | `https://sbx.sonmap.net/com/task21/` | `sbx-com-task21` | task01 파일을 복사해 이름 · 영역(`com`) 변경 |
 
 과제 이름은 Namespace · 서비스 계정 · 버킷 이름에 들어가므로 **영문 소문자 · 숫자 · `-`** 만 씁니다.
 
@@ -269,21 +269,21 @@ gcloud artifacts docker images describe "${AR_REPO}/${JUPYTER_IMAGE}" \
 
 ### 2-2 · 3 · 4 한 번에 · 권장 (포탈 흉내)
 
-`run-request.sh` 는 **포탈이 하는 일을 infra-son01 에서 그대로 흉내** 냅니다: 요청 JSON 준비 → 버킷에 업로드 → Cloud Run `POST /provision` 호출 → (`--watch`) `GET /requests/<요청번호>` 로 결과 조회. 최신 릴리스 · 이미지 digest · 결제 계정 · **다음 요청 번호**를 스크립트가 정하므로 블록을 복사하다 생기는 실수(자리표시 · 번호 중복)가 없습니다.
+`submit-request.sh` 는 **포탈이 하는 일을 infra-son01 에서 그대로 흉내** 냅니다: 요청 JSON 준비 → 버킷에 업로드 → Cloud Run `POST /provision` 호출 → (`--watch`) `GET /requests/<요청번호>` 로 결과 조회. 최신 릴리스 · 이미지 digest · 결제 계정 · **다음 요청 번호**를 스크립트가 정하므로 블록을 복사하다 생기는 실수(자리표시 · 번호 중복)가 없습니다.
 
 ```bash
 # 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: gcp-sbx-gke01 | 실행 계정: user01@sonmap.net | 가장: sbx-manager (포탈 역할)
 cd ~/GCP_SBX_Test04
 git pull -q origin main
-./03.sandbox_deploy/run-request.sh test-task01-general.json --watch
+./03.sandbox_deploy/submit-request.sh v21-task01-create.json --watch
 ```
 
 | 스크립트 | 포탈의 어떤 동작인가 |
 |---|---|
-| `run-request.sh <예시 파일> [--watch]` | 과제 신청: 업로드 + `POST /provision` |
+| `submit-request.sh <예시 파일> [--watch]` | 과제 신청: 업로드 + `POST /provision` |
 | `request-status.sh <요청번호> [--watch]` | 결과 확인: `GET /requests/<요청번호>` (1분마다 반복) |
 
-task11 · task21 은 `test-task11-sa.json` · `test-task21-com.json` 으로 바꿉니다. 아래 2-2 · 3 · 4 는 같은 일을 단계별로 나눈 것입니다.
+task11 · task21 은 `v21-task01-create.json` 을 `.local/` 로 복사해 과제 이름 · 영역 · 그룹 · 프로젝트 이름을 바꾼 뒤 그 파일 경로를 넘깁니다 (또는 포탈 "과제 신청"). 아래 2-2 · 3 · 4 는 같은 일을 단계별로 나눈 것입니다.
 
 ### 2-2. 요청 파일 만들기 (task01)
 
@@ -299,7 +299,7 @@ export RELEASE_ID="$(gcloud storage ls -l "gs://${BUNDLE_BUCKET}/platform-releas
   | grep release.json | sort -k2 | tail -n1 | sed -E 's#.*/platform-releases/([^/]+)/release.json#\1#')"
 echo "RELEASE_ID=${RELEASE_ID}"
 export REQUEST_ID="REQ-TEST-TASK01-005"   # 게시할 때마다 번호를 올림. 001 ~ 004 는 이미 사용됨
-export EXAMPLE="test-task01-general.json"
+export EXAMPLE="v21-task01-create.json"
 export BILLING_ACCOUNT="019BE7-53DD39-AF5098"   # sonmap_billing (1차 1-9)
 export TF_MANAGER="tf-manager@gcp-sbx-gke01.iam.gserviceaccount.com"
 export AR_REPO="asia-northeast3-docker.pkg.dev/gcp-prod-edp-edge-509423/ar-sbxtest01-platform"
@@ -452,7 +452,7 @@ gcloud builds log "${BUILD_ID}" --project="${SBX_GKE_PROJECT}" --region="${REGIO
 
 > 포탈 담당자용 전체 가이드는 [06.portal/portal-guide/README.md](../06.portal/portal-guide/README.md) 에 있음. 2.1 부터 요청 JSON 의 `source` · `gke` 는 생략 가능(플랫폼이 채움).
 
-포탈은 **업로드 1번 + 호출 1번**으로 신청하고, **조회**로 결과를 받습니다. `run-request.sh` · `request-status.sh` 가 이 규격의 실행 예제입니다.
+포탈은 **업로드 1번 + 호출 1번**으로 신청하고, **조회**로 결과를 받습니다. `submit-request.sh` · `request-status.sh` 가 이 규격의 실행 예제입니다.
 
 | 순서 | 포탈이 하는 일 | 대상 |
 |---|---|---|

@@ -1,6 +1,6 @@
 # 저장소 파일 안내 (GCP_SBX_Test04)
 
-폴더 · 파일 하나하나의 역할과 언제 쓰는지 정리함. 기준 2026-12-02 · 198개 파일.
+폴더 · 파일 하나하나의 역할과 언제 쓰는지 정리함. 기준 2026-12-02 · 185개 파일 (정리 후 · 15개 삭제 · 1개 추가).
 
 ```mermaid
 flowchart LR
@@ -66,9 +66,7 @@ flowchart LR
 | `task-operation.schema.json` | 실행 | 선택 기능 ARCHIVE · DELETE · RETRY · UPGRADE 규격 |
 | `Dockerfile` · `requirements.txt` | 실행 | Provisioner 이미지 |
 | `README.md` | 문서 | Provisioner 설명 |
-| `examples/v21-*.json` (15개) | 시험 | 2.1 요청 예시. `submit-request.sh` · 테스트 · API 명세가 씀 (시작 · 종료 · 일정 · Pod 여러 개 · GPU VM · SCALE · 이미지 · 보관 · 삭제 · 재시도 · 갱신) |
-| `examples/test-task01-general.json` · `test-task11-sa.json` · `test-task21-com.json` | 시험 | 2.0 형식 시험 과제 3개. `run-request.sh` · 명령서 · e2e 가 씀 |
-| `examples/new-task.json` · `migrated-task.json` · `migrated-multi-container.json` | 시험 | 2.0 형식 초기 예시. **어디에서도 쓰지 않음 · 정리 후보** |
+| `examples/v21-*.json` (16개) | 시험 | 2.1 요청 예시. `submit-request.sh` · 테스트 · API 명세가 씀 (신규 Pod 1개 `v21-task01-create` · 시작 · 종료 · 일정 · Pod 여러 개 · GPU VM · SCALE · 이미지 · 보관 · 삭제 · 재시도 · 갱신) |
 
 ### 03.2.terraform — 과제 Terraform (Infrastructure Manager)
 
@@ -122,7 +120,6 @@ flowchart LR
 | `migrate-task.sh` | 운영 | VM 과제 1건 이전 (점검 · 요청 생성). 포탈 이전 화면도 이 스크립트를 씀 |
 | `inventory.sh` | 운영 | 프로젝트별 자원 조회 (읽기 전용) |
 | `platform-pause.sh` · `platform-resume.sh` · `platform-status.sh` | 운영 | 매일 중지 · 시작 · 상태 (11.daily-ops) |
-| `run-request.sh` | 운영 | 2.0 시험 과제(`test-task*.json`) 제출. `submit-request.sh` 와 역할이 겹침 · **정리 후보 (명령서 · 테스트가 아직 참조)** |
 
 ## 04.tests — 로컬 검증 (252개 통과)
 
@@ -180,18 +177,25 @@ flowchart LR
 | `06.portal/portal-guide/README.md` | 실제 포탈 개발 가이드 (호출 순서 · JSON · 상태 값 · DB · 선택 기능) |
 | `06.portal/portal-guide/openapi.json` | OpenAPI 3.1 (`api_spec.py` 가 생성 · 손으로 고치지 않음) |
 | `06.portal/portal-guide/portal_client.py` | 포탈 개발자용 참조 클라이언트 |
-| `01.docs/architecture/README.md` · `01~04 .mmd/.png` | 전체 구성 · 요청 흐름 · 네트워크 · 과제 구조 그림 |
+| `01.docs/architecture/README.md` | 전체 구성 · 요청 흐름 · 네트워크 · 과제 구조 그림 (Mermaid 4장 · 개선 이전 기준) |
 | `01.docs/architecture/big.json` | 큰 그림 렌더링 설정 (Mermaid ELK). 그림을 다시 만들 때만 |
 | `01.docs/architecture/improvements/` (30개) | 개선점 13개 AS-IS / TO-BE 그림 · 구현 후 흐름(14) · 상태표 |
 | `10.pc-connect/` | PC 에서 포탈 · Jupyter 연결 (PowerShell) |
 | `11.daily-ops/README.md` | 매일 중지 · 시작 · 상태 확인 |
 
-## 정리 후보
+## 정리 기록
+
+| 날짜 | 삭제한 것 | 이유 · 대체 |
+|---|---|---|
+| 2026-12-02 | `examples/new-task.json` · `migrated-task.json` · `migrated-multi-container.json` | 2.0 초기 예시 · 참조 없음 |
+| 2026-12-02 | `run-request.sh` · `examples/test-task01-general.json` · `test-task11-sa.json` · `test-task21-com.json` | `submit-request.sh` 와 중복 · 신규 과제 예시는 `v21-task01-create.json` (2.1) 로 대체 |
+| 2026-12-02 | `01.docs/architecture/01~04 .mmd · .png` (8개) | `architecture/README.md` 안 Mermaid 와 같은 내용 · 개선 이전 그림 |
+
+## 남은 검토 대상 (유지 중)
 
 | 대상 | 이유 | 권장 |
 |---|---|---|
-| `03.1.request/examples/new-task.json` · `migrated-task.json` · `migrated-multi-container.json` | 2.0 초기 예시 · 참조 없음 · 같은 내용을 `v21-*` · `test-task*` 가 대신함 | 삭제 |
-| `run-request.sh` | `submit-request.sh` 와 역할 중복 (2.0 시험 과제 전용) | 명령서 · e2e · 테스트의 참조를 `submit-request.sh` 로 바꾼 뒤 삭제 |
-| `01.docs/architecture/01~04` 그림 | 개선 ③~⑪ 이전 구성 (대기열 · 보관 · 드리프트 없음) | 다시 그리거나 `improvements/14-implemented` 를 같이 보도록 안내 |
-| `02.infra-setup/reference/cloudbuild-private-gke-vpn-design.md` · `check-private-gke.yaml` | VPN 방식 검토 자료 · 지금은 DNS 엔드포인트 사용 | 유지 (운영 폐쇄망에서 다시 볼 수 있음) |
+| `01.docs/architecture/README.md` 그림 4장 | 개선 ③~⑪ 이전 구성 | 운영 이관 때 현재 구성으로 다시 그림 |
+| `03.4.test-image/Dockerfile` | 시험 이미지 · task01 등이 지금 사용 | 실제 과제 이미지로 바꾼 뒤 정리 |
+| `02.infra-setup/reference/` | VPN 방식 검토 자료 | 유지 (운영 폐쇄망 대비) |
 | 저장소 밖: `ar-sbxtest01-platform` 플랫폼 이미지 | 릴리스마다 쌓임 | 명령서 5-12 정리 정책 |

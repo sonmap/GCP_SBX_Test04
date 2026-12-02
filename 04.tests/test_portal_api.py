@@ -170,16 +170,16 @@ class DirectCallTests(unittest.TestCase):
 
     def test_no_workflow_in_the_request_path(self):
         self.assertFalse((ROOT / '03.sandbox_deploy/03.1.request/workflow.template.yaml').exists())
-        for name in ('run-request.sh', 'request-status.sh'):
+        for name in ('submit-request.sh', 'request-status.sh'):
             script = (ROOT / '03.sandbox_deploy' / name).read_text(encoding='utf-8')
             self.assertNotIn('gcloud workflows', script)
             self.assertIn('print-identity-token', script)
-        self.assertIn('/provision', (ROOT / '03.sandbox_deploy/run-request.sh').read_text(encoding='utf-8'))
+        self.assertIn('/provision', (ROOT / '03.sandbox_deploy/submit-request.sh').read_text(encoding='utf-8'))
         self.assertIn('/requests/', (ROOT / '03.sandbox_deploy/request-status.sh').read_text(encoding='utf-8'))
 
     def test_scripts_are_valid_bash(self):
         import subprocess
-        for name in ('run-request.sh', 'request-status.sh'):
+        for name in ('submit-request.sh', 'request-status.sh'):
             result = subprocess.run(['bash', '-n', str(ROOT / '03.sandbox_deploy' / name)], capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
 

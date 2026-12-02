@@ -1,6 +1,6 @@
 {
-  "schema_version": "2.0",
-  "request_id": "REQ-TEST-TASK21-001",
+  "schema_version": "2.1",
+  "request_id": "REQ-TEST-TASK01-CREATE",
   "approval": {
     "status": "APPROVED",
     "approval_id": "test-approval",
@@ -8,16 +8,16 @@
   },
   "action": "CREATE",
   "task": {
-    "name": "task21",
-    "display_name": "Test task21 (com)",
+    "name": "task01",
+    "display_name": "Test task01 (general)",
     "expires_on": "2026-12-31",
     "origin": "NEW"
   },
   "identity": {
-    "group_email": "pgrp-gcp-dev-task21@sonmap.net",
+    "group_email": "pgrp-gcp-dev-task01@sonmap.net",
     "manage_group": true,
     "jupyter_gsa": {
-      "email": "sa-sbx-task21-notebook-1-user@gcp-sbx-edp-task21.iam.gserviceaccount.com",
+      "email": "sa-sbx-task01-notebook-1-user@gcp-sbx-edp-task01.iam.gserviceaccount.com",
       "create": true
     },
     "members": [
@@ -26,16 +26,16 @@
   },
   "project": {
     "manage": true,
-    "project_id": "gcp-sbx-edp-task21",
+    "project_id": "gcp-sbx-edp-task01",
     "create_project": true,
-    "project_name": "Sandbox task21",
+    "project_name": "Sandbox task01",
     "billing_account": "019BE7-53DD39-AF5098",
     "folder_id": "154455658682"
   },
   "data": {
     "manage": true,
-    "bigquery_dataset": "task21_main",
-    "gcs_bucket": "gcp-sbx-edp-task21-data"
+    "bigquery_dataset": "task01_main",
+    "gcs_bucket": "gcp-sbx-edp-task01-data"
   },
   "gke": {
     "project_id": "gcp-sbx-gke01",
@@ -43,8 +43,8 @@
     "location": "asia-northeast3"
   },
   "workload": {
-    "area": "com",
-    "namespace": "sbx-com-task21",
+    "area": "general",
+    "namespace": "sbx-general-task01",
     "running": true,
     "cpu": 8,
     "memory_gib": 64,
@@ -55,10 +55,10 @@
     "containers": [
       {
         "name": "jupyter",
-        "image": "asia-northeast3-docker.pkg.dev/gcp-prod-edp-edge-509423/ar-sbxtest01-platform/replace-me-jupyter@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        "image": "asia-northeast3-docker.pkg.dev/gcp-prod-edp-edge-509423/ar-sbxtest01-platform/sbxtest01-jupyter-test@sha256:0000000000000000000000000000000000000000000000000000000000000000",
         "hub_port": 8081,
         "host": "sbx.sonmap.net",
-        "base_path": "/com/task21/"
+        "base_path": "/general/task01/"
       }
     ]
   },

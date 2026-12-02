@@ -71,7 +71,7 @@ class UpdateTaskTests(unittest.TestCase):
             tool.build_update(make_request(), {'running': 'yes'}, LATEST)
 
     def test_scripts_point_at_files_that_exist(self):
-        for name in ('update-task.sh', 'provisioner-get.sh', 'submit-request.sh', 'request-status.sh', 'run-request.sh'):
+        for name in ('update-task.sh', 'provisioner-get.sh', 'submit-request.sh', 'request-status.sh'):
             self.assertTrue(os.access(DEPLOY / name, os.X_OK), name)
         self.assertIn('platform-env.sh', (DEPLOY / 'update-task.sh').read_text())
         self.assertIn('task_update.py', (DEPLOY / 'update-task.sh').read_text())

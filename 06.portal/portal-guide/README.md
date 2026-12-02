@@ -290,7 +290,7 @@ flowchart LR
 |---|---|
 | 화면 입력 | 과제 ID, 과제 이름, 종류, 만료일, 과제원 이메일, CPU · 메모리(규격 선택), 디스크, 이미지(파이썬 버전), pip 패키지, 종료 · 시작 시각 |
 | 포탈이 채움 | 이름 규칙 항목(2-4), 결제 계정 · 폴더, `approval`, `request_id`, `document_version: 1` |
-| JSON | `action: CREATE`. 예시 `test-task01-general.json` (Pod 1개), `v21-task31-pods.json` (Pod 여러 개) |
+| JSON | `action: CREATE`. 예시 `v21-task01-create.json` (Pod 1개), `v21-task31-pods.json` (Pod 여러 개) |
 | 응답 | `202` → 조회. 완료 시 `urls[]` 를 접속 주소로 안내 |
 | 주의 | 같은 과제 ID 로 두 번 `CREATE` 하면 두 번째는 변경으로 처리됨. 과제 ID 중복은 포탈이 먼저 막음 |
 

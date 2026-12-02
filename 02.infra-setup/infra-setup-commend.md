@@ -2493,7 +2493,7 @@ gcloud builds submit . --project="${SBX_GKE_PROJECT}" --region="${REGION}" \
 
 ```mermaid
 flowchart LR
-    U["포탈<br/>(테스트: infra-son01 의 run-request.sh)"] -->|"① 요청 JSON 업로드"| RQ[("버킷 requests<br/>approved/요청번호/request.json")]
+    U["포탈<br/>(테스트: infra-son01 의 submit-request.sh)"] -->|"① 요청 JSON 업로드"| RQ[("버킷 requests<br/>approved/요청번호/request.json")]
     U -->|"② POST /provision (3-21 권한)"| CR["Cloud Run<br/>run-sbxtest01-provisioner<br/>(3-20) · sbx-manager"]
     CR -->|"③ 요청 읽기 · 검증"| RQ
     CR -->|"④ 단계별 Terraform ZIP"| BU[("버킷 bundles")]
@@ -2550,7 +2550,7 @@ Cloud Run 은 `roles/run.invoker` 가 있는 계정의 ID 토큰만 받습니다
 
 | 호출 계정 | 언제 | 필요한 것 |
 |---|---|---|
-| `sbx-manager` (user01 이 가장) | 테스트 · `run-request.sh` | 이 절의 `roles/run.invoker` + 1-8 의 가장 권한 |
+| `sbx-manager` (user01 이 가장) | 테스트 · `submit-request.sh` | 이 절의 `roles/run.invoker` + 1-8 의 가장 권한 |
 | 포탈 전용 서비스 계정 | 운영 | `roles/run.invoker` + 요청 버킷 `roles/storage.objectCreator` |
 
 ```bash
