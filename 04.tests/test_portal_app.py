@@ -570,6 +570,7 @@ class PortalScreenTests(unittest.TestCase):
         self.apply()
         page = self.client.get('/', query_string={'stage': '분석'}).get_data(as_text=True)
         self.assertIn('<td>SBX03</td>', page)
+        self.assertIn('>과제 신청</a>', page)
         self.assertNotIn('<td>TASK31</td>', page)
         self.assertIn('<td>TASK31</td>', self.client.get('/', query_string={'q': '이탈'}).get_data(as_text=True))
         detail = self.client.get('/tasks/sbx03').get_data(as_text=True)
