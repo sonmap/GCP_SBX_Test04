@@ -37,7 +37,7 @@ if build:
     steps = "  ".join("{}={}".format(s["id"], s["status"]) for s in build.get("steps", []))
     print("  build  : {} {}   {}".format(build.get("id"), build.get("status"), steps))
 for item in r.get("stages", []):
-    print("  stage  : {:12} {}".format(item["stage"], item["state"]))
+    print("  stage  : {:12} {} {}".format(item["stage"], item["state"], item.get("error", "")[:160]))
 for url in r.get("urls", []):
     print("  url    : " + url)
 for item in r.get("packages", []):
