@@ -322,6 +322,28 @@ resource "kubernetes_deployment" "jupyter" {
       }
     }
   }
+
+  # GKE Autopilot adds these to every Pod template (security context: drop
+  # NET_RAW, no privilege escalation, seccomp; tolerations of the compute class).
+  # They are not in this code, so without this every plan would remove them and
+  # Autopilot would add them back: a drift that never ends (T23, 2026-12-02).
+  # Index paths: up to 9 containers in one Pod (the platform's limit).
+  lifecycle {
+    ignore_changes = [
+      spec[0].template[0].spec[0].security_context,
+      spec[0].template[0].spec[0].toleration,
+      spec[0].template[0].spec[0].init_container[0].security_context,
+      spec[0].template[0].spec[0].container[0].security_context,
+      spec[0].template[0].spec[0].container[1].security_context,
+      spec[0].template[0].spec[0].container[2].security_context,
+      spec[0].template[0].spec[0].container[3].security_context,
+      spec[0].template[0].spec[0].container[4].security_context,
+      spec[0].template[0].spec[0].container[5].security_context,
+      spec[0].template[0].spec[0].container[6].security_context,
+      spec[0].template[0].spec[0].container[7].security_context,
+      spec[0].template[0].spec[0].container[8].security_context,
+    ]
+  }
 }
 
 # ------------------------------------------------------------------ service

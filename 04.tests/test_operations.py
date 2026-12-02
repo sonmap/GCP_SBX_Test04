@@ -655,6 +655,17 @@ class WorkloadMoveTests(unittest.TestCase):
         self.assertNotIn('kubernetes_persistent_volume.pod["b"]', moves)
         self.assertNotIn('pod_pip["b"]', moves)
 
+    def test_autopilot_defaults_are_not_drift(self):
+        pod = (DEPLOY / '03.2.terraform/deployments/50-workload/modules/jupyter-pod/main.tf').read_text()
+        start = pod.index('resource "kubernetes_deployment" "jupyter"')
+        block = pod[start:pod.index('resource "kubernetes_service" "jupyter"')]
+        for path in ('spec[0].template[0].spec[0].security_context', 'spec[0].template[0].spec[0].toleration',
+                     'spec[0].template[0].spec[0].init_container[0].security_context',
+                     'spec[0].template[0].spec[0].container[0].security_context',
+                     'spec[0].template[0].spec[0].container[8].security_context'):
+            self.assertIn(path + ',', block)
+        self.assertEqual(block.count('{'), block.count('}'))
+
     def test_module_keeps_the_object_names(self):
         pod = (DEPLOY / '03.2.terraform/deployments/50-workload/modules/jupyter-pod/main.tf').read_text()
         for expected in ('name      = "jupyter${local.suffix}"', 'name      = local.claim',
