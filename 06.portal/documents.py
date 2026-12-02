@@ -501,7 +501,7 @@ def expiring(summaries: list[dict], today, days: int = 7) -> list[dict]:
 
 
 
-# ------------------------------------------------------------------ 상시 Sandbox 신청 화면
+# ------------------------------------------------------------------ Sandbox 신청 화면
 # Business information of an application (purpose, period, department, people) is
 # kept by the portal (table applications). The request JSON gets only what the
 # platform needs: task code, name, expiry (= end of the analysis period), members.
@@ -548,12 +548,12 @@ def application_info(form, requested_by: str) -> dict:
 
 
 def check_application(form, domains: list[str] | None) -> None:
-    """Required fields of the 상시 Sandbox form (the screen of the existing portal)."""
+    """Required fields of the Sandbox form (the screen of the existing portal)."""
     task = (form.get("task") or "").strip()
     if not TASK_RE.fullmatch(task):
         raise ValueError("과제 코드는 영문 소문자로 시작하는 3~20자(소문자·숫자·-)여야 합니다")
     if len((form.get("display_name") or "").strip()) < 3:
-        raise ValueError("상시 Sandbox명을 3자 이상 입력하세요")
+        raise ValueError("Sandbox명을 3자 이상 입력하세요")
     if form.get("data_type") not in DATA_TYPES:
         raise ValueError("분석 데이터 유형을 선택하세요")
     for field, label in (("purpose", "분석목적"), ("plan", "활용계획")):

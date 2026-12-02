@@ -138,7 +138,7 @@ class Database:
         self.execute("UPDATE requests SET status = ?, result = ?, updated_at = ? WHERE request_id = ?",
                      (status, json.dumps(result, ensure_ascii=False), now(), request_id))
 
-    # ------------------------------------------------------------------ applications (상시 Sandbox 신청)
+    # ------------------------------------------------------------------ applications (Sandbox 신청)
     # DRAFT 임시 저장 · PENDING 승인 대기 · REJECTED 반려 · SUBMITTED 승인되어 CREATE 제출됨.
     # info = 화면 정보 (분석 목적 · 기간 · 부서 · 인원 …), form = 신청 화면 값 (다시 열기 · 승인 때 사용).
     def save_application(self, task: str, status: str, requested_by: str, info: dict, form: dict,

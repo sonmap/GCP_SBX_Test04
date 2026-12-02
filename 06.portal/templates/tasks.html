@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block pagebar %}
-<div class="pagebar"><h1>상시 Sandbox</h1>
-  <div class="actions"><a class="button pink" href="{{ url_for('task_new') }}">상시 Sandbox 신청 →</a></div></div>
+<div class="pagebar"><h1>Sandbox</h1>
+  <div class="actions"><a class="button pink" href="{{ url_for('task_new') }}">Sandbox 신청 →</a></div></div>
 {% endblock %}
 {% block content %}
 {% if expiring %}
@@ -32,7 +32,7 @@
 </div>
 <div class="scroll">
 <table class="list">
-  <tr>{% if user.role == 'admin' %}<th></th>{% endif %}<th>번호</th><th>과제코드</th><th>상시 Sandbox명</th><th>수행부서</th><th>대표관리자</th>
+  <tr>{% if user.role == 'admin' %}<th></th>{% endif %}<th>번호</th><th>과제코드</th><th>Sandbox명</th><th>수행부서</th><th>대표관리자</th>
       <th>대행여부</th><th>대행담당자</th><th>분석데이터유형</th><th>요청일</th><th>과제진행단계</th><th>Jupyter</th><th>접속</th></tr>
   {% for item in items %}{% set row = item.task_row %}
   <tr>

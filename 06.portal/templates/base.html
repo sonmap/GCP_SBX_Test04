@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sandbox 포탈</title>
 <style>
-  /* 사내 분석 포탈(상시 Sandbox 화면)과 같은 배치: 흰 상단 바 · 보라→분홍 제목 띠 ·
+  /* 사내 분석 포탈(Sandbox 화면)과 같은 배치: 흰 상단 바 · 보라→분홍 제목 띠 ·
      굵은 선의 구역 제목 · 오른쪽 "바로가기" · 회색 머리줄 표 · 둥근 버튼 */
   :root { --line:#dfe1e6; --ink:#222; --muted:#6b7280; --bg:#fff; --soft:#f4f5f7;
           --brand1:#6c3fc4; --brand2:#e2557a; --navy:#1f1d3b; --pink:#e2345e; --link:#c2185b;
@@ -122,7 +122,7 @@
   </form>
   <nav>
     {% set here = request.endpoint or '' %}
-    <a href="{{ url_for('index') }}" class="{{ 'on' if here in ('index', 'task_detail', 'application_detail') }}">상시 Sandbox</a>
+    <a href="{{ url_for('index') }}" class="{{ 'on' if here in ('index', 'task_detail', 'application_detail') }}">Sandbox</a>
     <a href="{{ url_for('task_new') }}" class="{{ 'on' if here == 'task_new' }}">과제 신청</a>
     <a href="{{ url_for('images') }}" class="{{ 'on' if here == 'images' }}">이미지</a>
     <a href="{{ url_for('request_list') }}" class="{{ 'on' if here in ('request_list', 'request_detail') }}">요청 이력</a>

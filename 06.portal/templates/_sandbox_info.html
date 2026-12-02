@@ -8,7 +8,7 @@
     <div><b>분석데이터유형</b>{{ info.get('data_type') or '-' }}</div>
     <div><b>분석 기간</b>{% if info.get('period_start') %}{{ info.period_start }} ~ {{ info.period_end }}{% else %}~ {{ expires or info.get('period_end') or '-' }}{% endif %}</div>
     <div><b>종류 (영역)</b>{{ info.get('area') or area or '-' }}</div>
-    <div><b>상시 Sandbox명</b>{{ info.get('display_name') or fallback_name }}</div>
+    <div><b>Sandbox명</b>{{ info.get('display_name') or fallback_name }}</div>
     <div class="full"><b>과제 목적</b>{{ info.get('purpose') or 'N/A' }}</div>
     <div class="full"><b>활용 계획</b>{{ info.get('plan') or 'N/A' }}</div>
   </div>

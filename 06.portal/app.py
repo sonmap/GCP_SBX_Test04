@@ -135,7 +135,7 @@ def create_app(config: dict | None = None, database: Database | None = None, pro
     @app.get("/")
     @login_required
     def index(user):
-        """상시 Sandbox 목록: applications (신청) and tasks (적용된 과제) in one table."""
+        """Sandbox 목록: applications (신청) and tasks (적용된 과제) in one table."""
         rows = [row for row in db.tasks() if visible(user, row)]
         today = datetime.now(timezone.utc).date()
         notice = documents.expiring([dict(row["summary"], task=row["task"]) for row in rows], today,
@@ -195,7 +195,7 @@ def create_app(config: dict | None = None, database: Database | None = None, pro
             flash(f"과제 목록을 읽지 못했습니다: {error}", "error")
         return redirect(request.form.get("back") or url_for("index"))
 
-    # ------------------------------------------------------------------ 상시 Sandbox 신청
+    # ------------------------------------------------------------------ Sandbox 신청
     def form_page(form, user: dict, status: int = 200):
         return render_template("task_new.html", form=form, **image_browser(),
                                member_domains=documents.member_domains(config), layouts=documents.LAYOUTS,
@@ -231,7 +231,7 @@ def create_app(config: dict | None = None, database: Database | None = None, pro
     @app.route("/tasks/new", methods=["GET", "POST"])
     @login_required
     def task_new(user):
-        """상시 Sandbox 신청. 임시 저장 = DRAFT. 승인 요청: 운영자는 바로 제출(자체 승인),
+        """Sandbox 신청. 임시 저장 = DRAFT. 승인 요청: 운영자는 바로 제출(자체 승인),
         과제원은 승인 대기(PENDING) → 운영자가 신청 화면에서 승인 · 반려."""
         if request.method == "GET":
             draft = db.application(request.args.get("draft", ""))

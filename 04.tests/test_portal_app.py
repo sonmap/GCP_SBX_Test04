@@ -268,7 +268,7 @@ class PortalScreenTests(unittest.TestCase):
         page = self.client.get('/').get_data(as_text=True)
         self.assertIn('sbx03', page)
         self.assertNotIn('일괄 종료', page)
-        # Members apply too (상시 Sandbox 신청 → 승인 대기); operator screens stay closed.
+        # Members apply too (Sandbox 신청 → 승인 대기); operator screens stay closed.
         self.assertEqual(self.client.get('/tasks/new').status_code, 200)
         self.assertEqual(self.client.get('/ops').status_code, 403)
         self.assertEqual(self.post('/scale', running='false', scope='all').status_code, 403)
@@ -480,7 +480,7 @@ class PortalScreenTests(unittest.TestCase):
         self.assertEqual(self.db.request(request_id)['status'], 'SUCCEEDED')
 
 
-    # ------------------------------------------------------------------ 상시 Sandbox 신청 (existing portal format)
+    # ------------------------------------------------------------------ Sandbox 신청 (existing portal format)
     APPLY = {'task': 'task31', 'display_name': '고객 이탈 분석', 'data_type': 'MNO', 'purpose': '이탈 예측 모델',
              'plan': '월간 캠페인 대상 선정', 'period_start': '2026-12-01', 'period_end': '2027-06-30',
              'department': '데이터레이크팀', 'area': 'general', 'hub_use': 'jupyter', 'cpu': '4', 'memory_gib': '32',
@@ -499,7 +499,7 @@ class PortalScreenTests(unittest.TestCase):
     def test_form_has_the_sections_of_the_existing_portal(self):
         self.login()
         page = self.client.get('/tasks/new').get_data(as_text=True)
-        for text in ('상시 Sandbox 신청', '임시 저장', '승인 요청', '기본 정보', '과제 코드', '중복확인', '상시 Sandbox명',
+        for text in ('Sandbox 신청', '임시 저장', '승인 요청', '기본 정보', '과제 코드', '중복확인', 'Sandbox명',
                      '분석 데이터 유형', 'MVNO', '분석목적', '활용계획', '분석 기간', '사업 부서', '첨부파일', '과제 인원',
                      '대표관리자', '대행 여부', 'Jupyter Hub 정보', 'BigQuery Only', 'Slot', 'vCPU', 'MEM(GB)', 'Disk(GB)',
                      '바로가기', 'admin@sonmap.net'):
