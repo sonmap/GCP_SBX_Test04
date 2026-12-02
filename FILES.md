@@ -166,7 +166,7 @@ flowchart LR
 | `wsgi.py` | 실행 | gunicorn 진입점 (`sandbox-portal.service` 가 씀) |
 | `config.example.json` · `requirements.txt` | 설정 | 포탈 설정 예시 · 패키지 |
 | `systemd/` (3개) | 설정 | 웹 서비스 · 예약 실행기 서비스 · 타이머 |
-| `templates/` (16개) | 실행 | 화면: `base` · `tasks` · `task_new` · `application_detail` · `task_detail` · `_sandbox_info` · `images` · `requests` · `request_detail` · `migrate` · `ops` · `api_docs` · `login` · `_schedule` · `_repository_picker` |
+| `templates/` (15개) | 실행 | 화면: `base` · `tasks` · `task_new` · `application_detail` · `task_detail` · `_sandbox_info` · `images` · `requests` · `request_detail` · `migrate` · `ops` · `api_docs` · `login` · `_schedule` · `_repository_picker` |
 | `README.md` | 문서 | 설치 · 화면 구성 · 진행단계 |
 
 ## 07 ~ 11 문서
