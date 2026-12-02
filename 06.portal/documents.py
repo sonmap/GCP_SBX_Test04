@@ -377,8 +377,10 @@ def apply_task_form(current: dict, form: dict, domains: list[str] | None = None)
         workload["storage"]["size_gb"] = int(form["disk_gb"])
     if "containers" in workload and workload.get("compute", "gke") == "gke":
         workload["cpu"], workload["memory_gib"] = int(form["cpu"]), int(form["memory_gib"])
-        if (form.get("image") or "").strip():
-            workload["containers"][0]["image"] = form["image"].strip()
+        # image_manual (typed address) wins over the list choice; both empty = keep.
+        image = (form.get("image_manual") or "").strip() or (form.get("image") or "").strip()
+        if image:
+            workload["containers"][0]["image"] = image
         for container in workload["containers"]:
             # Per-container sizes were tied to the old total; the split is even again.
             container.pop("cpu", None)

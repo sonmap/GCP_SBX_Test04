@@ -147,6 +147,21 @@ class DocumentTests(unittest.TestCase):
         self.assertEqual(schema_errors(update), [])
         self.assertEqual(documents.changed_fields(update, current), ['workload.running'])
 
+    def test_image_from_the_list_or_typed_is_a_change(self):
+        # 2026-12-02: the datalist input kept the current address, so the browser
+        # only offered the current image and the request said "no change".
+        current = make_request()
+        size = current['workload']
+        base = {'running': 'on' if size['running'] else '', 'cpu': str(size['cpu']),
+                'memory_gib': str(size['memory_gib']), 'disk_gb': str(size['storage']['size_gb'])}
+        new_image = IMAGE.rsplit('@', 1)[0].replace('sbxtest01-jupyter-test', 'sbx-user-jupyter-gcloud') + '@sha256:' + 'a' * 64
+        for form in ({'image': new_image}, {'image': '', 'image_manual': new_image},
+                     {'image': IMAGE, 'image_manual': new_image}):
+            changed = documents.apply_task_form(current, {**base, **form})
+            self.assertEqual(changed['workload']['containers'][0]['image'], new_image, form)
+        kept = documents.apply_task_form(current, {**base, 'image': '', 'image_manual': ''})
+        self.assertEqual(kept['workload']['containers'][0]['image'], current['workload']['containers'][0]['image'])
+
     def test_a_size_change_moves_to_the_newest_release(self):
         current = make_request()
         changed = documents.apply_task_form(current, {'running': 'on', 'cpu': '16', 'memory_gib': '64', 'disk_gb': '200',
