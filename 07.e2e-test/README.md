@@ -844,7 +844,7 @@ curl -sk -o /dev/null -w "user01-a HTTP %{http_code}\n" --resolve sbx.sonmap.net
 | ConfigMap `hub-config-user01-a-jupyter`, `hub-config-user01-b-jupyter`, `pip-requirements-user01-a` |
 | `user01-a HTTP 200` 또는 `302` |
 
-이 단계는 `pods.tf` 가 처음 실행되는 곳이라 실패 가능성이 가장 높습니다. 실패하면 빌드 로그를 뽑아 출력을 남깁니다.
+이 단계는 pods 모드(`modules/jupyter-pod` 를 Pod 마다 1번)가 실제 배포로 처음 실행되는 곳이라 실패 가능성이 가장 높습니다. 실패하면 빌드 로그를 뽑아 출력을 남깁니다.
 
 ```bash
 # 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: Cloud Build 로그 (읽기 전용) | 실행 계정: user01@sonmap.net | 가장: tf-manager

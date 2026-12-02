@@ -643,8 +643,8 @@ cd ~/GCP_SBX_Test04
 | 11 | `GET /requests/<요청번호>` 가 실제 Cloud Build · Infrastructure Manager 에서 상태를 읽는지 (로컬 테스트는 모의 객체로만 통과) | `find_build` · `stage_states` 수정 |
 | 12 | 예전에 접수된 요청(빌드 ID 기록 없음)을 빌드 태그로 찾는지 | 태그 필터 수정 |
 | 9 | Pod 가 0 일 때도 NEG 가 생성되는지 | 중지 상태 이전(`--stopped`) 시 순서 조정 |
-| 13 | `50-workload` 의 `moved` 블록으로 기존 과제(task01)의 상태가 교체 없이 옮겨지는지 | 상태 주소를 수동으로 옮김 (`terraform state mv` 에 해당하는 작업) |
-| 14 | Pod 여러 개(`pods.tf`)가 `terraform validate` 와 실제 배포를 통과하는지 | `pods.tf` 수정 |
+| 13 | `50-workload` 의 `moved` 블록으로 기존 과제(task01)의 상태가 교체 없이 옮겨지는지 | **확인됨** (2026-12-02 T18 · T22 · `module.pod[...]` 로 이동) |
+| 14 | Pod 여러 개(`modules/jupyter-pod` · pods 모드)가 `terraform validate` 와 실제 배포를 통과하는지 | validate · `terraform test` 는 릴리스에서 통과. 실제 pods 모드 배포는 T10 (결제 한도로 보류) |
 | 15 | Provisioner(Cloud Run)가 GKE DNS 엔드포인트에 닿아 replicas 를 바꾸는지 | `DIRECT_RUNTIME_UPDATES: "false"` 로 끄고 Cloud Build 경로 사용 |
 | 16 | pip 설치용 init 컨테이너가 Autopilot 에서 기동하고, 노트북에서 패키지가 import 되는지 | 설치 위치 · `PYTHONPATH` 전달 방식 수정 |
 | 17 | 이미지 빌드가 Private Pool 에서 바탕 이미지를 받고 올리는지 | `IMAGE_BUILD_WORKER_POOL: default` 또는 권한 추가 |

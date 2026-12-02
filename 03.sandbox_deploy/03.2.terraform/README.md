@@ -41,6 +41,15 @@ gcloud infra-manager deployments export-statefile \
 
 ## 50-workload
 
+| 파일 | 내용 |
+|---|---|
+| `main.tf` | Namespace · KSA · Workload Identity · OAuth Secret · 할당량, 그리고 Pod 마다 `module "pod"` 1번 (`_single` = 컨테이너 모드). 예전 주소에서 옮기는 `moved` 8개 |
+| `modules/jupyter-pod/` | Pod 1개분: PV(기존 디스크) · PVC · Hub 설정 · pip 목록 · Deployment · Service. 객체 이름은 예전과 같음 (`jupyter`, `data`, `jupyter-<pod>` …). Autopilot 기본값은 비교에서 제외(`ignore_changes`) |
+| `tests/workload.tftest.hcl` | 릴리스 때만 실행하는 `terraform test` (형식 A · B · C · 이전 과제). 소스 zip 에는 넣지 않음 |
+| `templates/jupyterhub_config.py.tftpl` | `hub_config: MANAGED` 일 때 덮어쓰는 Hub 설정 |
+| (요청별) `workload-moves.tf` | Provisioner 가 번들에 써 넣는 `moved` (포트 · Pod 이름이 요청마다 다른 주소) |
+| (릴리스) `.terraform.lock.hcl` | 릴리스 빌드가 단계마다 만들어 zip 에 넣음 (프로바이더 버전 고정) |
+
 ```mermaid
 flowchart TB
     subgraph NS["Namespace · 과제 1개"]
