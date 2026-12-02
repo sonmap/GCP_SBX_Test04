@@ -3723,6 +3723,7 @@ Test04 에서 추가된 기능에 필요한 권한입니다. 3장·4장까지 �
 | 5-9 | `sbx-manager` | Pub/Sub 토픽 `roles/pubsub.publisher` | 완료 알림 (`NOTIFY_TOPIC`, 선택) |
 | 5-10 | — (설정) | Private Pool vCPU 할당량 · Pool 주소 범위 | 동시 배포 수 (`MAX_PARALLEL_DEPLOYMENTS`) |
 | 5-11 | `tf-manager` | GKE 프로젝트 `roles/compute.storageAdmin` | 종료·보관 · 삭제 전 데이터 디스크 스냅샷 |
+| 5-12 | — (설정) | 저장소 `ar-sbxtest01-platform` 정리 정책 | 릴리스마다 쌓이는 플랫폼 이미지 정리 (Pod 이미지는 건드리지 않음) |
 
 ### 5-1. Provisioner 의 GKE 권한 — 시작·종료 직접 적용
 
@@ -4001,6 +4002,39 @@ gcloud projects add-iam-policy-binding "${SBX_GKE_PROJECT}" --member="serviceAcc
 gcloud compute snapshots list --project="${SBX_GKE_PROJECT}" --filter="labels.sandbox-task:*" \
   --format="table(name,sourceDisk.basename(),labels.sandbox-task,creationTimestamp)" --account="${ADMIN_ACCOUNT}"
 ```
+
+### 5-12. 플랫폼 이미지 정리 정책 — 저장소 `ar-sbxtest01-platform`
+
+저장소에는 두 종류가 섞여 있음. 포탈 이미지 화면과 `GET /images` 는 플랫폼 이미지를 기본으로 숨기고, 과제가 쓰는 이미지에 "사용 과제"를 표시함.
+
+| 구분 | 이름 | 생기는 때 | 정리 |
+|---|---|---|---|
+| 플랫폼 | `sbxtest01-automation-runner` · `run-sbxtest01-provisioner` | 릴리스마다 1개씩 (`git-…` 태그 + `latest`) | 아래 정책: 최근 10개는 보존, 그보다 오래되고 30일 지난 것 삭제 |
+| Pod | `sbx-user-…` (이미지 생성) · `sbxtest01-jupyter-test` 등 | 이미지 생성 요청 · 손으로 올린 것 | 정책 대상 아님 (과제가 쓰는 이미지가 지워지면 Pod 가 뜨지 못함) |
+
+최근 10개를 남기는 이유: 예전 릴리스로 만든 요청을 RETRY 하면 그 릴리스의 실행기 이미지를 씀. 정책 파일: `02.infra-setup/policies/ar-sbxtest01-platform-cleanup.json`.
+
+```bash
+# 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: gcp-prod-edp-edge-509423 · ar-sbxtest01-platform | 실행 계정: admin@sonmap.net
+cd ~/GCP_SBX_Test04
+export AR_PROJECT="gcp-prod-edp-edge-509423"
+export AR_LOCATION="asia-northeast3"
+export AR_REPOSITORY="ar-sbxtest01-platform"
+export AR_ADMIN_ACCOUNT="admin@sonmap.net"
+# ① 지금 쌓인 양 (이미지 이름별 버전 수)
+gcloud artifacts docker images list "${AR_LOCATION}-docker.pkg.dev/${AR_PROJECT}/${AR_REPOSITORY}" \
+  --account="${AR_ADMIN_ACCOUNT}" --format="value(package)" | awk -F/ '{print $NF}' | sort | uniq -c | sort -rn
+# ② 정책을 시험 모드로 적용 (지우지 않고 지울 대상만 기록)
+gcloud artifacts repositories set-cleanup-policies "${AR_REPOSITORY}" --project="${AR_PROJECT}" \
+  --location="${AR_LOCATION}" --policy=02.infra-setup/policies/ar-sbxtest01-platform-cleanup.json \
+  --dry-run --account="${AR_ADMIN_ACCOUNT}"
+# ③ 하루 뒤 결과가 맞으면 실제 적용 (--no-dry-run). 정리는 하루 1번 정도 자동 실행됨
+gcloud artifacts repositories set-cleanup-policies "${AR_REPOSITORY}" --project="${AR_PROJECT}" \
+  --location="${AR_LOCATION}" --policy=02.infra-setup/policies/ar-sbxtest01-platform-cleanup.json \
+  --no-dry-run --account="${AR_ADMIN_ACCOUNT}"
+```
+
+시험 모드 결과는 Cloud Logging 의 Artifact Registry 정리 로그(`artifactregistry.googleapis.com` · cleanup)에 남음.
 
 ### 5-5. 포탈 설치
 

@@ -625,6 +625,27 @@ class NotifyTests(GcsTestCase):
         self.assertEqual(self.store.objects, {})
 
 
+@mock.patch.dict(os.environ, {**ENV, 'PLATFORM_IMAGE_NAMES': 'run-sbxtest01-provisioner'})
+class ImageListTests(unittest.TestCase):
+    def test_platform_images_are_hidden_and_pod_images_show_their_tasks(self):
+        document = task_doc('task01')
+        used = document['workload']['containers'][0]['image']
+        digest = used.rsplit('@', 1)[1]
+        registry = 'asia-northeast3-docker.pkg.dev/gcp-prod-edp-edge-509423/ar-sbxtest01-platform'
+        images = [
+            {'uri': f'{registry}/sbxtest01-automation-runner@sha256:' + '1' * 64, 'name': 'sbxtest01-automation-runner', 'tags': ['git-a'], 'updated': '3'},
+            {'uri': f'{registry}/run-sbxtest01-provisioner@sha256:' + '2' * 64, 'name': 'run-sbxtest01-provisioner', 'tags': ['git-a'], 'updated': '3'},
+            {'uri': f'{registry}/sbx-user-ml@sha256:' + '3' * 64, 'name': 'sbx-user-ml', 'tags': ['v1'], 'updated': '2'},
+            {'uri': f'{registry}/jupyter@{digest}', 'name': 'jupyter', 'tags': ['v1'], 'updated': '1'},
+        ]
+        usage = p.image_usage([document])
+        listed = p.classify_images(images, usage, include_platform=False)
+        self.assertEqual([(item['name'], item['used_by']) for item in listed], [('jupyter', ['task01']), ('sbx-user-ml', [])])
+        everything = p.classify_images(images, usage, include_platform=True)
+        self.assertEqual({item['name']: item['kind'] for item in everything}['sbxtest01-automation-runner'], 'platform')
+        self.assertEqual(len(everything), 4)
+
+
 # ------------------------------------------------------------------ ⑪ moved blocks written per request
 @mock.patch.dict(os.environ, ENV)
 class WorkloadMoveTests(unittest.TestCase):

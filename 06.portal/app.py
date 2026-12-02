@@ -330,8 +330,11 @@ def create_app(config: dict | None = None, database: Database | None = None, pro
         flash(f"신청을 지웠습니다 · {task}", "ok")
         return redirect(url_for("index"))
 
-    def images_or_empty(repository: str = "") -> list[dict]:
-        path = "/images" + (f"?repository={quote(repository, safe='')}" if repository else "")
+    def images_or_empty(repository: str = "", include_platform: bool = False) -> list[dict]:
+        query = [f"repository={quote(repository, safe='')}"] if repository else []
+        if include_platform:
+            query.append("all=1")
+        path = "/images" + ("?" + "&".join(query) if query else "")
         try:
             return backend.get(path)["images"]
         except ProvisionerError as error:
@@ -539,7 +542,12 @@ def create_app(config: dict | None = None, database: Database | None = None, pro
                 flash(str(error), "error")
                 return redirect(url_for("images"))
             return submit(payload, user, "이미지 생성")
-        return render_template("images.html", **image_browser())
+        browser = image_browser()
+        include_platform = request.args.get("all") == "1"
+        if include_platform:
+            build = next((item["repository"] for item in browser["repositories"] if item.get("build")), "")
+            browser["images"] = images_or_empty("" if browser["repository"] == build else browser["repository"], True)
+        return render_template("images.html", **browser, include_platform=include_platform)
 
     # ------------------------------------------------------------------ requests
     @app.get("/requests")

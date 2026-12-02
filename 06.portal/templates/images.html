@@ -1,11 +1,22 @@
 {% extends "base.html" %}
+{% block pagebar %}<div class="pagebar"><h1>이미지</h1></div>{% endblock %}
 {% block content %}
-<h1>이미지</h1>
 {% include "_repository_picker.html" %}
-<div class="card scroll">
-  <table><tr><th>이름</th><th>태그</th><th>수정 시각</th><th>주소 (digest)</th></tr>
-  {% for image in images %}<tr><td>{{ image.name }}</td><td>{{ image.tags|join(', ') }}</td><td>{{ image.updated }}</td><td class="wrap">{{ image.uri }}</td></tr>
-  {% else %}<tr><td colspan="4" class="muted">이미지 목록을 읽지 못했거나 이미지가 없습니다.</td></tr>{% endfor %}</table>
+<form method="get" class="row" style="margin:0 0 10px">
+  <input type="hidden" name="repository" value="{{ repository }}">
+  <label class="inline"><input type="checkbox" name="all" value="1" {{ 'checked' if include_platform }} onchange="this.form.submit()"> 플랫폼 이미지도 보기</label>
+  <span class="muted">플랫폼 이미지 = 릴리스마다 1개씩 쌓이는 실행기 · Provisioner 이미지 (Pod 용 아님) · 기본으로 숨김</span>
+</form>
+<div class="scroll">
+  <table class="list"><tr><th>구분</th><th>이름</th><th>태그</th><th>사용 과제</th><th>수정 시각</th><th>주소 (digest)</th></tr>
+  {% for image in images %}<tr>
+    <td>{% if image.get('kind') == 'platform' %}<span class="tag off">플랫폼</span>{% else %}<span class="tag {{ 'on' if image.get('used_by') }}">Pod</span>{% endif %}</td>
+    <td class="name">{% if image.get('used_by') %}<b>{{ image.name }}</b>{% else %}{{ image.name }}{% endif %}</td>
+    <td>{{ image.tags|join(', ') }}</td>
+    <td>{% for task in image.get('used_by', []) %}<a href="{{ url_for('task_detail', task=task) }}">{{ task }}</a>{{ ', ' if not loop.last }}{% endfor %}</td>
+    <td>{{ image.updated[:16]|replace('T', ' ') }}</td><td class="wrap name">{{ image.uri }}</td></tr>
+  {% else %}<tr><td colspan="6" class="empty">이미지 목록을 읽지 못했거나 이미지가 없습니다.</td></tr>{% endfor %}</table>
+  <p class="muted">사용 중인 Pod 이미지가 위에 굵게 표시됨 · 사용 과제 = 지금 그 이미지(digest)로 실행되는 과제</p>
 </div>
 <form method="post" class="card">
   <input type="hidden" name="csrf" value="{{ csrf }}">

@@ -1,0 +1,19 @@
+[
+  {
+    "name": "keep-recent-platform-releases",
+    "action": {"type": "Keep"},
+    "mostRecentVersions": {
+      "packageNamePrefixes": ["sbxtest01-automation-runner", "run-sbxtest01-provisioner"],
+      "keepCount": 10
+    }
+  },
+  {
+    "name": "delete-old-platform-releases",
+    "action": {"type": "Delete"},
+    "condition": {
+      "tagState": "ANY",
+      "packageNamePrefixes": ["sbxtest01-automation-runner", "run-sbxtest01-provisioner"],
+      "olderThan": "30d"
+    }
+  }
+]

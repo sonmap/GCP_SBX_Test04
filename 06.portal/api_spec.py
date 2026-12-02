@@ -145,13 +145,18 @@ OPERATIONS = [
         "summary": "이미지 목록",
         "description": ("이미지 저장소의 이미지 (최신순). 바탕 이미지 선택 · 과제 이미지 변경에 uri(digest) 를 그대로 사용. "
                         "?repository=<region>-docker.pkg.dev/<project>/<저장소> 로 다른 허용 저장소 조회 "
-                        "(생략 = 빌드 저장소). 읽을 권한이 없으면 400 과 부여할 역할 안내."),
+                        "(생략 = 빌드 저장소). 읽을 권한이 없으면 400 과 부여할 역할 안내.\n"
+                        "- kind: pod (과제용) · platform (릴리스마다 쌓이는 실행기 · Provisioner 이미지). platform 은 ?all=1 일 때만\n"
+                        "- used_by: 지금 그 이미지(digest)로 실행되는 과제. 사용 중인 이미지가 먼저 옴"),
         "params": [("repository", "query", "저장소 경로 (생략 가능)",
-                    "asia-northeast3-docker.pkg.dev/gcp-prod-edp-edge-509423/cloud-run-source-deploy")],
+                    "asia-northeast3-docker.pkg.dev/gcp-prod-edp-edge-509423/cloud-run-source-deploy"),
+                   ("all", "query", "1 = 플랫폼 이미지도 포함 (생략 가능)", "1")],
         "responses": {"200": ("이미지 목록", {
             "repository": "asia-northeast3-docker.pkg.dev/gcp-prod-edp-edge-509423/ar-sbxtest01-platform",
             "images": [{"name": "sbx-user-jupyter-ml", "tags": ["v1"], "updated": "2026-12-01T06:38:55Z",
-                        "uri": "asia-northeast3-docker.pkg.dev/…/sbx-user-jupyter-ml@sha256:20237a2c…"}]})},
+                        "uri": "asia-northeast3-docker.pkg.dev/…/sbx-user-jupyter-ml@sha256:20237a2c…",
+                        "kind": "pod", "used_by": ["task01"]}],
+            "hidden_platform_images": 18})},
     },
     {
         "method": "get", "path": "/image-repositories", "tag": "조회", "id": "image-repositories",

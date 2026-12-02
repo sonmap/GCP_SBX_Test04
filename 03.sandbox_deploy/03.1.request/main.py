@@ -2509,14 +2509,64 @@ def get_task_resources(task: str):
     return _view(task_resources, document)
 
 
+def platform_image_names() -> set[str]:
+    """Images of the platform itself (release pipeline): not for Pods.
+    PLATFORM_IMAGE_NAMES, default: the runner (RUNNER_IMAGE_REPO) and the Provisioner."""
+    names = env_list("PLATFORM_IMAGE_NAMES", "run-sbxtest01-provisioner")
+    runner = os.environ.get("RUNNER_IMAGE_REPO", "")
+    if runner:
+        names.append(runner.rsplit("/", 1)[-1])
+    return set(names)
+
+
+def image_usage(documents: list[dict] | None = None) -> dict[str, list[str]]:
+    """sha256 digest -> tasks whose Pods (or containers) use that image."""
+    usage: dict[str, list[str]] = {}
+    for document in list_applied_requests() if documents is None else documents:
+        if compute_of(document["workload"]) == "vm":
+            continue
+        for container in all_containers(document["workload"]):
+            digest = container["image"].rsplit("@", 1)[-1] if "@" in container["image"] else container["image"]
+            tasks = usage.setdefault(digest, [])
+            if document["task"]["name"] not in tasks:
+                tasks.append(document["task"]["name"])
+    return usage
+
+
+def classify_images(images: list[dict], usage: dict[str, list[str]], include_platform: bool) -> list[dict]:
+    """kind: platform (release images) or pod; used_by: tasks running it. Pod images
+    first when in use, then newest. Platform images only with include_platform."""
+    platform = platform_image_names()
+    result = []
+    for image in images:
+        digest = image["uri"].rsplit("@", 1)[-1]
+        kind = "platform" if image["name"] in platform else "pod"
+        if kind == "platform" and not include_platform:
+            continue
+        result.append({**image, "kind": kind, "used_by": usage.get(digest, [])})
+    return sorted(result, key=lambda item: (not item["used_by"], item["kind"] == "platform"))
+
+
 @app.get("/images")
 def get_images():
-    """?repository=<region>-docker.pkg.dev/<project>/<repository> lists another allowed repository."""
+    """?repository=<region>-docker.pkg.dev/<project>/<repository> lists another allowed repository.
+    Platform images (runner, Provisioner: one per release) are left out unless ?all=1.
+    Each image says which tasks use it (used_by)."""
     repository = request.args.get("repository", "")
+    include_platform = request.args.get("all", "") in ("1", "true")
 
     def view():
         path = allowed_image_repository(repository) if repository else image_repository()
-        return {"repository": path, "images": list_built_images(path)}
+        images = list_built_images(path)
+        try:
+            usage = image_usage()
+        except Exception:
+            app.logger.warning("image usage is unavailable", exc_info=True)
+            usage = {}
+        listed = classify_images(images, usage, include_platform)
+        return {"repository": path, "images": listed,
+                "hidden_platform_images": sum(1 for item in images if item["name"] in platform_image_names())
+                if not include_platform else 0}
 
     return _view(view)
 

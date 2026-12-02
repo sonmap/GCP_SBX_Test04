@@ -51,6 +51,9 @@ PIP_REPOSITORY: projects/gcp-prod-edp-edge-509423/locations/asia-northeast3/repo
 # 새 이미지를 올릴 저장소와 이름 접두사. 비우면 이미지 빌드 요청을 거절한다.
 IMAGE_BUILD_REPO: asia-northeast3-docker.pkg.dev/gcp-prod-edp-edge-509423/ar-sbxtest01-platform
 IMAGE_BUILD_NAME_PREFIX: sbx-user-
+# 플랫폼 자신의 이미지 (릴리스마다 1개씩 쌓임 · Pod 용 아님). /images 목록에서 기본으로 숨김 (?all=1 이면 표시).
+# 실행기(RUNNER_IMAGE_REPO 의 이름)는 자동으로 포함.
+PLATFORM_IMAGE_NAMES: run-sbxtest01-provisioner
 # --- GPU VM (workload.compute=vm) ---------------------------------------------
 # VM 을 붙일 Shared VPC 서브넷의 self link. 비우면 GPU VM 요청을 거절한다.
 GPU_VM_SUBNETWORK: ""
