@@ -555,6 +555,36 @@ class TickTests(GcsTestCase):
         publish.assert_called_once()
 
 
+@mock.patch.dict(os.environ, ENV)
+class StageStateTests(unittest.TestCase):
+    def test_a_failed_init_shows_the_revision_reason_and_other_stages_stay(self):
+        payload = task_doc('task02')
+        base = 'https://config.googleapis.com/v1/projects/gcp-sbx-gke01/locations/asia-northeast3/deployments/'
+        revision = 'projects/gcp-sbx-gke01/locations/asia-northeast3/deployments/x-group/revisions/r-1'
+        detail = ("The apply build failed while running: tf-init. Error while installing hashicorp/google v7.46.2: "
+                  "doesn't match any of the checksums previously recorded in the dependency lock file")
+        routes = {'-group': Response(200, {'state': 'FAILED', 'latestRevision': revision}),
+                  'revisions/r-1': Response(200, {'state': 'FAILED', 'stateDetail': detail}),
+                  '-project-iam': Response(500), '-project': Response(200, {'state': 'ACTIVE'})}
+
+        class Session(FakeSession):
+            def get(self, url, **kwargs):
+                if 'revisions/' in url:
+                    return routes['revisions/r-1']
+                for suffix in ('-project-iam', '-group', '-project'):
+                    if url.startswith(base) and url.endswith(suffix):
+                        return routes[suffix]
+                return Response(404)
+
+        with mock.patch.object(p, 'google_session', return_value=Session({})):
+            states = {item['stage']: item for item in p.stage_states(payload)}
+        self.assertEqual(states['group']['state'], 'FAILED')
+        self.assertIn('checksums previously recorded', states['group']['error'])
+        self.assertEqual(states['project']['state'], 'ACTIVE')
+        self.assertEqual(states['project-iam']['state'], 'UNKNOWN')
+        self.assertEqual(states['workload']['state'], 'NOT_CREATED')
+
+
 # ------------------------------------------------------------------ ⑩ completion notice
 class NotifyTests(GcsTestCase):
     def test_announced_once_and_only_when_finished(self):
@@ -632,7 +662,8 @@ class ReleaseCheckTests(unittest.TestCase):
         self.assertIn('TF_VERSION_CONSTRAINT: "1.5.7"', env)
 
     def test_lock_step_writes_a_lock_file_per_stage(self):
-        script = self.step('terraform-lock-validate')['args'][-1].replace('$$', '$').replace('${_TF_FMT_ENFORCE}', 'false')
+        script = self.step('terraform-lock-validate')['args'][-1].replace('$$', '$').replace('${_TF_FMT_ENFORCE}', 'false') \
+            .replace('${_TF_LOCK_HASHES}', 'true')
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             bin_dir = root / 'bin'
@@ -653,6 +684,29 @@ class ReleaseCheckTests(unittest.TestCase):
             log = calls.read_text()
             self.assertIn('providers lock -platform=linux_amd64', log)
             self.assertEqual(log.count('validate -no-color'), 2)
+
+    def test_lock_checksums_can_be_left_out(self):
+        script = self.step('terraform-lock-validate')['args'][-1].replace('$$', '$').replace('${_TF_FMT_ENFORCE}', 'false')
+        fake = ('#!/bin/sh\ncase "$1" in providers) printf \'provider "registry.terraform.io/hashicorp/google" {\\n'
+                '  version     = "7.46.2"\\n  constraints = "~> 7.0"\\n  hashes = [\\n    "h1:abc=",\\n'
+                '    "zh:def",\\n  ]\\n}\\n\' > .terraform.lock.hcl ;; esac\n')
+        for keep, expected in (('true', True), ('false', False)):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / 'bin').mkdir()
+                (root / 'bin/terraform').write_text(fake)
+                (root / 'bin/terraform').chmod(0o755)
+                stage = root / '03.sandbox_deploy/03.2.terraform/deployments/05-group'
+                stage.mkdir(parents=True)
+                result = subprocess.run(['sh', '-ceu', script.replace('${_TF_LOCK_HASHES}', keep)], cwd=tmp,
+                                        capture_output=True, text=True,
+                                        env={**os.environ, 'PATH': f"{root / 'bin'}:{os.environ['PATH']}"})
+                self.assertEqual(result.returncode, 0, result.stderr)
+                lock = (stage / '.terraform.lock.hcl').read_text()
+                self.assertIn('version     = "7.46.2"', lock)
+                self.assertEqual('hashes' in lock, expected, lock)
+                self.assertEqual(lock.count('{'), lock.count('}'))
+        self.assertEqual(self.release['substitutions']['_TF_LOCK_HASHES'], 'true')
 
     def test_lock_files_are_published_and_tests_are_not(self):
         script = (DEPLOY / '03.3.gke/cloudbuild/publish-sandbox-source.sh').read_text()

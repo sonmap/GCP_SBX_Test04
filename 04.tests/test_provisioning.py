@@ -198,10 +198,12 @@ class ProviderSourceTests(unittest.TestCase):
         # Default: every stage reads registry.terraform.io, where the release locked the versions.
         with mock.patch.dict(os.environ, {"PROVIDER_SOURCE": ""}):
             os.environ.pop("PROVIDER_SOURCE")
-            self.assertEqual({p.provider_source_flag(stage) for stage in p.STAGES}, {""})
+            # Explicit: an apply without the flag keeps a deployment's earlier SERVICE_MAINTAINED.
+            self.assertEqual({p.provider_source_flag(stage) for stage in p.STAGES},
+                             {"--provider-source=PROVIDER_SOURCE_UNSPECIFIED "})
         # The Google mirror is still possible, never for 50-workload (no hashicorp/kubernetes there).
         with mock.patch.dict(os.environ, {"PROVIDER_SOURCE": "service_maintained"}):
-            self.assertEqual(p.provider_source_flag("50-workload"), "")
+            self.assertEqual(p.provider_source_flag("50-workload"), "--provider-source=PROVIDER_SOURCE_UNSPECIFIED ")
             self.assertEqual(p.provider_source_flag("10-project"), "--provider-source=SERVICE_MAINTAINED ")
         with mock.patch.dict(os.environ, {"PROVIDER_SOURCE": "mirror"}), self.assertRaises(ValueError):
             p.provider_source_flag("10-project")

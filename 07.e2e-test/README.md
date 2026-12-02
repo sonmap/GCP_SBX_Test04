@@ -1232,6 +1232,7 @@ python3 -c 'import sys,zipfile; [print(n) for n in zipfile.ZipFile(sys.argv[1]).
 | 빌드 로그 `== 50-workload` 아래 `provider registry.terraform.io/hashicorp/kubernetes` 와 `version = "2.x.x"` · `Success! The configuration is valid.` | 오류 줄 그대로 전달 |
 | `terraform test` → `4 passed, 0 failed` | `_TF_TEST_ENFORCE=false` 로 다시 릴리스하고 실패 내용 전달 |
 | zip 에 `deployments/<단계>/.terraform.lock.hcl` 6줄 | `publish-sandbox-source.sh` 로그 확인 |
+| 배포의 `tf-init` 단계 `doesn't match any of the checksums previously recorded in the dependency lock file` | (2026-12-02 task02 05-group) 예전에 `SERVICE_MAINTAINED` 로 만든 배포가 Google 미러 패키지를 받은 것. `56dd448` 다음 커밋부터 `--provider-source=PROVIDER_SOURCE_UNSPECIFIED`(공개 레지스트리)를 항상 명시함. 그래도 같으면 `_TF_LOCK_HASHES=false` 로 다시 릴리스 (버전만 고정) |
 
 **모듈 정리(⑪) 확인 — 적용 전에 바꾸는 것 없이 먼저 확인.** 기존 과제 상태를 새 구조(`module.pod[...]`)로 옮기는 `moved` 만 생기고 실제 변경은 없어야 함. 아래 드리프트 점검(⑨)이 새 코드로 미리보기를 만들어 확인함 (명령서 5-8 이전에도 실행 가능).
 

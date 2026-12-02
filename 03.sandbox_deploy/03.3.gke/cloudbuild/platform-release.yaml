@@ -34,6 +34,10 @@ steps:
           rm -rf .terraform .terraform.lock.hcl
           terraform init -backend=false -input=false -no-color > /dev/null
           terraform providers lock -platform=linux_amd64 -no-color
+          if [ "${_TF_LOCK_HASHES}" != "true" ]; then
+            # Versions only: for a provider source whose packages differ from the registry's.
+            sed -i '/^  hashes = \[/,/^  \]/d' .terraform.lock.hcl
+          fi
           terraform validate -no-color
           grep -E '^provider|^  version' .terraform.lock.hcl
           rm -rf .terraform
@@ -179,6 +183,9 @@ substitutions:
   _TF_FMT_ENFORCE: "false"
   # true = a failed terraform test fails the release.
   _TF_TEST_ENFORCE: "true"
+  # true = lock files keep the registry checksums (PROVIDER_SOURCE=registry).
+  # false = versions only (needed with PROVIDER_SOURCE=service_maintained).
+  _TF_LOCK_HASHES: "true"
 
 options:
   logging: CLOUD_LOGGING_ONLY

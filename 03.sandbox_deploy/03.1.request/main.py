@@ -821,18 +821,24 @@ def start_build(payload: dict, request_uri: str, bundle_prefix: str):
 
 
 def provider_source_flag(stage: str) -> str:
-    """Where Infrastructure Manager downloads providers.
+    """Where Infrastructure Manager downloads providers. Always given explicitly:
+    an apply without the flag keeps the source the deployment had before, so a
+    deployment created with SERVICE_MAINTAINED would stay on Google's mirror,
+    whose packages do not match the registry checksums of the release's
+    .terraform.lock.hcl (2026-12-02, task02 05-group: "doesn't match any of the
+    checksums previously recorded in the dependency lock file").
 
-    registry (default): registry.terraform.io through the pool's egress, the
-    same place `terraform providers lock` read the versions of the release's
-    .terraform.lock.hcl from. service_maintained: Google's mirror for every
-    stage but 50-workload (the mirror has no hashicorp/kubernetes)."""
+    registry (default): PROVIDER_SOURCE_UNSPECIFIED = public registry.terraform.io,
+    where `terraform providers lock` took the versions and checksums.
+    service_maintained: Google's mirror for every stage but 50-workload (the
+    mirror has no hashicorp/kubernetes); needs a release without lock checksums
+    (_TF_LOCK_HASHES=false)."""
     mode = os.environ.get("PROVIDER_SOURCE", "registry")
     if mode not in ("registry", "service_maintained"):
         raise ValueError("PROVIDER_SOURCE must be registry or service_maintained")
     if mode == "service_maintained" and stage != "50-workload":
         return "--provider-source=SERVICE_MAINTAINED "
-    return ""
+    return "--provider-source=PROVIDER_SOURCE_UNSPECIFIED "
 
 
 def deploy_tags(task: str, request_id: str) -> list[str]:
@@ -958,40 +964,46 @@ def terraform_error_text(deployment: dict) -> str:
 
 
 def stage_states(payload: dict) -> list[dict]:
-    """Infrastructure Manager state of each stage. Best effort: [] when it cannot be read."""
+    """Infrastructure Manager state of each stage. Best effort: a stage that
+    cannot be read is UNKNOWN (with the reason) instead of hiding the others."""
     try:
-        import google.auth
-        from google.auth.transport.requests import AuthorizedSession
-
-        credentials, _ = google.auth.default(scopes=["https://www.googleapis.com/auth/cloud-platform"])
-        session = AuthorizedSession(credentials)
-        project = os.environ["SBX_GKE_PROJECT"]
-        region = os.environ["GCP_REGION"]
-        states = []
-        for stage in enabled_stages(payload):
-            name = deployment_name(payload, stage)
+        session = google_session()
+    except Exception:
+        app.logger.warning("stage states are unavailable", exc_info=True)
+        return []
+    project = os.environ["SBX_GKE_PROJECT"]
+    region = os.environ["GCP_REGION"]
+    states = []
+    for stage in enabled_stages(payload):
+        name = deployment_name(payload, stage)
+        item = {"stage": STAGES[stage][1], "deployment": name}
+        try:
             response = session.get(
                 f"https://config.googleapis.com/v1/projects/{project}/locations/{region}/deployments/{name}",
                 timeout=10,
             )
-            detail = ""
             if response.status_code == 200:
                 body = response.json()
-                state = body.get("state", "UNKNOWN")
-                if state == "FAILED":
+                item["state"] = body.get("state", "UNKNOWN")
+                if item["state"] == "FAILED":
                     detail = terraform_error_text(body)
+                    if not detail and body.get("latestRevision"):
+                        # The reason of a failed apply (e.g. terraform init) is on the revision.
+                        revision = session.get(f"https://config.googleapis.com/v1/{body['latestRevision']}", timeout=10)
+                        if revision.status_code == 200:
+                            detail = terraform_error_text(revision.json())
+                    if detail:
+                        item["error"] = detail
             elif response.status_code == 404:
-                state = "NOT_CREATED"
+                item["state"] = "NOT_CREATED"
             else:
-                # No permission (roles/config.viewer) or an API error: report nothing
-                # rather than a wrong state.
-                raise RuntimeError(f"deployment lookup returned {response.status_code}")
-            states.append({"stage": STAGES[stage][1], "deployment": name, "state": state,
-                           **({"error": detail} if detail else {})})
-        return states
-    except Exception:
-        app.logger.warning("stage states are unavailable", exc_info=True)
-        return []
+                item.update(state="UNKNOWN", error=f"deployment lookup returned HTTP {response.status_code} "
+                                                   "(roles/config.viewer of the Provisioner, infra guide 3-24)")
+        except Exception as error:
+            app.logger.warning("stage state of %s is unavailable", name, exc_info=True)
+            item.update(state="UNKNOWN", error=f"{type(error).__name__}: {error}"[:200])
+        states.append(item)
+    return states
 
 
 def request_summary(payload: dict) -> dict:
