@@ -4023,7 +4023,7 @@ export AR_REPOSITORY="ar-sbxtest01-platform"
 export AR_ADMIN_ACCOUNT="admin@sonmap.net"
 # ① 지금 쌓인 양 (이미지 이름별 버전 수)
 gcloud artifacts docker images list "${AR_LOCATION}-docker.pkg.dev/${AR_PROJECT}/${AR_REPOSITORY}" \
-  --account="${AR_ADMIN_ACCOUNT}" --format="value(package)" | awk -F/ '{print $NF}' | sort | uniq -c | sort -rn
+  --account="${AR_ADMIN_ACCOUNT}" --format="value(package)" | sed 's#.*/##' | sort | uniq -c | sort -rn
 # ② 정책을 시험 모드로 적용 (지우지 않고 지울 대상만 기록)
 gcloud artifacts repositories set-cleanup-policies "${AR_REPOSITORY}" --project="${AR_PROJECT}" \
   --location="${AR_LOCATION}" --policy=02.infra-setup/policies/ar-sbxtest01-platform-cleanup.json \
