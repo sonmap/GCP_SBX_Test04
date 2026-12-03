@@ -1461,7 +1461,7 @@ CLI 로는 `./03.sandbox_deploy/update-task.sh task01 gpu=nvidia-l4:1 --watch` �
 | T22 릴리스 갱신 | 성공 | REQ-UPGRADE-20261202015113 · pip 있는 과제 재시작 → 수정 `a8db622` |
 | T23 ALB 대조 · 드리프트 · 알림 | 성공 (알림 미시험) | ALB 문제 0건 · drift-20261202t030453 IN_SYNC · Autopilot 기본값 무시 `b38d609` |
 | T24 바뀐 단계만 적용 | | |
-| T25 GKE Pod GPU | | |
+| T25 GKE Pod GPU | 장착 성공 (제거 · 교체 미시험) | 2026-12-03 task01 (a 존) L4 × 1 · Driver 580.178.04 · CUDA 13.0 · `GPUS_ALL_REGIONS` 0→1 증가 승인 후 · CUDA 없는 이미지는 `LD_LIBRARY_PATH=/usr/local/nvidia/lib64` 필요 |
 
 ## 이 절차에 없는 것
 
