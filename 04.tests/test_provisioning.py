@@ -166,7 +166,7 @@ class BundleAndBuildTests(unittest.TestCase):
 
     def test_every_stage_is_an_infrastructure_manager_deployment(self):
         spec = self.build_spec(make_request())
-        self.assertEqual([step['id'] for step in spec['steps']], ['terraform', 'alb'])
+        self.assertEqual([step['id'] for step in spec['steps']], ['deploy'])   # one step = one image pull
         script = spec['steps'][0]['args'][-1]
         self.assertEqual(script.count('gcloud infra-manager deployments apply'), 5)
         for suffix in ['group', 'project', 'project-iam', 'data', 'workload']:
@@ -182,11 +182,27 @@ class BundleAndBuildTests(unittest.TestCase):
         self.assertEqual(script.count('gcloud infra-manager deployments apply'), 1)
         self.assertIn('-workload', script)
 
-    def test_alb_step_reads_the_request_from_gcs(self):
-        alb = self.build_spec(make_request())['steps'][1]
-        self.assertEqual(alb['args'], ['/opt/sandbox/reconcile_postdeploy.py',
-                                       'gs://b/requests/x/git-test123/approved-request.json'])
-        self.assertTrue(alb['name'].endswith('sbxtest01-automation-runner:git-test123'))
+    def test_one_step_applies_then_attaches_to_the_alb(self):
+        # 2026-12-03: two steps pulled two images (cloud-sdk, runner) on a fresh worker each time.
+        step = self.build_spec(make_request())['steps'][0]
+        self.assertTrue(step['name'].endswith('sbxtest01-automation-runner:git-test123'))
+        self.assertEqual(step['entrypoint'], 'bash')
+        script = step['args'][-1]
+        self.assertTrue(script.startswith('set -euo pipefail'))               # a failed apply stops before the ALB part
+        last = 'python3 /opt/sandbox/reconcile_postdeploy.py gs://b/requests/x/git-test123/approved-request.json'
+        self.assertTrue(script.rstrip().endswith(last))
+        self.assertGreater(script.index(last), script.rindex('gcloud infra-manager deployments apply'))
+        self.assertIn('KUBECONFIG=/workspace/kubeconfig', step['env'])
+        self.assertNotIn('ROUTES_UNCHANGED=true', step['env'])
+
+    def test_two_steps_remain_available(self):
+        with mock.patch.dict(os.environ, {'DEPLOY_SINGLE_STEP': 'false'}):
+            spec = self.build_spec(make_request())
+        self.assertEqual([step['id'] for step in spec['steps']], ['terraform', 'alb'])
+        self.assertEqual(spec['steps'][1]['args'], ['/opt/sandbox/reconcile_postdeploy.py',
+                                                    'gs://b/requests/x/git-test123/approved-request.json'])
+        self.assertEqual(spec['steps'][1]['entrypoint'], 'python3')
+        self.assertTrue(spec['steps'][1]['name'].endswith('sbxtest01-automation-runner:git-test123'))
 
 
 @mock.patch.dict(os.environ, ENV)
@@ -287,6 +303,24 @@ class SkipUnchangedStageTests(unittest.TestCase):
                 mock.patch.object(p, 'task_queued', return_value=False), \
                 mock.patch.object(p, 'last_deploy_succeeded', side_effect=RuntimeError('api')):
             self.assertFalse(p.skip_unchanged_allowed(update, applied))
+
+    def test_routes_unchanged_is_passed_to_the_build(self):
+        applied = make_request()
+        same, _ = self.assemble(self.update_of(applied, **{'workload.cpu': 4}), applied)
+        self.assertTrue(same['routes_unchanged'])
+        moved = self.update_of(applied)
+        moved['workload']['containers'][0]['hub_port'] = 8010
+        other, _ = self.assemble(moved, applied)
+        self.assertFalse(other['routes_unchanged'])
+        request = self.update_of(applied, **{'workload.cpu': 4})
+        for manifest, expected in (({'bundles': {'50-workload': {}}, 'routes_unchanged': True}, True),
+                                   ({'bundles': {'50-workload': {}}}, False)):
+            with mock.patch.object(p, 'bundle_manifest', return_value=manifest), \
+                    mock.patch.object(p.cloudbuild_v1, 'CloudBuildClient'), \
+                    mock.patch.object(p.cloudbuild_v1, 'Build', side_effect=lambda spec: spec), \
+                    mock.patch.object(p.cloudbuild_v1, 'CreateBuildRequest', side_effect=lambda **kw: kw) as create:
+                p.start_build(request, 'gs://r/x', 'gs://b/requests/x/git-test123')
+            self.assertEqual('ROUTES_UNCHANGED=true' in create.call_args.kwargs['build']['steps'][0]['env'], expected)
 
     def test_gpu_change_applies_only_the_workload(self):
         applied = make_request()

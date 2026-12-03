@@ -402,27 +402,45 @@ def main():
 
     verify_workload_identity(request, env)
 
-    # The shared ALB (VIP, proxies, URL map, health check) is built once by hand.
-    # A task adds: backend service + NEG per container, and its URL map routes.
-    routes, backends = [], []
     workload = request["workload"]
     pod_running = {pod["name"]: pod.get("running", True) for pod in workload.get("pods", [])}
-    for pod, containers in workload_pods(workload):
-        running = workload["running"] and pod_running.get(pod, True)
-        for container in containers:
-            negs = resolve_neg_backends(request, container["hub_port"], env, service_name(pod))
-            name = ensure_backend_service(
-                project, backend_name(task, container["name"], pod), env["SHARED_HEALTH_CHECK_NAME"], negs, env)
-            backends.append((name, running))
-            routes.append((container["host"], container["base_path"], name))
+    running_of = {pod: workload["running"] and pod_running.get(pod, True) for pod, _ in workload_pods(workload)}
 
-    reconcile_url_map(project, env["SHARED_URL_MAP_NAME"], routes, env)
+    def wait_all(backends):
+        for name, running in backends:
+            if running:
+                wait_for_backend_healthy(project, name, env)
+            else:
+                print(f"[OK] {name}: stopped (replicas=0); health wait skipped", flush=True)
 
-    for name, running in backends:
-        if running:
-            wait_for_backend_healthy(project, name, env)
-        else:
-            print(f"[OK] {name}: stopped (replicas=0); health wait skipped", flush=True)
+    attached = False
+    if env.get("ROUTES_UNCHANGED") == "true":
+        # The Provisioner found the containers, ports, host and paths equal to the
+        # applied document: backends, NEGs and URL map routes are already there.
+        backends = [(backend_name(task, container["name"], pod), running_of[pod])
+                    for pod, containers in workload_pods(workload) for container in containers]
+        try:
+            wait_all(backends)
+            attached = True
+            print("[OK] routes unchanged: backend / URL map reconcile skipped", flush=True)
+        except RuntimeError as error:
+            if "not found" not in str(error).lower():
+                raise
+            print("[INFO] a backend is missing; doing the full ALB attachment", flush=True)
+
+    if not attached:
+        # The shared ALB (VIP, proxies, URL map, health check) is built once by hand.
+        # A task adds: backend service + NEG per container, and its URL map routes.
+        routes, backends = [], []
+        for pod, containers in workload_pods(workload):
+            for container in containers:
+                negs = resolve_neg_backends(request, container["hub_port"], env, service_name(pod))
+                name = ensure_backend_service(
+                    project, backend_name(task, container["name"], pod), env["SHARED_HEALTH_CHECK_NAME"], negs, env)
+                backends.append((name, running_of[pod]))
+                routes.append((container["host"], container["base_path"], name))
+        reconcile_url_map(project, env["SHARED_URL_MAP_NAME"], routes, env)
+        wait_all(backends)
 
     record_postdeploy(sys.argv[1], package_results(request, env), env)
     record_applied_request(request_path, request, env)

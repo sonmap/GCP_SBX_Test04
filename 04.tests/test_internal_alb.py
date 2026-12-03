@@ -105,5 +105,56 @@ class BackendTests(unittest.TestCase):
                 module.verify_workload_identity(request, ENV)
 
 
+class UnchangedRouteTests(unittest.TestCase):
+    """ROUTES_UNCHANGED=true (containers, ports, host, paths as applied): the step
+    waits for the backends and records the result; no backend / URL map calls."""
+
+    def run_main(self, env, health=None):
+        request = make_request()
+        calls = []
+        patches = {
+            'load_request_and_credentials': lambda source, env_: ('/workspace/approved-request.json', request),
+            'verify_workload_identity': lambda *a: calls.append('wi'),
+            'resolve_neg_backends': lambda *a, **k: calls.append('neg') or [{'name': 'n', 'zone': 'z', 'self_link': 's'}],
+            'ensure_backend_service': lambda project, name, *a: calls.append('backend') or name,
+            'reconcile_url_map': lambda *a: calls.append('urlmap'),
+            'wait_for_backend_healthy': health or (lambda project, name, env_: calls.append(f'wait:{name}')),
+            'package_results': lambda *a: [],
+            'record_postdeploy': lambda *a: calls.append('postdeploy'),
+            'record_applied_request': lambda *a: calls.append('applied'),
+        }
+        with mock.patch.multiple(module, **patches), mock.patch.dict(module.os.environ, env, clear=False), \
+                mock.patch.object(module.sys, 'argv', ['x', 'gs://b/requests/x/r/approved-request.json']):
+            module.main()
+        return calls
+
+    def test_fast_path_waits_and_records_only(self):
+        calls = self.run_main({'ROUTES_UNCHANGED': 'true', 'SHARED_URL_MAP_NAME': 'm', 'SHARED_HEALTH_CHECK_NAME': 'h'})
+        self.assertEqual(calls, ['wi', 'wait:bes-sbx-sbx03-jupyter', 'postdeploy', 'applied'])
+
+    def test_full_attachment_without_the_flag(self):
+        calls = self.run_main({'ROUTES_UNCHANGED': '', 'SHARED_URL_MAP_NAME': 'm', 'SHARED_HEALTH_CHECK_NAME': 'h'})
+        self.assertEqual(calls, ['wi', 'neg', 'backend', 'urlmap', 'wait:bes-sbx-sbx03-jupyter', 'postdeploy', 'applied'])
+
+    def test_missing_backend_falls_back_to_the_full_attachment(self):
+        seen = []
+
+        def health(project, name, env_):
+            seen.append(name)
+            if len(seen) == 1:
+                raise RuntimeError("command failed (1): gcloud compute backend-services get-health\nstderr:\nwas not found")
+
+        calls = self.run_main({'ROUTES_UNCHANGED': 'true', 'SHARED_URL_MAP_NAME': 'm', 'SHARED_HEALTH_CHECK_NAME': 'h'}, health)
+        self.assertEqual(calls, ['wi', 'neg', 'backend', 'urlmap', 'postdeploy', 'applied'])
+        self.assertEqual(len(seen), 2)
+
+    def test_unhealthy_backend_is_still_an_error(self):
+        def health(project, name, env_):
+            raise RuntimeError('backend x did not become HEALTHY within 10 minutes; last=[]')
+
+        with self.assertRaisesRegex(RuntimeError, 'did not become HEALTHY'):
+            self.run_main({'ROUTES_UNCHANGED': 'true', 'SHARED_URL_MAP_NAME': 'm', 'SHARED_HEALTH_CHECK_NAME': 'h'}, health)
+
+
 if __name__ == "__main__":
     unittest.main()

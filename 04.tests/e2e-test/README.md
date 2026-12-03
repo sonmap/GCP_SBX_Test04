@@ -1411,6 +1411,16 @@ gcloud builds list --project="${SBX_GKE_PROJECT}" --region="${REGION}" --account
 |---|---|
 | 이미지 변경 빌드가 이전 빌드보다 짧음 (대략 절반 이하) · 로그에 `infra-manager deployments apply` 1번 | 요청 상세 오류 문구 · 빌드 로그 전달 |
 
+## T24-1. 빌드 한 단계 · 경로 그대로면 ALB 확인 생략
+
+| 변경 | 내용 |
+|---|---|
+| 한 단계 | 배포 빌드가 `deploy` 한 단계 (실행기 이미지 1개) · 예전에는 `terraform` → `alb` 두 단계라 이미지를 2번 받음 |
+| ALB 확인 생략 | 컨테이너 · 포트 · 주소가 적용된 문서와 같은 UPDATE 는 백엔드 · NEG · URL Map 조회를 건너뛰고 Pod 응답 대기 + 결과 기록만 함 |
+| 되돌리기 | `provisioner-env.yaml` 의 `DEPLOY_SINGLE_STEP: "false"` (두 단계) · 요청의 "전체 단계 다시 적용" 체크 (ALB 확인 포함 전체 실행) |
+
+확인: task01 에서 CPU 나 이미지만 바꿔 변경 요청 → 빌드 로그에 단계가 `deploy` 하나이고 `[OK] routes unchanged: backend / URL map reconcile skipped` 가 보이면 정상. 접속 주소가 그대로 열리는지 확인함.
+
 ## T25. GKE Pod GPU 선택 · 장착 · 교체 · 제거
 
 준비: 1차 5-13 의 할당량 확인 (쓰려는 모델 limit ≥ 1). 과제 디스크 존에서 제공되는 모델만 고를 수 있음 (task01 디스크 존은 과제 화면 "Sandbox 정보" 에서 확인).
@@ -1461,6 +1471,7 @@ CLI 로는 `./03.sandbox_deploy/update-task.sh task01 gpu=nvidia-l4:1 --watch` �
 | T22 릴리스 갱신 | 성공 | REQ-UPGRADE-20261202015113 · pip 있는 과제 재시작 → 수정 `a8db622` |
 | T23 ALB 대조 · 드리프트 · 알림 | 성공 (알림 미시험) | ALB 문제 0건 · drift-20261202t030453 IN_SYNC · Autopilot 기본값 무시 `b38d609` |
 | T24 바뀐 단계만 적용 | | |
+| T24-1 빌드 한 단계 · ALB 확인 생략 | | |
 | T25 GKE Pod GPU | 장착 성공 (제거 · 교체 미시험) | 2026-12-03 task01 (a 존) L4 × 1 · Driver 580.178.04 · CUDA 13.0 · `GPUS_ALL_REGIONS` 0→1 증가 승인 후 · CUDA 없는 이미지는 `LD_LIBRARY_PATH=/usr/local/nvidia/lib64` 필요 |
 
 ## 이 절차에 없는 것

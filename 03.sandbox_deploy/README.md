@@ -491,7 +491,7 @@ gcloud builds log "${BUILD_ID}" --project="${SBX_GKE_PROJECT}" --region="${REGIO
   "running": true,
   "urls": ["https://sbx.sonmap.net/general/task01/"],
   "build": {"id": "428cdcc8-…", "status": "SUCCESS", "log_url": "https://console.cloud.google.com/…",
-            "steps": [{"id": "terraform", "status": "SUCCESS"}, {"id": "alb", "status": "SUCCESS"}]},
+            "steps": [{"id": "deploy", "status": "SUCCESS"}]},
   "stages": [{"stage": "group", "deployment": "sbxtest01-task01-e0f070bd-group", "state": "ACTIVE"}]
 }
 ```

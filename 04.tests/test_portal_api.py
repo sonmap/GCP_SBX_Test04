@@ -129,6 +129,17 @@ class RequestStatusTests(unittest.TestCase):
         self.assertEqual(body['error']['stage'], 'workload')
         self.assertEqual(body['build']['log_url'], 'https://console/build-1')
 
+    def test_single_step_failure_still_names_the_part(self):
+        # One build step "deploy" does the applies and the ALB part (2026-12-03).
+        stages = [{'stage': 'group', 'state': 'ACTIVE'}, {'stage': 'workload', 'state': 'FAILED'}]
+        body, _ = self.status(build('FAILURE', [('deploy', 'FAILURE')]), stages)
+        self.assertEqual((body['error']['step'], body['error']['stage']), ('terraform', 'workload'))
+        applied = [{'stage': 'group', 'state': 'ACTIVE'}, {'stage': 'workload', 'state': 'ACTIVE'}]
+        body, _ = self.status(build('FAILURE', [('deploy', 'FAILURE')]), applied)
+        self.assertEqual(body['error']['step'], 'alb')
+        running = self.status(build('WORKING', [('deploy', 'WORKING')]))[0]
+        self.assertEqual([step['id'] for step in running['build']['steps']], ['deploy'])
+
 
 @mock.patch.dict(os.environ, ENV)
 class HttpTests(unittest.TestCase):

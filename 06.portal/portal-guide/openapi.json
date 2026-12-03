@@ -218,11 +218,7 @@
                     "log_url": "https://console.cloud.google.com/…",
                     "steps": [
                       {
-                        "id": "terraform",
-                        "status": "SUCCESS"
-                      },
-                      {
-                        "id": "alb",
+                        "id": "deploy",
                         "status": "SUCCESS"
                       }
                     ]

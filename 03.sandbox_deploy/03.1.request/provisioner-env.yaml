@@ -45,6 +45,9 @@ WI_IMPERSONATE_SA: ""
 DIRECT_RUNTIME_UPDATES: "true"
 # UPDATE 는 바뀐 단계만 적용 (이미지 · 사양 · pip → 50-workload 만). "false" = 매번 모든 단계
 SKIP_UNCHANGED_STAGES: "true"
+# 배포 빌드를 한 단계(deploy)로 실행: 실행기 이미지 1개만 받음. "false" = 예전 두 단계 (terraform · alb)
+# 실패 위치는 두 경우 모두 GET /requests 의 error.step (terraform | alb) 로 알 수 있음
+DEPLOY_SINGLE_STEP: "true"
 # --- pip 패키지 저장소 (workload.packages) -------------------------------------
 # Artifact Registry PyPI 원격 저장소. index_url 이 없는 요청은 이 저장소에서 설치한다.
 # 과제 서비스 계정에 읽기 권한을 준다 (50-workload). 비우면 이미지 기본값(pypi.org).

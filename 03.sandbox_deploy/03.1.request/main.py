@@ -800,6 +800,7 @@ def assemble_bundles(payload: dict, raw_request: bytes, prefix: str = "",
                 app.logger.warning("stage comparison failed; applying every stage", exc_info=True)
                 manifest["skipped_stages"] = []
             selected = [stage for stage in selected if stage not in manifest["skipped_stages"]]
+            manifest["routes_unchanged"] = bool(route_keys(payload)) and route_keys(payload) == route_keys(applied)
         for stage in selected:
             archive_name = STAGES[stage][0]
             work = prepare_stage(source_root, stage, payload, variables, temp / "work" / stage)
@@ -820,10 +821,23 @@ def assemble_bundles(payload: dict, raw_request: bytes, prefix: str = "",
     return f"gs://{bucket.name}/{prefix}", manifest
 
 
+def route_keys(document: dict) -> list:
+    """What the ALB attachment of a GKE task depends on: per container the Pod,
+    name, port, host and path. Equal lists = same backends, NEGs and URL map routes."""
+    workload = document["workload"]
+    if compute_of(workload) == "vm":
+        return []
+    return sorted([pod["name"], item["name"], item["hub_port"], item["host"], item["base_path"]]
+                  for pod in pods_of(workload) for item in pod["containers"])
+
+
 def start_build(payload: dict, request_uri: str, bundle_prefix: str):
-    """One Cloud Build on the private pool:
-      step terraform : Infrastructure Manager apply for each stage, in order
-      step alb       : runner image attaches the task to the shared ALB
+    """One Cloud Build on the private pool, one step (DEPLOY_SINGLE_STEP, default):
+      step deploy    : runner image; Infrastructure Manager apply for each stage,
+                       then the ALB attachment (reconcile_postdeploy.py)
+    DEPLOY_SINGLE_STEP=false keeps the earlier two steps (two image pulls):
+      step terraform : cloud-sdk image, the applies
+      step alb       : runner image, the ALB attachment
     """
     project = os.environ["SBX_GKE_PROJECT"]
     region = os.environ["GCP_REGION"]
@@ -834,8 +848,9 @@ def start_build(payload: dict, request_uri: str, bundle_prefix: str):
     tf_manager = f"{os.environ.get('TF_MANAGER_SA', 'tf-manager')}@{project}.iam.gserviceaccount.com"
     service_account = f"projects/{project}/serviceAccounts/{tf_manager}"
 
+    manifest = bundle_manifest(bundle_prefix)
     commands = ["set -euo pipefail"]
-    for stage in bundle_stages(payload, bundle_prefix):
+    for stage in bundle_stages(payload, manifest):
         archive = STAGES[stage][0]
         provider_source = provider_source_flag(stage)
         commands.append(
@@ -855,6 +870,7 @@ def start_build(payload: dict, request_uri: str, bundle_prefix: str):
             commands.append("sleep 60")
 
     runner_image = f"{os.environ['RUNNER_IMAGE_REPO']}:{release_id}"
+    reconcile = ["python3", "/opt/sandbox/reconcile_postdeploy.py", f"{bundle_prefix}/approved-request.json"]
     env = [
         f"SBX_GKE_PROJECT={project}",
         f"GCP_REGION={region}",
@@ -864,22 +880,26 @@ def start_build(payload: dict, request_uri: str, bundle_prefix: str):
         f"GKE_ENDPOINT_MODE={os.environ.get('GKE_ENDPOINT_MODE', 'dns')}",
         "KUBECONFIG=/workspace/kubeconfig",
     ]
+    if manifest.get("routes_unchanged"):
+        # Containers, ports, host and paths are those of the applied document:
+        # the step only waits for the backends and records the result.
+        env.append("ROUTES_UNCHANGED=true")
+    if os.environ.get("DEPLOY_SINGLE_STEP", "true") == "true":
+        # The runner image is cloud-sdk:slim + kubectl + the scripts, so it runs
+        # the applies too: one image pull instead of two.
+        steps = [{
+            "id": "deploy", "name": runner_image, "entrypoint": "bash",
+            "args": ["-ceu", "\n".join(commands + ['echo "== terraform done; ALB attachment"', " ".join(reconcile)])],
+            "env": env,
+        }]
+    else:
+        steps = [
+            {"id": "terraform", "name": "gcr.io/google.com/cloudsdktool/cloud-sdk:slim", "entrypoint": "bash",
+             "args": ["-ceu", "\n".join(commands)]},
+            {"id": "alb", "name": runner_image, "entrypoint": reconcile[0], "args": reconcile[1:], "env": env},
+        ]
     build_spec = {
-        "steps": [
-            {
-                "id": "terraform",
-                "name": "gcr.io/google.com/cloudsdktool/cloud-sdk:slim",
-                "entrypoint": "bash",
-                "args": ["-ceu", "\n".join(commands)],
-            },
-            {
-                "id": "alb",
-                "name": runner_image,
-                "entrypoint": "python3",
-                "args": ["/opt/sandbox/reconcile_postdeploy.py", f"{bundle_prefix}/approved-request.json"],
-                "env": env,
-            },
-        ],
+        "steps": steps,
         "options": {"logging": "CLOUD_LOGGING_ONLY", "pool": {"name": worker_pool}},
         "service_account": service_account,
         "timeout": "7200s",
@@ -912,10 +932,10 @@ def bundle_manifest(bundle_prefix: str) -> dict:
         return {}
 
 
-def bundle_stages(payload: dict, bundle_prefix: str) -> list[str]:
+def bundle_stages(payload: dict, manifest: dict) -> list[str]:
     """Stages the build applies: the bundles that were written (in stage order).
     An older bundle without a manifest applies every enabled stage."""
-    bundles = bundle_manifest(bundle_prefix).get("bundles")
+    bundles = manifest.get("bundles")
     if not bundles:
         return enabled_stages(payload)
     return [stage for stage in enabled_stages(payload) if stage in bundles]
@@ -1257,6 +1277,11 @@ def _request_status(request_id: str) -> tuple[dict, int, str]:
         failed_step = next((step["id"] for step in steps if step["status"] not in ("SUCCESS", "QUEUED")), "")
         failed = next((item for item in result["stages"] if item["state"] == "FAILED"), {})
         failed_stage = failed.get("stage", "")
+        if failed_step == "deploy":
+            # One step does both parts; error.step keeps saying which part failed:
+            # a stage that failed or never became ACTIVE = terraform, else the ALB part.
+            applied_stages = [item for item in result["stages"] if not item.get("skipped")]
+            failed_step = "terraform" if failed_stage or any(item["state"] != "ACTIVE" for item in applied_stages) else "alb"
         message = f"build {build_status.lower()}" + (f" at stage {failed_stage}" if failed_stage else "")
         if failed.get("error"):
             message += f": {failed['error']}"

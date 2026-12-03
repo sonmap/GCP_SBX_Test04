@@ -98,7 +98,7 @@ OPERATIONS = [
                 "group_email": "pgrp-gcp-dev-task01@sonmap.net", "namespace": "sbx-general-task01",
                 "running": True, "compute": "gke", "urls": ["https://sbx.sonmap.net/general/task01/"],
                 "build": {"id": "9e236854-…", "status": "SUCCESS", "log_url": "https://console.cloud.google.com/…",
-                          "steps": [{"id": "terraform", "status": "SUCCESS"}, {"id": "alb", "status": "SUCCESS"}]},
+                          "steps": [{"id": "deploy", "status": "SUCCESS"}]},
                 "stages": [{"stage": "workload", "deployment": "sbxtest01-task01-…-50-workload", "state": "ACTIVE"}],
                 "packages": [{"pod": "", "ok": True, "exit_code": 0, "message": "Successfully installed tabulate-0.9.0"}]}),
             "404": ("요청번호 없음", {"request_id": "REQ-…", "status": "NOT_FOUND"}),
