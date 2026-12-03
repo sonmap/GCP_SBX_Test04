@@ -354,6 +354,22 @@ class PortalScreenTests(unittest.TestCase):
         self.post('/tasks/sbx03', **base, pod_gpu='', pod_gpu_count='1')
         self.assertNotIn('gpu', self.backend.submitted[-1]['workload'])           # removed: back to the general group
 
+    def test_disk_zone_and_its_gpus_are_shown(self):
+        self.login()
+        self.post('/sync')
+        detail = self.client.get('/tasks/sbx03').get_data(as_text=True)
+        self.assertIn('데이터 디스크', detail)
+        self.assertIn('asia-northeast3-a</b> 존', detail)
+        self.assertIn('이 존에서 쓸 수 있는 GPU', detail)
+        section = detail.split('이 존에서 쓸 수 있는 GPU', 1)[1].split('</div>', 1)[0]
+        self.assertIn('L4', section)                       # a 존: L4 only
+        self.assertNotIn('A100', section)
+        form = self.client.get('/tasks/new').get_data(as_text=True)
+        self.assertIn('asia-northeast3-a · GPU: L4', form)
+        self.assertIn('asia-northeast3-b · GPU: L4 · A100 40GB', form)
+        self.assertIn('asia-northeast3-c · GPU: 없음', form)   # H100 is not enabled
+        self.assertIn('data-zones="asia-northeast3-b"', form)
+
     def test_gpu_that_the_disk_zone_does_not_offer_is_refused(self):
         self.login()
         self.post('/sync')

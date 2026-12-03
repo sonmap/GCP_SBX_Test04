@@ -22,6 +22,13 @@
     <div><b>상태</b><span class="tag {{ 'on' if workload.running else 'off' }}">{{ '실행 중' if workload.running else '종료' }}</span></div>
     <div><b>방식 · 규격</b>{% if workload.get('compute') == 'vm' %}GPU VM {{ workload.gpu.type }} × {{ workload.gpu.count }}{% else %}{% for pod in summary.pods %}{{ pod.name or 'jupyter' }} {{ pod.cpu }} vCPU / {{ pod.memory_gib }} GB{{ ' · ' if not loop.last }}{% endfor %}{% if workload.get('gpu') %} · GPU {{ workload.gpu.type }} × {{ workload.gpu.count }}{% else %} · GPU 없음 (Balanced){% endif %}{% endif %}</div>
     <div><b>문서 버전</b>{{ document.get('document_version', '-') }} · {{ document.request_id }}</div>
+    {% set disk_pods = workload.pods if workload.get('pods') else [{'name': '', 'storage': workload.storage}] %}
+    {% for pod in disk_pods %}
+    <div><b>데이터 디스크{{ ' · ' ~ pod.name if pod.name }}</b>{{ pod.storage.size_gb }} GB · <b style="display:inline">{{ pod.storage.zone }}</b> 존
+      {% if pod.storage.get('existing_disk') %}<br><span class="muted">기존 디스크 {{ pod.storage.existing_disk }}</span>{% endif %}</div>
+    <div style="grid-column:span 2"><b>이 존에서 쓸 수 있는 GPU</b>{% set zone = pod.storage.zone %}{% include "_zone_gpus.html" %}
+      <span class="muted">· 디스크는 한 존에만 있어 Pod 도 그 존에서 뜸 · 다른 존 GPU 는 디스크 이동 필요</span></div>
+    {% endfor %}
   </div>
   <p>{% for url in summary.urls %}<a href="{{ url }}" target="_blank" rel="noopener">{{ url }}</a><br>{% endfor %}
      {% if summary.vm %}GPU VM: {{ summary.vm.name }} ({{ summary.vm.zone }}){% endif %}</p>

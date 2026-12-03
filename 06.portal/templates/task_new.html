@@ -134,7 +134,7 @@
   <h2>분석환경</h2>
   <div class="grid">
     <div><label>방식</label><select name="compute"><option value="gke">GKE Pod</option><option value="vm" {{ 'selected' if form.get('compute') == 'vm' }}>GPU VM</option></select></div>
-    <div><label>영역</label><select name="zone">{% for zone in portal.zones %}<option {{ 'selected' if form.get('zone') == zone }}>{{ zone }}</option>{% endfor %}</select></div>
+    <div><label>영역 (데이터 디스크 존) <span class="muted">GPU 는 이 존에서 제공되는 것만 가능</span></label><select name="zone" id="disk-zone">{% for zone in portal.zones %}{% set fits = gpu_catalog.gpus|selectattr('enabled')|selectattr('zones', 'contains', zone)|map(attribute='name')|map('replace', 'NVIDIA ', '')|list %}<option value="{{ zone }}" {{ 'selected' if form.get('zone') == zone }}>{{ zone }} · GPU: {{ fits|join(' · ') if fits else '없음' }}</option>{% endfor %}</select></div>
   </div>
 
   <div class="grid" data-show="migrated">

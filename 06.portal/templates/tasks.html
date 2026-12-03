@@ -33,7 +33,7 @@
 <div class="scroll">
 <table class="list">
   <tr>{% if user.role == 'admin' %}<th></th>{% endif %}<th>번호</th><th>과제코드</th><th>Sandbox명</th><th>수행부서</th><th>대표관리자</th>
-      <th>대행여부</th><th>대행담당자</th><th>분석데이터유형</th><th>요청일</th><th>과제진행단계</th><th>Jupyter</th><th>접속</th></tr>
+      <th>대행여부</th><th>대행담당자</th><th>분석데이터유형</th><th>요청일</th><th>과제진행단계</th><th>디스크 존 · GPU</th><th>Jupyter</th><th>접속</th></tr>
   {% for item in items %}{% set row = item.task_row %}
   <tr>
     {% if user.role == 'admin' %}<td>{% if row %}<input type="checkbox" name="task" value="{{ item.task }}" aria-label="{{ item.task }} 선택">{% endif %}</td>{% endif %}
@@ -43,11 +43,12 @@
     <td>{{ item.department }}</td><td>{{ item.manager }}</td><td>{{ item.delegate }}</td><td>{{ item.delegate_name }}</td>
     <td>{{ item.data_type }}</td><td>{{ item.requested }}</td>
     <td><span class="tag {{ 'on' if item.stage == '분석' else ('bad' if item.stage in ('반려', '실패', '삭제') else ('off' if item.stage in ('임시저장', '보관') else '')) }}">{{ item.stage }}</span></td>
+    <td>{% if row and row.summary.get('zones') %}{{ row.summary.zones|map('replace', 'asia-northeast3-', '')|join(' · ') }}{% if row.summary.get('gpu') %} · <span class="tag on">{{ row.summary.gpu.type.replace('nvidia-tesla-', '').replace('nvidia-', '')|upper }} × {{ row.summary.gpu.count }}</span>{% endif %}{% elif row %}<span class="muted">-</span>{% endif %}</td>
     <td>{% if row %}<span class="tag {{ 'on' if row.running else 'off' }}">{{ '실행 중' if row.running else '종료' }}</span>
         <button class="plain" form="run-{{ item.task }}">{{ '종료' if row.running else '시작' }}</button>{% endif %}</td>
     <td>{% if row %}{% for url in row.summary.urls %}<a href="{{ url }}" target="_blank" rel="noopener">열기</a>{{ ' ' if not loop.last }}{% endfor %}{% endif %}</td>
   </tr>
-  {% else %}<tr><td colspan="13" class="empty">조회된 데이터가 없습니다. '목록 새로 읽기' 를 눌러 보세요.</td></tr>
+  {% else %}<tr><td colspan="14" class="empty">조회된 데이터가 없습니다. '목록 새로 읽기' 를 눌러 보세요.</td></tr>
   {% endfor %}
 </table>
 </div>

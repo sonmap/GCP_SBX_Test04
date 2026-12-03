@@ -352,6 +352,13 @@ class PodGpuTests(unittest.TestCase):
             p.validate_against_applied(update, applied)
             self.assertFalse(p.only_runtime_changes(update, applied))   # a build (Pod restart), never a direct apply
 
+    def test_summary_carries_disk_zone_and_gpu(self):
+        summary = p.task_summary(self.with_gpu('nvidia-l4', 1, 'asia-northeast3-b'))
+        self.assertEqual(summary['zones'], ['asia-northeast3-b'])
+        self.assertEqual(summary['pods'][0]['zone'], 'asia-northeast3-b')
+        self.assertEqual(summary['gpu'], {'type': 'nvidia-l4', 'count': 1})
+        self.assertIsNone(p.task_summary(make_request())['gpu'])
+
     def test_gpu_list_for_the_portal(self):
         body = p.app.test_client().get('/gpus').get_json()
         self.assertEqual(body['region'], 'asia-northeast3')

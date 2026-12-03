@@ -1711,9 +1711,12 @@ def task_summary(document: dict) -> dict:
         "schedule": workload.get("schedule", {}),
         "pods": [
             {"name": pod["name"], "running": pod["running"], "cpu": pod["cpu"], "memory_gib": pod["memory_gib"],
-             "owner": pod.get("owner", "")}
+             "owner": pod.get("owner", ""), "zone": pod["storage"]["zone"], "disk_gb": pod["storage"]["size_gb"]}
             for pod in pods_of(workload)
         ],
+        # The data disk is zonal: the Pod runs in its zone, so only GPUs of that zone fit.
+        "zones": sorted({pod["storage"]["zone"] for pod in pods_of(workload)}),
+        "gpu": workload.get("gpu"),
     }
 
 
