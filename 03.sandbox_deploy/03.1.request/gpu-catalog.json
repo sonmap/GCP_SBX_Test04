@@ -1,0 +1,48 @@
+{
+  "region": "asia-northeast3",
+  "currency": "USD",
+  "updated": "2026-12-03",
+  "price_basis": "온디맨드 참고가 (공개 가격표 us-central1 기준 · GPU 1장 + 가장 작은 머신). 서울 가격 · Autopilot 노드 관리 요금은 다소 높으므로 운영 전 서울(asia-northeast3) 가격으로 갱신할 것",
+  "types": [
+    {
+      "type": "nvidia-l4",
+      "name": "NVIDIA L4",
+      "memory_gb": 24,
+      "machine": "G2",
+      "zones": ["asia-northeast3-a", "asia-northeast3-b"],
+      "counts": [1, 2, 4, 8],
+      "hourly_usd_per_gpu": 0.71,
+      "use": "추론 · 가벼운 학습 · 노트북 분석 (기본 권장)"
+    },
+    {
+      "type": "nvidia-tesla-t4",
+      "name": "NVIDIA T4",
+      "memory_gb": 16,
+      "machine": "N1 + T4",
+      "zones": ["asia-northeast3-b", "asia-northeast3-c"],
+      "counts": [1, 2, 4],
+      "hourly_usd_per_gpu": 0.54,
+      "use": "저비용 추론 · 교육용"
+    },
+    {
+      "type": "nvidia-tesla-a100",
+      "name": "NVIDIA A100 40GB",
+      "memory_gb": 40,
+      "machine": "A2 Standard",
+      "zones": ["asia-northeast3-b"],
+      "counts": [1, 2, 4, 8, 16],
+      "hourly_usd_per_gpu": 3.67,
+      "use": "중대형 학습 (존 1개 · 재고 확인 필요)"
+    },
+    {
+      "type": "nvidia-h100-80gb",
+      "name": "NVIDIA H100 80GB",
+      "memory_gb": 80,
+      "machine": "A3 High",
+      "zones": ["asia-northeast3-c"],
+      "counts": [1, 2, 4, 8],
+      "hourly_usd_per_gpu": 11.06,
+      "use": "대형 학습 (존 1개 · 예약 · 할당량 협의 필요)"
+    }
+  ]
+}

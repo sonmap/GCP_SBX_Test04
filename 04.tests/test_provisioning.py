@@ -288,10 +288,81 @@ class SkipUnchangedStageTests(unittest.TestCase):
                 mock.patch.object(p, 'last_deploy_succeeded', side_effect=RuntimeError('api')):
             self.assertFalse(p.skip_unchanged_allowed(update, applied))
 
+    def test_gpu_change_applies_only_the_workload(self):
+        applied = make_request()
+        attach = self.update_of(applied, **{'workload.gpu': {'type': 'nvidia-l4', 'count': 1}})
+        manifest, _ = self.assemble(attach, applied)
+        self.assertEqual(list(manifest['bundles']), ['50-workload'])
+        self.assertEqual(p.stage_variables(attach)['50-workload']['gpu'], {'type': 'nvidia-l4', 'count': 1})
+        self.assertIsNone(p.stage_variables(applied)['50-workload']['gpu'])
+        self.assertEqual(p.stage_variables(applied)['50-workload']['compute_class'], 'Balanced')
+
     def test_full_apply_option_is_valid_in_the_schema(self):
         request = dict(make_request(), action='UPDATE', options={'full_apply': True})
         self.assertEqual(schema_errors(request), [])
         self.assertTrue(schema_errors(dict(request, options={'full_apply': 'yes'})))
+
+
+@mock.patch.dict(os.environ, ENV)
+class PodGpuTests(unittest.TestCase):
+    """workload.gpu of a GKE task: models of the region, counts, the disk's zone."""
+
+    @staticmethod
+    def with_gpu(model, count=1, zone='asia-northeast3-a'):
+        request = make_request()
+        request['workload']['gpu'] = {'type': model, 'count': count}
+        request['workload']['storage']['zone'] = zone
+        return request
+
+    def test_l4_in_its_zone_is_accepted(self):
+        request = self.with_gpu('nvidia-l4', 2)
+        self.assertEqual(schema_errors(request), [])
+        p.validate_semantics(request)
+
+    def test_count_must_be_one_the_model_supports(self):
+        with self.assertRaisesRegex(ValueError, r'count for nvidia-l4 must be one of \[1, 2, 4, 8\]'):
+            p.validate_semantics(self.with_gpu('nvidia-l4', 3))
+        p.validate_semantics(self.with_gpu('nvidia-tesla-a100', 16, 'asia-northeast3-b'))
+        self.assertEqual(schema_errors(self.with_gpu('nvidia-tesla-a100', 16, 'asia-northeast3-b')), [])
+
+    def test_disk_zone_must_offer_the_model(self):
+        with self.assertRaisesRegex(ValueError, 'nvidia-tesla-a100 is offered in .*asia-northeast3-b.* only'):
+            p.validate_semantics(self.with_gpu('nvidia-tesla-a100', 1, 'asia-northeast3-a'))
+        with self.assertRaisesRegex(ValueError, 'nvidia-tesla-t4 is offered in'):
+            p.validate_semantics(self.with_gpu('nvidia-tesla-t4', 1, 'asia-northeast3-a'))
+
+    def test_only_enabled_models(self):
+        with self.assertRaisesRegex(ValueError, 'workload.gpu.type must be one of'):
+            p.validate_semantics(self.with_gpu('nvidia-h100-80gb', 1, 'asia-northeast3-c'))   # in the catalog, not enabled
+        with self.assertRaisesRegex(ValueError, 'workload.gpu.type must be one of'):
+            p.validate_semantics(self.with_gpu('nvidia-rtx-pro-6000'))                        # not offered in Seoul
+        with mock.patch.dict(os.environ, {'GKE_GPU_TYPES': ''}):
+            with self.assertRaisesRegex(ValueError, 'workload.gpu.type must be one of'):
+                p.validate_semantics(self.with_gpu('nvidia-l4'))
+
+    def test_attach_replace_and_remove_are_plain_updates(self):
+        applied = self.with_gpu('nvidia-l4', 1, 'asia-northeast3-b')
+        for gpu in ({'type': 'nvidia-tesla-a100', 'count': 1}, {'type': 'nvidia-l4', 'count': 2}, None):
+            update = copy.deepcopy(applied)
+            update.update(action='UPDATE', request_id='REQ-LOCAL-TEST-002')
+            update['workload'].pop('gpu')
+            if gpu:
+                update['workload']['gpu'] = gpu
+            p.validate_semantics(update)
+            p.validate_against_applied(update, applied)
+            self.assertFalse(p.only_runtime_changes(update, applied))   # a build (Pod restart), never a direct apply
+
+    def test_gpu_list_for_the_portal(self):
+        body = p.app.test_client().get('/gpus').get_json()
+        self.assertEqual(body['region'], 'asia-northeast3')
+        by_type = {item['type']: item for item in body['gpus']}
+        self.assertEqual(sorted(by_type), ['nvidia-h100-80gb', 'nvidia-l4', 'nvidia-tesla-a100', 'nvidia-tesla-t4'])
+        self.assertTrue(by_type['nvidia-l4']['enabled'])
+        self.assertFalse(by_type['nvidia-h100-80gb']['enabled'])
+        for item in body['gpus']:
+            self.assertTrue(all(zone.startswith('asia-northeast3-') for zone in item['zones']))
+            self.assertGreater(item['hourly_usd_per_gpu'], 0)
+        self.assertIn('price_basis', body)
 
 
 class ProviderSourceTests(unittest.TestCase):

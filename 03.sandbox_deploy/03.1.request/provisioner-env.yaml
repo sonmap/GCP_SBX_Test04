@@ -62,6 +62,11 @@ GPU_VM_SUBNETWORK: ""
 GPU_VM_NETWORK_TAGS: ""
 # 허용할 GPU 모델(쉼표 구분). 비우면 제한하지 않는다.
 GPU_VM_GPU_TYPES: nvidia-tesla-t4,nvidia-l4
+# --- GKE Pod GPU (workload.gpu · compute=gke) -----------------------------------
+# Pod 에 장착을 허용할 GPU 모델(쉼표 구분). 모델별 존 · 허용 개수 · 참고 가격은 gpu-catalog.json.
+# 비우면 GPU Pod 요청을 거절한다. H100(nvidia-h100-80gb)은 예약 · 할당량 협의 후 추가.
+# 모델별 리전 할당량이 필요하다 (1차 5-13).
+GKE_GPU_TYPES: nvidia-l4,nvidia-tesla-t4,nvidia-tesla-a100
 # --- 배포 동시 실행 (개선 ③) ----------------------------------------------------
 # 한 과제는 항상 한 번에 하나만 배포한다 (과제별 잠금 locks/task-<과제>.json).
 # 전체 동시 배포 상한. 0 = 제한 없음. 테스트: Pool vCPU 할당량 4 → 1 (과제 1개 = 워커 2대 × 2 vCPU)

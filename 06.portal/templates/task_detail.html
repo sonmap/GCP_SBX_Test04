@@ -20,7 +20,7 @@
 <div class="card">
   <div class="view">
     <div><b>상태</b><span class="tag {{ 'on' if workload.running else 'off' }}">{{ '실행 중' if workload.running else '종료' }}</span></div>
-    <div><b>방식 · 규격</b>{% if workload.get('compute') == 'vm' %}GPU VM {{ workload.gpu.type }} × {{ workload.gpu.count }}{% else %}{% for pod in summary.pods %}{{ pod.name or 'jupyter' }} {{ pod.cpu }} vCPU / {{ pod.memory_gib }} GB{{ ' · ' if not loop.last }}{% endfor %}{% endif %}</div>
+    <div><b>방식 · 규격</b>{% if workload.get('compute') == 'vm' %}GPU VM {{ workload.gpu.type }} × {{ workload.gpu.count }}{% else %}{% for pod in summary.pods %}{{ pod.name or 'jupyter' }} {{ pod.cpu }} vCPU / {{ pod.memory_gib }} GB{{ ' · ' if not loop.last }}{% endfor %}{% if workload.get('gpu') %} · GPU {{ workload.gpu.type }} × {{ workload.gpu.count }}{% else %} · GPU 없음 (Balanced){% endif %}{% endif %}</div>
     <div><b>문서 버전</b>{{ document.get('document_version', '-') }} · {{ document.request_id }}</div>
   </div>
   <p>{% for url in summary.urls %}<a href="{{ url }}" target="_blank" rel="noopener">{{ url }}</a><br>{% endfor %}
@@ -77,6 +77,7 @@
   <textarea name="pip">{{ packages.get('pip', [])|join('\n') }}</textarea>
   <label class="inline"><input type="checkbox" name="upgrade_pip" {{ 'checked' if packages.get('upgrade_pip') }}> pip 도 최신으로</label>
   <label>패키지 저장소 주소</label><input type="text" name="index_url" value="{{ packages.get('index_url', '') }}">
+  {% set current_gpu = workload.get('gpu') %}{% set disk_zone = workload.storage.zone %}{% include "_gpu_choice.html" %}
   {% else %}
   <p class="muted">이 과제는 Pod 여러 개 또는 GPU VM 구성입니다. 규격·Pod 변경은 아래 'JSON 직접 수정' 을 사용하세요.</p>
   {% endif %}

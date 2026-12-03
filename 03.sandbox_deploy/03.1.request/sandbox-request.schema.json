@@ -397,6 +397,7 @@
         },
         "gpu": {
           "type": "object",
+          "description": "GPU. compute=gke: Pod 에 장착 (모델 · 개수 · 존은 GET /gpus 목록 기준 · 항목을 빼면 GPU 제거 · 다른 모델로 바꾸면 교체). compute=vm: GPU VM 의 GPU.",
           "additionalProperties": false,
           "required": [
             "type",
@@ -410,7 +411,7 @@
             "count": {
               "type": "integer",
               "minimum": 1,
-              "maximum": 8
+              "maximum": 16
             }
           }
         },

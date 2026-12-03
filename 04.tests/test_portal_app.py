@@ -68,6 +68,14 @@ class FakeProvisioner:
     def get(self, path):
         if path == '/tasks':
             return {'tasks': [summary_of(document) for document in self.documents.values()]}
+        if path == '/gpus':
+            return {'region': 'asia-northeast3', 'currency': 'USD', 'updated': '2026-12-03', 'price_basis': '참고가', 'gpus': [
+                {'type': 'nvidia-l4', 'name': 'NVIDIA L4', 'memory_gb': 24, 'machine': 'G2', 'use': '추론',
+                 'zones': ['asia-northeast3-a', 'asia-northeast3-b'], 'counts': [1, 2, 4, 8], 'hourly_usd_per_gpu': 0.71, 'enabled': True},
+                {'type': 'nvidia-tesla-a100', 'name': 'NVIDIA A100 40GB', 'memory_gb': 40, 'machine': 'A2', 'use': '학습',
+                 'zones': ['asia-northeast3-b'], 'counts': [1, 2, 4, 8, 16], 'hourly_usd_per_gpu': 3.67, 'enabled': True},
+                {'type': 'nvidia-h100-80gb', 'name': 'NVIDIA H100 80GB', 'memory_gb': 80, 'machine': 'A3', 'use': '대형',
+                 'zones': ['asia-northeast3-c'], 'counts': [1, 2, 4, 8], 'hourly_usd_per_gpu': 11.06, 'enabled': False}]}
         if path == '/images':
             return {'images': [{'uri': IMAGE, 'name': 'sbxtest01-jupyter-test', 'tags': ['v1'], 'updated': '2026-11-30'}]}
         if path.startswith('/images?repository='):
@@ -328,6 +336,38 @@ class PortalScreenTests(unittest.TestCase):
         self.assertEqual(payload['workload']['schedule'], {'stop': '22:00'})
         self.assertEqual(payload['source'], SOURCE)
         self.assertIn('workload.cpu', self.db.requests()[0]['note'])
+
+    def test_gpu_attach_replace_remove_from_the_change_form(self):
+        self.login()
+        self.post('/sync')
+        page = self.client.get('/tasks/sbx03').get_data(as_text=True)
+        for text in ('GPU 모델', 'NVIDIA L4', '시간당 (1장 · USD)', '$0.71', '미사용 (플랫폼 설정)', 'GPU 없음 (Balanced)'):
+            self.assertIn(text, page)
+        base = dict(mode='form', running='on', cpu='8', memory_gib='64', disk_gb='100', image='',
+                    members='tester01@sonmap.net\ntester02@sonmap.net')
+        self.post('/tasks/sbx03', **base, pod_gpu='nvidia-l4', pod_gpu_count='2')
+        attach = self.backend.submitted[-1]
+        self.assertEqual(schema_errors(attach), [])
+        self.assertEqual(attach['workload']['gpu'], {'type': 'nvidia-l4', 'count': 2})
+        self.assertIn('workload.gpu', self.db.requests()[0]['note'])
+        self.backend.documents['sbx03'] = attach
+        self.post('/tasks/sbx03', **base, pod_gpu='', pod_gpu_count='1')
+        self.assertNotIn('gpu', self.backend.submitted[-1]['workload'])           # removed: back to the general group
+
+    def test_gpu_that_the_disk_zone_does_not_offer_is_refused(self):
+        self.login()
+        self.post('/sync')
+        zone = self.backend.documents['sbx03']['workload']['storage']['zone']
+        self.assertEqual(zone, 'asia-northeast3-a')
+        response = self.post('/tasks/sbx03', mode='form', running='on', cpu='8', memory_gib='64', disk_gb='100', image='',
+                             members='tester01@sonmap.net\ntester02@sonmap.net', pod_gpu='nvidia-tesla-a100', pod_gpu_count='1')
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(self.backend.submitted, [])
+        self.assertIn('존에서만 제공됩니다', self.client.get('/tasks/sbx03').get_data(as_text=True))
+        for count, model in (('3', 'nvidia-l4'), ('1', 'nvidia-h100-80gb')):          # bad count · model not enabled
+            self.post('/tasks/sbx03', mode='form', running='on', cpu='8', memory_gib='64', disk_gb='100', image='',
+                      members='tester01@sonmap.net\ntester02@sonmap.net', pod_gpu=model, pod_gpu_count=count)
+            self.assertEqual(self.backend.submitted, [])
 
     def test_unchanged_form_is_not_submitted(self):
         self.login()

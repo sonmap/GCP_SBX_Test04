@@ -20,6 +20,7 @@ ENV = {
     "JUPYTER_HOST_SUFFIXES": ".sonmap.net",
     "IMAGE_REGISTRY_PREFIXES": "asia-northeast3-docker.pkg.dev/gcp-prod-edp-edge-509423/",
     "DATALAKE_PROJECTS": "pjt-c-admin",
+    "GKE_GPU_TYPES": "nvidia-l4,nvidia-tesla-t4,nvidia-tesla-a100",
 }
 
 

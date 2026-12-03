@@ -36,6 +36,15 @@ class UpdateTaskTests(unittest.TestCase):
         p.validate_against_applied(document, current)
         return current, document
 
+    def test_gpu_is_attached_changed_and_removed(self):
+        current, document = self.update(gpu='nvidia-l4:2')
+        self.assertEqual(document['workload']['gpu'], {'type': 'nvidia-l4', 'count': 2})
+        self.assertEqual(document['source'], LATEST)            # a build, not a direct apply
+        _, single = self.update(gpu='nvidia-l4')
+        self.assertEqual(single['workload']['gpu']['count'], 1)
+        _, removed = self.update(current=document, gpu='')
+        self.assertNotIn('gpu', removed['workload'])
+
     def test_stop_is_a_direct_update(self):
         current, document = self.update(running='false')
         self.assertFalse(document['workload']['running'])

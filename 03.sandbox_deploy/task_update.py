@@ -14,6 +14,7 @@ same way the portal does. Keys:
     upgrade_pip=true|false
     stop=HH:MM start=HH:MM    schedule ("stop=" removes the value)
     exempt_until=YYYY-MM-DD   no automatic stop until this day ("exempt_until=" removes it)
+    gpu=<model>[:<count>]     attach or change the Pod GPU, e.g. gpu=nvidia-l4:1 ("gpu=" removes it)
 """
 import copy
 import json
@@ -62,6 +63,13 @@ def apply_changes(document: dict, changes: dict[str, str]) -> dict:
                 del workload["schedule"]
         elif key == "disk_gb":
             workload["storage"]["size_gb"] = int(value)
+        elif key == "gpu":
+            if workload.get("compute", "gke") != "gke":
+                raise ValueError("gpu 는 GKE Pod 과제에서만 바꿀 수 있습니다 (GPU VM 의 모델은 바꿀 수 없음)")
+            workload.pop("gpu", None)
+            if value:
+                model, _, count = value.partition(":")
+                workload["gpu"] = {"type": model, "count": int(count or 1)}
         elif key in ("cpu", "memory_gib", "image", "pip", "upgrade_pip"):
             if not single_pod:
                 raise ValueError(f"{key} 는 Pod 1개 과제에서만 이 스크립트로 바꿀 수 있습니다 (그 외는 포탈의 JSON 직접 수정)")

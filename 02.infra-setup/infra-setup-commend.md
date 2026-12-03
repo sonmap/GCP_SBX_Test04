@@ -3764,6 +3764,7 @@ Test04 에서 추가된 기능에 필요한 권한입니다. 3장·4장까지 �
 | 5-10 | — (설정) | Private Pool vCPU 할당량 · Pool 주소 범위 | 동시 배포 수 (`MAX_PARALLEL_DEPLOYMENTS`) |
 | 5-11 | `tf-manager` | GKE 프로젝트 `roles/compute.storageAdmin` | 종료·보관 · 삭제 전 데이터 디스크 스냅샷 |
 | 5-12 | — (설정) | 저장소 `ar-sbxtest01-platform` 정리 정책 | 릴리스마다 쌓이는 플랫폼 이미지 정리 (Pod 이미지는 건드리지 않음) |
+| 5-13 | — (할당량) | GPU 모델별 리전 할당량 · `GKE_GPU_TYPES` | GKE Pod GPU (`workload.gpu`) 선택 · 장착 · 교체 · 제거 |
 
 ### 5-1. Provisioner 의 GKE 권한 — 시작·종료 직접 적용
 
@@ -4075,6 +4076,49 @@ gcloud artifacts repositories set-cleanup-policies "${AR_REPOSITORY}" --project=
 ```
 
 시험 모드 결과는 Cloud Logging 의 Artifact Registry 정리 로그(`artifactregistry.googleapis.com` · cleanup)에 남음.
+
+
+### 5-13. GKE Pod GPU — 선택 목록 · 할당량 (설정만)
+
+일반 과제는 `Balanced` 노드에, GPU 를 고른 과제는 GPU 노드에 뜸 (요청 JSON 의 `workload.gpu` 유무로 구분 · Terraform 변경 없음). 포탈 과제 신청 · 변경 화면에서 GPU 모델과 개수를 고르고, 같은 화면에서 제거 · 다른 모델로 교체함.
+
+| GPU (`workload.gpu.type`) | 서울 존 | Pod 당 개수 | 머신 | 기본 설정 |
+|---|---|---|---|---|
+| `nvidia-l4` (24GB) | a · b | 1 · 2 · 4 · 8 | G2 | 선택 가능 |
+| `nvidia-tesla-t4` (16GB) | b · c | 1 · 2 · 4 | N1 + T4 | 선택 가능 |
+| `nvidia-tesla-a100` (40GB) | b | 1 · 2 · 4 · 8 · 16 | A2 Standard | 선택 가능 |
+| `nvidia-h100-80gb` (80GB) | c | 1 · 2 · 4 · 8 | A3 High | 미사용 (예약 · 할당량 협의 후 `GKE_GPU_TYPES` 에 추가) |
+
+| 항목 | 위치 | 내용 |
+|---|---|---|
+| 선택 가능 모델 | `provisioner-env.yaml` 의 `GKE_GPU_TYPES` | 쉼표 구분 · 비우면 GPU Pod 요청 거절 · 바꾼 뒤 릴리스 |
+| 모델별 존 · 개수 · 참고 가격 | `03.1.request/gpu-catalog.json` | 포탈 가격표의 원본 (`GET /gpus`) · 가격은 참고가이므로 운영 전 서울 가격으로 갱신 · 바꾼 뒤 릴리스 |
+| 존 제약 | Provisioner · 포탈 검사 | 데이터 디스크는 한 존에 있음 → 그 존에서 제공되는 GPU 만 가능. GPU 과제는 디스크를 b 존에 두면 L4 · T4 · A100 을 오갈 수 있음 |
+| 과금 | — | GPU Pod 는 노드 단위 과금 · 종료(실행 해제)해야 비용이 멈춤 |
+| 서브넷 | [2-3-1-1](#gke-서브넷-크기-기준) | GPU 노드도 노드마다 Pod IP `/26` 사용 (표의 L4 노드 수에 포함) |
+
+GPU 는 모델별 리전 할당량과 전체 할당량(`GPUS_ALL_REGIONS`)이 모두 있어야 노드가 생김. 아래로 지금 값을 확인하고, 부족하면 콘솔 "IAM 및 관리자 → 할당량" 에서 증가를 요청함.
+
+```bash
+# 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: gcp-sbx-gke01 할당량 (읽기 전용) | 실행 계정: user01@sonmap.net
+export SBX_GKE_PROJECT="gcp-sbx-gke01"
+export REGION="asia-northeast3"
+export ADMIN_ACCOUNT="user01@sonmap.net"
+# ① 리전 할당량 (모델별 · limit 이 0 이면 그 GPU 는 뜨지 않음)
+gcloud compute regions describe "${REGION}" --project="${SBX_GKE_PROJECT}" --account="${ADMIN_ACCOUNT}" \
+  --flatten="quotas[]" --filter="quotas.metric~'NVIDIA_(L4|T4|A100|H100)_GPUS'" \
+  --format="table(quotas.metric, quotas.limit, quotas.usage)"
+# ② 전체 할당량 (모든 리전의 GPU 합)
+gcloud compute project-info describe --project="${SBX_GKE_PROJECT}" --account="${ADMIN_ACCOUNT}" \
+  --flatten="quotas[]" --filter="quotas.metric=GPUS_ALL_REGIONS" \
+  --format="table(quotas.metric, quotas.limit, quotas.usage)"
+```
+
+| 결과 | 조치 |
+|---|---|
+| 쓰려는 모델의 limit ≥ 필요한 장수 · `GPUS_ALL_REGIONS` ≥ 합계 | 그대로 사용 |
+| limit 0 또는 부족 | 할당량 증가 요청 (운영 100% 기준 L4 10장) |
+| 요청은 SUCCEEDED 인데 Pod 가 `Pending` | 할당량 또는 그 존의 재고 부족 → `kubectl describe pod` 의 이벤트 확인 · 다른 모델로 교체하거나 GPU 제거 |
 
 ### 5-5. 포탈 설치
 

@@ -159,6 +159,24 @@ OPERATIONS = [
             "hidden_platform_images": 18})},
     },
     {
+        "method": "get", "path": "/gpus", "tag": "조회", "id": "gpus",
+        "summary": "선택 가능한 GPU 목록 · 참고 가격",
+        "description": ("GKE Pod 에 장착할 수 있는 GPU (리전에서 제공되는 모델). 과제 신청 · 변경 화면의 GPU 선택 목록과 "
+                        "가격표에 사용. enabled=true 인 모델만 요청 가능 (GKE_GPU_TYPES). zones 는 그 GPU 가 제공되는 존 · "
+                        "과제 데이터 디스크의 존이 여기에 있어야 함. counts 는 Pod 1개에 붙일 수 있는 장수. "
+                        "hourly_usd_per_gpu 는 참고가 (price_basis 참고)이며 청구 금액이 아님.\n\n"
+                        "- 장착: UPDATE 에 `workload.gpu: {type, count}` 추가\n"
+                        "- 다른 GPU 로 교체 · 장수 변경: `workload.gpu` 값 변경\n"
+                        "- 제거: `workload.gpu` 항목 삭제 (일반 Balanced 그룹으로 돌아감)\n"
+                        "세 경우 모두 Pod 가 다시 시작되고 데이터 디스크는 유지됨."),
+        "responses": {"200": ("GPU 목록", {
+            "region": "asia-northeast3", "currency": "USD", "updated": "2026-12-03",
+            "price_basis": "온디맨드 참고가 …",
+            "gpus": [{"type": "nvidia-l4", "name": "NVIDIA L4", "memory_gb": 24, "machine": "G2",
+                      "zones": ["asia-northeast3-a", "asia-northeast3-b"], "counts": [1, 2, 4, 8],
+                      "hourly_usd_per_gpu": 0.71, "use": "추론 · 가벼운 학습", "enabled": True}]})},
+    },
+    {
         "method": "get", "path": "/image-repositories", "tag": "조회", "id": "image-repositories",
         "summary": "이미지 저장소 목록",
         "description": ("허용된 이미지 저장소(IMAGE_REGISTRY_PREFIXES 의 프로젝트)의 Docker 저장소. "
@@ -262,7 +280,7 @@ OPERATIONS = [
 
 # GET endpoints a portal operator may run from the page (read-only).
 TRY_PATHS = {"tasks": "/tasks", "task": "/tasks/{task}", "task-resources": "/tasks/{task}/resources",
-             "images": "/images", "image-repositories": "/image-repositories", "health": "/health", "request-status": "/requests/{request_id}",
+             "images": "/images", "gpus": "/gpus", "image-repositories": "/image-repositories", "health": "/health", "request-status": "/requests/{request_id}",
              "queue": "/queue", "alb-check": "/alb/check", "task-alb": "/tasks/{task}/alb", "drift-latest": "/drift"}
 
 

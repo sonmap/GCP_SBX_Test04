@@ -1411,6 +1411,31 @@ gcloud builds list --project="${SBX_GKE_PROJECT}" --region="${REGION}" --account
 |---|---|
 | 이미지 변경 빌드가 이전 빌드보다 짧음 (대략 절반 이하) · 로그에 `infra-manager deployments apply` 1번 | 요청 상세 오류 문구 · 빌드 로그 전달 |
 
+## T25. GKE Pod GPU 선택 · 장착 · 교체 · 제거
+
+준비: 1차 5-13 의 할당량 확인 (쓰려는 모델 limit ≥ 1). 과제 디스크 존에서 제공되는 모델만 고를 수 있음 (task01 디스크 존은 과제 화면 "Sandbox 정보" 에서 확인).
+
+| 순서 | 포탈 화면 | 정상 |
+|---|---|---|
+| 1 | task01 → 변경 → GPU 모델 `NVIDIA L4` · 개수 1 → 변경 요청 | 가격표 · 예상 비용 표시 · 요청 SUCCEEDED · 단계 표에서 05~40 "건너뜀" |
+| 2 | Jupyter Terminal 에서 `nvidia-smi` (없으면 `/usr/local/nvidia/bin/nvidia-smi`) | L4 1장 표시 · 드라이버는 노드가 제공 · 학습 코드에는 CUDA 가 든 이미지가 필요 |
+| 3 | 같은 화면에서 개수 2 또는 다른 모델로 변경 요청 | Pod 재시작 후 새 GPU · `/home/jupyter` 데이터 그대로 |
+| 4 | GPU 모델 "없음" 으로 변경 요청 | 일반 노드로 돌아감 · `nvidia-smi` 없음 |
+| 5 | 디스크 존에서 제공되지 않는 모델 선택 | 목록에서 비활성 · 직접 요청하면 "존에서만 제공됩니다" 오류 |
+
+```bash
+# 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: task01 Pod (읽기 전용) | 실행 계정: user01@sonmap.net | 가장: tf-manager
+export TASK_NAMESPACE="sbx-general-task01"
+kubectl get pods --namespace="${TASK_NAMESPACE}" \
+  --output=custom-columns='POD:.metadata.name,NODE:.spec.nodeName,GPU:.spec.containers[0].resources.limits.nvidia\.com/gpu,SELECTOR:.spec.nodeSelector'
+```
+
+| 정상 | 실패 시 |
+|---|---|
+| GPU 장착 중: `GPU` 칸에 개수 · `SELECTOR` 에 `gke-accelerator` / 제거 후: `<none>` · `compute-class:Balanced` | Pod `Pending`: 할당량 · 재고 확인 (5-13) → 다른 모델 또는 "없음" 으로 변경 요청 |
+
+CLI 로는 `./03.sandbox_deploy/update-task.sh task01 gpu=nvidia-l4:1 --watch` · 제거는 `gpu=` .
+
 ## 결과 기록표
 
 | 단계 | 결과 (성공 / 실패) | 요청 번호 또는 비고 |
@@ -1436,6 +1461,7 @@ gcloud builds list --project="${SBX_GKE_PROJECT}" --region="${REGION}" --account
 | T22 릴리스 갱신 | 성공 | REQ-UPGRADE-20261202015113 · pip 있는 과제 재시작 → 수정 `a8db622` |
 | T23 ALB 대조 · 드리프트 · 알림 | 성공 (알림 미시험) | ALB 문제 0건 · drift-20261202t030453 IN_SYNC · Autopilot 기본값 무시 `b38d609` |
 | T24 바뀐 단계만 적용 | | |
+| T25 GKE Pod GPU | | |
 
 ## 이 절차에 없는 것
 

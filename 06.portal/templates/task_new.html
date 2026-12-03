@@ -219,6 +219,9 @@
     <textarea name="args" placeholder="--ip=0.0.0.0&#10;--port={port}&#10;--ServerApp.base_url={base_path}&#10;--ServerApp.root_dir=/home/jupyter">{{ form.get('args', '') }}</textarea>
   </details>
 
+  {% set current_gpu = {'type': form.get('pod_gpu'), 'count': (form.get('pod_gpu_count') or 1)|int} if form.get('pod_gpu') else none %}
+  {% set disk_zone = '' %}{% include "_gpu_choice.html" %}
+
   <h2>GPU VM 일 때</h2>
   <div class="grid">
     <div><label>GPU 모델</label><select name="gpu_type">{% for item in portal.gpu.types %}<option>{{ item }}</option>{% endfor %}</select></div>

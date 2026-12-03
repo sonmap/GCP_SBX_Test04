@@ -79,6 +79,38 @@ def env_list(name: str, default: str = "") -> list[str]:
     return [item.strip() for item in os.environ.get(name, default).split(",") if item.strip()]
 
 
+GPU_CATALOG = json.loads(Path(__file__).with_name("gpu-catalog.json").read_text(encoding="utf-8"))
+
+
+def gke_gpu_types() -> dict[str, dict]:
+    """GPU models a GKE Pod may request: the catalog entries (models the region
+    offers, their zones, allowed counts, reference price) that GKE_GPU_TYPES
+    enables. Empty GKE_GPU_TYPES = no GPU Pods on this platform."""
+    enabled = env_list("GKE_GPU_TYPES")
+    return {item["type"]: item for item in GPU_CATALOG["types"] if item["type"] in enabled}
+
+
+def check_pod_gpu(workload: dict) -> None:
+    """workload.gpu of a GKE task: an enabled model, a count the model supports,
+    and every data disk in a zone that offers the model (a disk is zonal, so the
+    Pod can only run where its disk is)."""
+    gpu = workload.get("gpu")
+    if not gpu:
+        return
+    types = gke_gpu_types()
+    if gpu["type"] not in types:
+        raise ValueError(f"workload.gpu.type must be one of {sorted(types)} (GKE_GPU_TYPES)")
+    item = types[gpu["type"]]
+    if gpu["count"] not in item["counts"]:
+        raise ValueError(f"workload.gpu.count for {gpu['type']} must be one of {item['counts']}")
+    for pod in pods_of(workload):
+        zone = pod["storage"]["zone"]
+        if zone not in item["zones"]:
+            where = f"pods[{pod['name']}].storage" if pod["name"] else "workload.storage"
+            raise ValueError(f"{gpu['type']} is offered in {item['zones']} only, but {where}.zone is {zone} "
+                             "(the data disk is zonal; choose another GPU or move the disk)")
+
+
 def hub_auth_mode() -> str:
     """oauth = real login server. dummy = no login check, for tests only."""
     mode = os.environ.get("HUB_AUTH_MODE", "oauth")
@@ -498,6 +530,7 @@ def validate_workload_shape(payload: dict) -> None:
                 raise ValueError(f"image registry is not allowed: {item['image'].split('@')[0]}")
             if not any(item["host"].endswith(suffix) for suffix in host_suffixes):
                 raise ValueError(f"host is not an approved Jupyter domain: {item['host']}")
+    check_pod_gpu(workload)
     routes = [(item["host"], item["base_path"]) for item in all_containers(workload)]
     if len(routes) != len(set(routes)):
         raise ValueError("containers[] host + base_path must be unique within the task")
@@ -2701,6 +2734,18 @@ def get_images():
                 if not include_platform else 0}
 
     return _view(view)
+
+
+@app.get("/gpus")
+def list_gpus():
+    """GPU models a GKE Pod can request here, for the portal's selection list:
+    zones, allowed counts and the reference hourly price of each."""
+    enabled = gke_gpu_types()
+    return jsonify({
+        "region": GPU_CATALOG["region"], "currency": GPU_CATALOG["currency"],
+        "price_basis": GPU_CATALOG["price_basis"], "updated": GPU_CATALOG["updated"],
+        "gpus": [dict(item, enabled=item["type"] in enabled) for item in GPU_CATALOG["types"]],
+    })
 
 
 @app.get("/image-repositories")

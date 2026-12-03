@@ -421,6 +421,20 @@ flowchart LR
 | `nvidia-tesla-t4` | `asia-northeast3-b`, `asia-northeast3-c` |
 | `nvidia-l4` | `asia-northeast3-a`, `asia-northeast3-b` |
 
+### 5-9-1. GKE Pod GPU (선택 · 장착 · 교체 · 제거)
+
+GPU VM 과 별개로, 일반 GKE Pod 과제에 GPU 를 붙이는 방식. `workload.gpu` 가 없으면 일반(Balanced) 그룹, 있으면 GPU 그룹.
+
+| 할 일 | 방법 |
+|---|---|
+| 선택 목록 · 가격표 | `GET /gpus` → `enabled=true` 인 모델만 표시 · `counts` 로 개수 제한 · `hourly_usd_per_gpu × 개수` 로 시간당 참고 비용 표시 (`price_basis` 문구 함께) |
+| 장착 | UPDATE (또는 CREATE) 에 `"gpu": {"type": "nvidia-l4", "count": 1}` |
+| 교체 · 개수 변경 | UPDATE 에서 `workload.gpu` 값 변경 |
+| 제거 | UPDATE 에서 `workload.gpu` 항목 삭제 |
+| 존 확인 | 과제 `storage.zone` 이 그 GPU 의 `zones` 에 있어야 함 (없으면 400). 목록에서 미리 비활성 처리 권장 |
+
+세 경우 모두 Pod 가 다시 시작되고 데이터 디스크는 유지됨. 바뀐 단계만 적용되어 50-workload 단계만 실행됨. GPU Pod 는 노드 단위 과금이므로 화면에 "쓰지 않을 때는 종료" 안내를 넣음.
+
 ### 5-10. Pod 여러 개 (과제원별 환경)
 
 | 항목 | 내용 |

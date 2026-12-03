@@ -197,7 +197,7 @@ def create_app(config: dict | None = None, database: Database | None = None, pro
 
     # ------------------------------------------------------------------ Sandbox 신청
     def form_page(form, user: dict, status: int = 200):
-        return render_template("task_new.html", form=form, **image_browser(),
+        return render_template("task_new.html", form=form, **image_browser(), gpu_catalog=gpus_or_empty(),
                                member_domains=documents.member_domains(config), layouts=documents.LAYOUTS,
                                hub=documents.hub_options(config), data_types=documents.DATA_TYPES,
                                representative=user["email"]), status
@@ -223,6 +223,7 @@ def create_app(config: dict | None = None, database: Database | None = None, pro
     def build_create(form, applicant: str) -> dict:
         merged = documents.request_form(form, {"image": default_image() if (form.get("layout") or "single") == "single" else ""})
         payload = documents.new_task_document(config, merged, applicant, backend.latest_release())
+        documents.check_gpu_choice(payload["workload"], gpus_or_empty())
         if form.get("hub_use") == "bigquery":
             # BigQuery Only: the notebook exists but stays stopped until someone starts it.
             payload["workload"]["running"] = False
@@ -330,6 +331,13 @@ def create_app(config: dict | None = None, database: Database | None = None, pro
         flash(f"신청을 지웠습니다 · {task}", "ok")
         return redirect(url_for("index"))
 
+    def gpus_or_empty() -> dict:
+        """GPU models a GKE Pod can request (zones · counts · reference price)."""
+        try:
+            return backend.get("/gpus")
+        except ProvisionerError:
+            return {"gpus": []}
+
     def images_or_empty(repository: str = "", include_platform: bool = False) -> list[dict]:
         query = [f"repository={quote(repository, safe='')}"] if repository else []
         if include_platform:
@@ -385,7 +393,8 @@ def create_app(config: dict | None = None, database: Database | None = None, pro
             "task_detail.html", task=task, document=document, summary=current["summary"], simple=simple,
             application=application, info=(application or {}).get("info", {}),
             document_json=json.dumps(document, ensure_ascii=False, indent=2), resources=resources,
-            history=db.requests(20, task), images=images_or_empty() if simple else [], token=token)
+            history=db.requests(20, task), images=images_or_empty() if simple else [], token=token,
+            gpu_catalog=gpus_or_empty() if simple else {"gpus": []})
 
     @app.post("/tasks/<task>")
     @login_required
@@ -401,6 +410,7 @@ def create_app(config: dict | None = None, database: Database | None = None, pro
                     raise ValueError("task.name 은 바꿀 수 없습니다")
             else:
                 changed = documents.apply_task_form(current, request.form, documents.member_domains(config))
+                documents.check_gpu_choice(changed["workload"], gpus_or_empty())
             payload = documents.update_document(current, changed, user["email"], backend.latest_release())
         except (ValueError, KeyError, ProvisionerError) as error:
             flash(str(error), "error")

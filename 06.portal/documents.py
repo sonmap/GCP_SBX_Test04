@@ -263,6 +263,33 @@ def gke_workload(config: dict, form, names: dict, members: list[str], migrated: 
     return workload
 
 
+def pod_gpu_from_form(form) -> dict | None:
+    """GPU of a GKE Pod task from the form: pod_gpu = model ("" = none), pod_gpu_count."""
+    model = (form.get("pod_gpu") or "").strip()
+    if not model:
+        return None
+    return {"type": model, "count": positive_int(form.get("pod_gpu_count") or "1", "GPU 개수")}
+
+
+def check_gpu_choice(workload: dict, catalog: dict) -> None:
+    """The portal's own check of workload.gpu against GET /gpus, with a message
+    the user can act on. The Provisioner checks the same again."""
+    gpu = workload.get("gpu")
+    if not gpu or workload.get("compute", "gke") != "gke" or not catalog.get("gpus"):
+        return
+    item = next((entry for entry in catalog["gpus"] if entry["type"] == gpu["type"] and entry.get("enabled")), None)
+    if item is None:
+        raise ValueError(f"선택할 수 없는 GPU 입니다: {gpu['type']}")
+    if gpu["count"] not in item["counts"]:
+        raise ValueError(f"{item['name']} 는 {' · '.join(map(str, item['counts']))} 장만 선택할 수 있습니다")
+    pods = workload.get("pods") or [workload]
+    for pod in pods:
+        zone = pod["storage"]["zone"]
+        if zone not in item["zones"]:
+            raise ValueError(f"{item['name']} 는 {' · '.join(item['zones'])} 존에서만 제공됩니다. "
+                             f"이 과제의 데이터 디스크는 {zone} 에 있습니다 (다른 GPU 를 고르거나 영역을 바꾸세요)")
+
+
 def new_task_document(config: dict, form: dict, requested_by: str, source: dict) -> dict:
     """CREATE document for a new task, from the portal form.
 
@@ -328,6 +355,9 @@ def new_task_document(config: dict, form: dict, requested_by: str, source: dict)
         )
     else:
         workload.update(gke_workload(config, form, names, members, migrated))
+        gpu = pod_gpu_from_form(form)
+        if gpu:
+            workload["gpu"] = gpu
     document["workload"] = workload
     return document
 
@@ -379,6 +409,12 @@ def apply_task_form(current: dict, form: dict, domains: list[str] | None = None)
         document["identity"]["members"] = checked_members(form["members"], domains)
     if form.get("disk_gb"):
         workload["storage"]["size_gb"] = int(form["disk_gb"])
+    if "pod_gpu" in form and workload.get("compute", "gke") == "gke":
+        # "" = remove the GPU (back to the general Balanced group); a model = attach or replace.
+        workload.pop("gpu", None)
+        gpu = pod_gpu_from_form(form)
+        if gpu:
+            workload["gpu"] = gpu
     if "containers" in workload and workload.get("compute", "gke") == "gke":
         workload["cpu"], workload["memory_gib"] = int(form["cpu"]), int(form["memory_gib"])
         # image_manual (typed address) wins over the list choice; both empty = keep.
