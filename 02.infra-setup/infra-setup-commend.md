@@ -4104,14 +4104,12 @@ GPU 는 모델별 리전 할당량과 전체 할당량(`GPUS_ALL_REGIONS`)이 �
 export SBX_GKE_PROJECT="gcp-sbx-gke01"
 export REGION="asia-northeast3"
 export ADMIN_ACCOUNT="user01@sonmap.net"
-# ① 리전 할당량 (모델별 · limit 이 0 이면 그 GPU 는 뜨지 않음)
-gcloud compute regions describe "${REGION}" --project="${SBX_GKE_PROJECT}" --account="${ADMIN_ACCOUNT}" \
-  --flatten="quotas[]" --filter="quotas.metric~'NVIDIA_(L4|T4|A100|H100)_GPUS'" \
-  --format="table(quotas.metric, quotas.limit, quotas.usage)"
+# ① 리전 할당량 (모델별 · limit 이 0 이면 그 GPU 는 뜨지 않음) · describe 는 --filter 를 받지 않아 JSON 을 걸러 씀
+gcloud compute regions describe "${REGION}" --project="${SBX_GKE_PROJECT}" --account="${ADMIN_ACCOUNT}" --format=json \
+  | python3 -c 'import json,sys; [print(q["metric"].ljust(28), "limit=%g" % q["limit"], "usage=%g" % q["usage"]) for q in json.load(sys.stdin)["quotas"] if q["metric"].startswith("NVIDIA_") and q["metric"].endswith("_GPUS")]'
 # ② 전체 할당량 (모든 리전의 GPU 합)
-gcloud compute project-info describe --project="${SBX_GKE_PROJECT}" --account="${ADMIN_ACCOUNT}" \
-  --flatten="quotas[]" --filter="quotas.metric=GPUS_ALL_REGIONS" \
-  --format="table(quotas.metric, quotas.limit, quotas.usage)"
+gcloud compute project-info describe --project="${SBX_GKE_PROJECT}" --account="${ADMIN_ACCOUNT}" --format=json \
+  | python3 -c 'import json,sys; [print(q["metric"].ljust(28), "limit=%g" % q["limit"], "usage=%g" % q["usage"]) for q in json.load(sys.stdin)["quotas"] if q["metric"]=="GPUS_ALL_REGIONS"]'
 ```
 
 | 결과 | 조치 |
