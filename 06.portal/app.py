@@ -107,6 +107,20 @@ def create_app(config: dict | None = None, database: Database | None = None, pro
             flash(f"접수되었습니다 · {payload['request_id']}", "ok")
         return redirect(url_for("request_detail", request_id=payload["request_id"]))
 
+    def refresh_open(rows: list[dict], limit: int = 10) -> None:
+        """Read the latest status of the newest unfinished requests in rows (the
+        page then shows it); sync the task list when one of them has finished."""
+        finished = False
+        for row in [item for item in rows if item["status"] not in FINAL_STATUSES][:limit]:
+            refresh_request(row["request_id"])
+            updated = db.request(row["request_id"])
+            finished = finished or (updated["status"] in FINAL_STATUSES and updated["action"] in ("CREATE", "UPDATE"))
+        if finished:
+            try:
+                sync_tasks()
+            except ProvisionerError:
+                pass
+
     def refresh_request(request_id: str) -> None:
         try:
             body = backend.get(f"/requests/{request_id}")
@@ -370,6 +384,7 @@ def create_app(config: dict | None = None, database: Database | None = None, pro
     @login_required
     def task_detail(user, task):
         task_row(user, task)
+        refresh_open(db.requests(20, task), limit=3)   # a request that just finished shows the new state
         try:
             current = backend.get(f"/tasks/{task}")
         except ProvisionerError as error:
@@ -567,6 +582,7 @@ def create_app(config: dict | None = None, database: Database | None = None, pro
     def request_list(user):
         """요청 이력 (?task=<과제> 이면 그 과제의 진행 현황)."""
         task = request.args.get("task", "")
+        refresh_open(db.requests(200, task))
         rows = db.requests(200, task)
         if user["role"] != "admin":
             rows = [row for row in rows if row["requested_by"] == user["email"]
@@ -579,16 +595,18 @@ def create_app(config: dict | None = None, database: Database | None = None, pro
         row = db.request(request_id)
         if row is None or (user["role"] != "admin" and row["requested_by"] != user["email"]):
             abort(404)
+        just_finished = False
         if row["status"] not in FINAL_STATUSES:
             refresh_request(request_id)
             row = db.request(request_id)
-            if row["status"] in FINAL_STATUSES and row["action"] in ("CREATE", "UPDATE"):
+            just_finished = row["status"] in FINAL_STATUSES
+            if just_finished and row["action"] in ("CREATE", "UPDATE"):
                 try:
                     sync_tasks()
                 except ProvisionerError:
                     pass
         return render_template(
-            "request_detail.html", row=row,
+            "request_detail.html", row=row, just_finished=just_finished,
             payload_json=json.dumps(row["payload"], ensure_ascii=False, indent=2),
             result_json=json.dumps(row["result"], ensure_ascii=False, indent=2))
 

@@ -13,6 +13,8 @@
 <div class="with-nav"><div>
 {% set expires = document.task.expires_on %}{% set fallback_name = document.task.display_name %}
 {% set fallback_members = document.identity.get('members', []) %}{% set area = workload.area %}
+{% set running = history|rejectattr('status', 'in', final_statuses)|list %}
+{% if running %}{% set refresh_seconds = 20 %}{% set refresh_label %}진행 중인 요청: <a href="{{ url_for('request_detail', request_id=running[0].request_id) }}">{{ running[0].request_id }}</a> ({{ running[0].status }}){% endset %}{% include "_auto_refresh.html" %}{% endif %}
 {% include "_sandbox_info.html" %}
 
 <section class="section" id="sandbox">

@@ -1,6 +1,8 @@
 {% extends "base.html" %}
 {% block content %}
 <h1>요청 이력</h1>
+{% set running = rows|rejectattr('status', 'in', final_statuses)|list %}
+{% if running %}{% set refresh_seconds = 20 %}{% set refresh_label = '진행 중인 요청 ' ~ running|length ~ '건' %}{% include "_auto_refresh.html" %}{% endif %}
 <form method="post" action="{{ url_for('sync') }}" class="row" style="margin:0 0 12px">
   <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="back" value="{{ url_for('request_list') }}">
   <button class="plain">상태 새로 읽기</button>

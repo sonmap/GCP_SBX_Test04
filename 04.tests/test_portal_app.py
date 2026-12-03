@@ -385,6 +385,40 @@ class PortalScreenTests(unittest.TestCase):
                       members='tester01@sonmap.net\ntester02@sonmap.net', pod_gpu=model, pod_gpu_count=count)
             self.assertEqual(self.backend.submitted, [])
 
+    def test_running_request_pages_refresh_by_themselves(self):
+        # 2026-12-03: the result was only seen after pressing F5.
+        self.login()
+        self.post('/sync')
+        self.post('/tasks/sbx03', mode='form', running='on', cpu='16', memory_gib='64', disk_gb='100', image='',
+                  members='tester01@sonmap.net\ntester02@sonmap.net')
+        request_id = self.backend.submitted[-1]['request_id']
+        for path in (f'/requests/{request_id}', '/requests', '/tasks/sbx03'):
+            page = self.client.get(path).get_data(as_text=True)
+            self.assertIn('id="auto-refresh"', page, path)
+            self.assertIn('초 뒤 자동 갱신', page, path)
+        self.assertIn(request_id, self.client.get('/tasks/sbx03').get_data(as_text=True).split('진행 중인 요청', 1)[1][:400])
+        self.backend.statuses[request_id] = {'status': 'SUCCEEDED', 'urls': ['https://sbx.sonmap.net/general/sbx03/']}
+        tasks_before = self.db.tasks()
+        page = self.client.get('/requests').get_data(as_text=True)     # the list reads the open request's status
+        self.assertNotIn('id="auto-refresh"', page)
+        self.assertEqual(self.db.request(request_id)['status'], 'SUCCEEDED')
+        self.assertTrue(tasks_before)
+        detail = self.client.get(f'/requests/{request_id}').get_data(as_text=True)
+        self.assertNotIn('id="auto-refresh"', detail)
+        self.assertNotIn('id="auto-refresh"', self.client.get('/tasks/sbx03').get_data(as_text=True))
+
+    def test_finished_request_says_so_once(self):
+        self.login()
+        self.post('/sync')
+        self.post('/tasks/sbx03', mode='form', running='on', cpu='16', memory_gib='64', disk_gb='100', image='',
+                  members='tester01@sonmap.net\ntester02@sonmap.net')
+        request_id = self.backend.submitted[-1]['request_id']
+        self.backend.statuses[request_id] = {'status': 'SUCCEEDED', 'urls': ['https://sbx.sonmap.net/general/sbx03/']}
+        first = self.client.get(f'/requests/{request_id}').get_data(as_text=True)
+        self.assertIn('요청이 끝났습니다: SUCCEEDED', first)
+        self.assertIn("document.title = '✔ SUCCEEDED", first)
+        self.assertNotIn('요청이 끝났습니다', self.client.get(f'/requests/{request_id}').get_data(as_text=True))
+
     def test_unchanged_form_is_not_submitted(self):
         self.login()
         self.post('/sync')
