@@ -777,7 +777,7 @@ sequenceDiagram
 | 요청 항목 | 요청 내용 |
 |---|---|
 | 대상 | 호스트 `gcp-prod-edp-hub-vpchost` · VPC `vpc-prod-edp-hub` · 리전 `asia-northeast3` |
-| GKE 서브넷 | `subnet-prod-sbx-gke-01` · Primary `10.252.0.0/24` · Pod Secondary `subnet-prod-sbx-pod-01` (`100.64.128.0/19`) |
+| GKE 서브넷 | `subnet-prod-sbx-gke-01` · Primary `10.252.0.0/24` · Pod Secondary `subnet-prod-sbx-pod-01` (`100.64.128.0/19`) · 운영 최대 100% (전체 Pod 276개 · 노드 99대) 기준 최소 Primary /25 · Pod /19 ([2-3-1-1](#gke-서브넷-크기-기준)) |
 | 내부 ALB VIP 서브넷 | 기존 `subnet-prod-edp-alb-frontend-an3` 재사용 검토 · 예상 CIDR `172.31.96.0/27` |
 | 프록시 전용 서브넷 | 동일 VPC·리전의 `REGIONAL_MANAGED_PROXY` / `ACTIVE` 서브넷 재사용 · 미존재 시 후보 `subnet-prod-sbx-ilb-proxy` (`172.31.111.64/26`) 검토 |
 | 컨트롤 플레인용 서브넷 | `subnet-prod-sbx-control-plane-an3` · `10.253.3.16/28` · 기존 사용 대역과 경로 중복 확인 후 생성 |
@@ -908,6 +908,46 @@ gcloud compute shared-vpc get-host-project gcp-sbx-gke01 \
 **컨트롤 플레인용 서브넷** · Shared VPC 운영팀이 2-3-6절에서 `10.253.3.16/28` 서브넷을 준비합니다. 향후 신규 클러스터에서 이 서브넷을 사용하려면 `--private-endpoint-subnetwork`로 지정합니다. 해당 서브넷의 CIDR을 `--master-ipv4-cidr` 값으로 사용하면 기존 서브넷 대역과 겹칩니다.
 
 **Kubernetes Service 대역** · `subnet-prod-sbx-svc-01`을 사용자 관리 Service 보조 범위로 쓰려면 별도 CIDR을 확정해야 합니다. `10.252.0.0/24`는 이미 노드 Primary이고, 그 안의 `10.252.0.0/28`도 노드 대역과 겹칩니다.
+
+<a name="gke-서브넷-크기-기준"></a>
+
+#### 2-3-1-1. 운영 수량별 GKE 서브넷 크기 기준
+
+운영 규모(동시에 켜진 Pod 수)별로 GKE 서브넷의 최소 크기를 정한 표임. Shared VPC 운영팀에 운영 서브넷을 요청할 때 이 표의 "최소 크기" 이상으로 요청함.
+
+| 구분 | 50% 운영 | 70% 운영 | 최대 100% 운영 |
+|---|---|---|---|
+| CPU Pod | 133개 | 187개 | 266개 |
+| 추가 L4 Pod | 2개 | 4개 | 10개 |
+| 전체 워크로드 Pod | 135개 | 191개 | 276개 |
+| CPU 노드 · 노드당 Pod 3개 | 45대 | 63대 | 89대 |
+| L4 노드 · 노드당 Pod 1개 | 2대 | 4대 | 10대 |
+| 전체 노드 수 | 47대 | 67대 | 99대 |
+| Node Primary 최소 크기 | /26 | /25 | /25 |
+| Pod Secondary 최소 크기 | /20 | /19 | /19 |
+
+**계산 기준**
+
+| 항목 | 기준 | 50% | 70% | 100% |
+|---|---|---|---|---|
+| Node Primary | 노드 수 + GCP 예약 4개 ≤ 서브넷 IP 수 | 51 ≤ 64 (/26) | 71 ≤ 128 (/25) | 103 ≤ 128 (/25) |
+| Pod Secondary | Autopilot 은 노드마다 Pod IP `/26` (64개) 를 고정 예약 (노드당 최대 Pod 32개) → 노드 수 × 64 | 3,008 ≤ 4,096 (/20) | 4,288 ≤ 8,192 (/19) | 6,336 ≤ 8,192 (/19) |
+| 최소 크기로 받을 때 최대 노드 | Node: IP 수 − 4 · Pod: IP 수 ÷ 64 | 60대 · 64대 | 124대 · 128대 | 124대 · 128대 |
+| 남는 노드 (업그레이드 · 급증 여유) | 최대 노드 − 전체 노드 | 13대 | 57대 | 25대 (Pod 범위 기준 29대) |
+
+- 노드 수는 Autopilot 이 Pod 크기로 정함 · 표의 "노드당 Pod 3개 · L4 1개" 는 과제 Pod 사양 기준 가정치임
+- Pod Secondary 는 Pod 수가 아니라 **노드 수**로 정해짐 · Pod 가 적어도 노드가 많으면 부족해짐
+- Kubernetes Service 대역은 Autopilot 기본값(Google 관리 `34.118.224.0/20`) 을 써서 서브넷 요청이 필요 없음
+- 서브넷은 만든 뒤 줄일 수 없음 · Primary 는 `expand-ip-range` 로 넓힐 수 있으나 Pod Secondary 는 넓힐 수 없어 보조 범위를 추가해야 함 → 100% 기준으로 처음부터 요청하는 것을 권장
+
+**현재 시험 환경과 비교**
+
+| 항목 | 시험 환경 (`gcp-sbx-gke01`) | 100% 운영 최소 | 판정 |
+|---|---|---|---|
+| Node Primary | `10.252.0.0/24` (노드 252대) | /25 | 구현 (충족 · 여유 153대) |
+| Pod Secondary | `100.64.128.0/19` (노드 128대) | /19 | 구현 (충족 · 여유 29대) |
+| L4 GPU Pod | GKE 에는 없음 · GPU 는 VM 으로 생성 (`60-gpu-vm`) | Autopilot L4 노드 (`nvidia-l4`) 10대 | 결정 필요 (구현 가능) · Pod 방식이면 50-workload 에 GPU 요청 · nodeSelector 추가 및 L4 할당량 필요 |
+| L4 GPU 할당량 | 시험 환경 확인 안 함 | `NVIDIA_L4_GPUS` 리전 할당량 10 이상 | 미구현 (가능) · 운영 프로젝트에서 신청 |
 
 <a name="1-gke-서브넷-신규-생성"></a>
 
