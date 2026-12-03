@@ -4118,6 +4118,29 @@ gcloud compute project-info describe --project="${SBX_GKE_PROJECT}" --account="$
 | limit 0 또는 부족 | 할당량 증가 요청 (운영 100% 기준 L4 10장) |
 | 요청은 SUCCEEDED 인데 Pod 가 `Pending` | 할당량 또는 그 존의 재고 부족 → `kubectl describe pod` 의 이벤트 확인 · 다른 모델로 교체하거나 GPU 제거 |
 
+증가 요청 (명령). 처음 실행하면 `gcp-sbx-gke01` 에 Cloud Quotas API 를 켤지 물음 → `y`. `--billing-project` 를 빼면 요청 횟수가 admin 계정의 기본 프로젝트에서 차감되어, 하루 요청 한도를 넘으면 `429 Quota Increase Requests per day` 오류가 남 (한국 시각 오후 5시경 초기화).
+
+```bash
+# 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: gcp-sbx-gke01 할당량 증가 요청 (GPUS_ALL_REGIONS → 1) | 실행 계정: admin@sonmap.net
+export SBX_GKE_PROJECT="gcp-sbx-gke01"
+export ADMIN_ACCOUNT="admin@sonmap.net"
+export REQUEST_EMAIL="admin@sonmap.net"
+gcloud beta quotas preferences create --account="${ADMIN_ACCOUNT}" \
+  --project="${SBX_GKE_PROJECT}" --billing-project="${SBX_GKE_PROJECT}" --service=compute.googleapis.com \
+  --quota-id=GPUS-ALL-REGIONS-per-project --preferred-value=1 \
+  --preference-id=sbx-gpus-all-regions-1 --email="${REQUEST_EMAIL}" \
+  --justification="Sandbox GKE Autopilot L4 GPU Pod test (1 GPU, short test)"
+# 진행 상태: GRANTED_VALUE 가 1 이고 RECONCILING False 면 승인
+gcloud beta quotas preferences list --project="${SBX_GKE_PROJECT}" --billing-project="${SBX_GKE_PROJECT}" --account="${ADMIN_ACCOUNT}" \
+  --format="table(quotaId, quotaConfig.preferredValue, quotaConfig.grantedValue, reconciling)"
+```
+
+| 결과 | 뜻 |
+|---|---|
+| `1  0  True` | 검토 중 (메일 대기) |
+| `1  1  False` | 승인 → 위 할당량 확인에서 `GPUS_ALL_REGIONS limit=1` 확인 |
+| `1  0  False` | 거절 → 메일의 사유 확인 (신규 결제 계정은 GPU 증가가 거절되기 쉬움) |
+
 ### 5-5. 포탈 설치
 
 포탈은 `06.portal/README.md` 의 순서대로 infra-son01 에 설치합니다.
