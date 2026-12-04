@@ -18,6 +18,8 @@ flowchart LR
 | `03_make_request.py` | 과제 요청 JSON 생성 | 없음 |
 | `04_verify.sh` | PVC · Pod · Workload Identity · 홈 디렉터리 · 로그인 화면 | 없음 (조회) |
 
+기존 VM startup-script 를 Pod 로 옮길 때의 적용 포인트 (과제별 이미지 · 디스크 · 로그인 · GPU · 권한 · docker/airflow 계정) 는 [vm-startup-to-pod.md](vm-startup-to-pod.md) 참고.
+
 ## 이전 전 준비 · 과제 프로젝트 권한 (과제마다 한 번)
 
 신규 과제는 `10-project` 단계가 자동화 계정 권한을 넣습니다. **이전 과제는 프로젝트가 이미 있으므로 아래 세 가지를 과제 프로젝트마다 한 번 부여합니다.**

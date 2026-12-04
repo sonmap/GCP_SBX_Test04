@@ -1,6 +1,6 @@
 # 저장소 파일 안내 (GCP_SBX_Test04)
 
-폴더 · 파일 하나하나의 역할과 언제 쓰는지 정리함. 기준 2026-12-03 · 189개 파일.
+폴더 · 파일 하나하나의 역할과 언제 쓰는지 정리함. 기준 2026-12-04 · 190개 파일.
 
 ```mermaid
 flowchart LR
@@ -144,6 +144,7 @@ flowchart LR
 | 파일 | 구분 | 내용 |
 |---|---|---|
 | `README.md` | 문서 | 일괄 이전 절차 |
+| `vm-startup-to-pod.md` | 문서 | 기존 VM startup-script → Pod 적용 포인트 (환경 보존 · 디스크 · 로그인 · GPU · 권한 · docker/airflow 계정) |
 | `01_inventory.sh` | 운영 | 노트북 VM · 데이터 디스크 목록 (CSV) |
 | `02_snapshot_to_disk.sh` | 운영 | VM 중지 → 스냅샷 → GKE 프로젝트에 디스크 |
 | `03_make_request.py` · `defaults.example.json` | 운영 | 이전 과제 요청 JSON 생성 (2.0) |
