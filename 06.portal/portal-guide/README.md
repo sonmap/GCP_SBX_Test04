@@ -223,6 +223,7 @@ pip 패키지가 있는 요청은 설치 결과가 붙음. 인프라는 성공�
 | `FAILED` | 실패, `error.message` 표시 | 조회 종료. 원인 수정 후 `RETRY`(`retry_of`) 또는 새 번호로 재신청 |
 | `PARTIAL` | 일부 실패 (일괄 작업 · UPGRADE) | `tasks[]` 의 과제별 결과 표시 |
 | `DISPATCHED` | UPGRADE 접수 완료 | 조회 종료. `tasks[].request_id` 를 과제별로 조회 |
+| `SUPERSEDED` | 더 새 변경으로 합쳐짐 (`superseded_by`) | 조회 종료. 같은 과제의 대기 중 UPDATE 는 새 UPDATE 하나로 합쳐짐 (새 요청 응답에 `supersedes`) · 이 요청으로 바뀐 것은 없음 |
 | `NOT_FOUND` (`404`) | — | 요청번호 확인 |
 
 | 처리 시간 (시험 환경 대략값) | 값 |
@@ -662,6 +663,13 @@ erDiagram
 | `identity.jupyter_gsa` | 기존 서비스 계정, `create: false` |
 | `storage.existing_disk` | GKE 프로젝트에 만들어 둔 PD 이름 (C 는 Pod 마다) → 플랫폼이 정적 PV · PVC 생성 |
 | `workload.hub_config` | 이미지에 JupyterHub 가 없으면 `IMAGE` + `containers[].command` · `args` (예: `jupyter lab --port=8081 --ServerApp.base_url=/<area>/<task>/`) |
+| `containers[].env` | VM 의 `docker run -e` 값 (예: `DLK_SBX_PORT`). 플랫폼 이름 (`PATH` · `HOME` · `PYTHONPATH` · `PIP_*` · `JUPYTERHUB_*` · `SANDBOX_*` 등) 은 쓸 수 없음 |
+| `workload.host_aliases` | VM 의 `--add-host` (예: LDAP) · `[{"ip": "172.31.94.24", "hostnames": ["…"]}]` |
+| `workload.hostname` · `pods[].hostname` | 이미지 안 스크립트가 호스트 이름으로 과제코드를 구할 때 |
+| `workload.notebook_pip` | 노트북 `pip install` 위치: `user` (과제원 홈 · 권장) · `task` (과제 공용) · `image` (생략 시 · 재시작하면 사라짐) |
+| `repository.create` | 과제 Git 저장소 (플랫폼 Git 설정 시). 결과는 `GET /tasks/<과제>` 의 `repository` (`status` · `web_url`) |
+
+사전 점검 · 과제 이미지 (`2.3-과제코드` digest) 는 `05.migration/00_precheck.py` 로 먼저 확인함.
 
 ---
 

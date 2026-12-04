@@ -22,6 +22,22 @@
 
 구현 후 흐름: ![구현 결과](14-implemented.png) ([14-implemented.mmd](14-implemented.mmd))
 
+### 4차 (2026-12-04) · VM 이전 대비 · 처리 속도
+
+| 번호 | 항목 | 상태 | 구현 위치 | 실환경 확인 |
+|---|---|---|---|---|
+| 1 | 동시 처리 10개 | 일부 (현 구성 일부 · 추가 가능) · 할당량 40 · Pool `/27` · `MAX_PARALLEL_DEPLOYMENTS` 10 은 명령만 | 명령서 5-10 ①~④ (값 자동 조회) | 할당량 승인 후 |
+| 2 | 같은 과제 대기 중 변경 합치기 | 구현 (가능) | `coalesce_queued()` · `SUPERSEDED` · `COALESCE_QUEUED_UPDATES` · 포탈 요청 화면 | T28 |
+| 5 | GPU 경로 자동 지정 | 구현 (가능) | Hub 설정 `gpu_enabled` 블록 (`LD_LIBRARY_PATH` · `PATH`) | T26-3 |
+| 8 | 과제별 이미지 자동 조회 | 구현 (가능) | `05.migration/00_precheck.py image` · `migrate-task.sh --task-code` | T29 |
+| 9 | 이전 사전 점검 | 구현 (가능) | `05.migration/00_precheck.py` (push · 홈 디스크 · 권한 · 시작 스크립트) | 운영 VM 에서 |
+| 10 | Pod 환경 변수 · hostAliases · hostname | 구현 (가능) | `containers[].env` · `workload.host_aliases` · `hostname` · 포탈 VM 이전 호환 칸 · `task_update.py` | T26 |
+| 11 | 노트북 pip install 디스크 유지 | 구현 (가능) | `workload.notebook_pip` (user · task · image) → `PIP_USER` · `PYTHONUSERBASE` | T26-2 |
+| 13 | 이미지 만들기 sudoers | 구현 (가능) · Autopilot 권한 상승 제한 여부는 T26-4 로 확인 | `image.sudoers` (visudo 검사) · 포탈 · `build-image.sh --sudoers` | T26-4 |
+| 15 | 과제 Git 저장소 (GitHub → SSM) | 구현 (가능) · 토큰 · 템플릿 · 경로는 명령서 5-14 | `repository.create` · `repo_provisioner.py` · Secret `sbx-git-<과제>` · 로그인 때 clone | T27 |
+
+새 항목은 모두 선택이고 기본은 꺼짐: 기존 과제는 Hub 설정이 그대로라 다음 변경 때 Pod 가 재시작되지 않음. 포탈 신규 과제는 노트북 pip `user` · Git 저장소 만들기가 기본 선택.
+
 새 JSON 은 모두 **선택**. 기존 2.1 과제 문서(CREATE · UPDATE) · SCALE · BUILD_IMAGE 는 바뀌지 않음. 새 동작은 별도 문서 `task-operation.schema.json` (ARCHIVE · DELETE · RETRY · UPGRADE) 과 응답의 새 상태 `WAITING` · `DISPATCHED` 뿐.
 
 색: 빨강 = 현재 문제 · 초록 = 개선 후 · 회색 = 변화 없음

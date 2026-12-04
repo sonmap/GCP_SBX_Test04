@@ -1,6 +1,6 @@
 # 저장소 파일 안내 (GCP_SBX_Test04)
 
-폴더 · 파일 하나하나의 역할과 언제 쓰는지 정리함. 기준 2026-12-04 · 190개 파일.
+폴더 · 파일 하나하나의 역할과 언제 쓰는지 정리함. 기준 2026-12-04 · 195개 파일.
 
 ```mermaid
 flowchart LR
@@ -94,6 +94,7 @@ flowchart LR
 | `reconcile_postdeploy.py` | 실행 | 배포 빌드의 ALB 단계: 백엔드 · NEG · URL Map 경로 · 상태 확인 · 과제 문서 기록 |
 | `task_lifecycle.py` | 실행 | ARCHIVE · DELETE 빌드 |
 | `drift_check.py` | 실행 | 드리프트 점검 빌드 |
+| `repo_provisioner.py` | 실행 | 배포 빌드의 과제 Git 저장소 단계 (GitHub · 나중에 SSM): 템플릿으로 저장소 · 배포 키 · Secret `sbx-git-<과제>` · 실패해도 배포는 성공 |
 | `Dockerfile` · `requirements.txt` | 실행 | 실행기 이미지 (`sbxtest01-automation-runner`) |
 | `cloudbuild/platform-release.yaml` | 실행 | **릴리스 빌드** (Terraform 검사 → 이미지 2개 → 소스 zip → Provisioner 교체) |
 | `cloudbuild/publish-sandbox-source.sh` | 실행 | 소스 zip 게시 |
@@ -137,6 +138,8 @@ flowchart LR
 | `test_portal_app.py` · `test_portal_formats.py` · `test_portal_migration.py` | 포탈 화면 · 신청 형식 · 승인 흐름 · 이전 화면 |
 | `test_api_docs.py` | API 명세 ↔ 실제 경로 · DB 표 |
 | `test_task_update.py` · `test_build_image_cli.py` | 스크립트가 만드는 JSON |
+| `test_repo_provisioner.py` | 과제 Git 저장소 단계 (GitHub · Secret Manager 가짜로 대체 · 토큰 노출 없음) |
+| `test_migration_precheck.py` | 이전 사전 점검 판정 (과제 이미지 · push · 홈 디스크 · 권한 · 시작 스크립트) |
 | `test_commandbooks.py` · `test_build_paths.py` · `test_release_bootstrap.py` | 명령서 블록 형식 · 빌드 경로 · 릴리스 첫 단계 |
 
 ## 05.migration — 기존 VM 과제 일괄 이전
@@ -145,6 +148,7 @@ flowchart LR
 |---|---|---|
 | `README.md` | 문서 | 일괄 이전 절차 |
 | `vm-startup-to-pod.md` | 문서 | 기존 VM startup-script → Pod 적용 포인트 (환경 보존 · 디스크 · 로그인 · GPU · 권한 · docker/airflow 계정) |
+| `00_precheck.py` | 운영 | VM 1대 사전 점검 (읽기 전용): 과제 이미지 `2.3-과제코드` · `-merged` · `-needs-merge` · 마지막 push · `/home/jupyter` 디스크 · 권한 차이 · 시작 스크립트 제안값 · `migrate-task.sh --task-code` 가 씀 |
 | `01_inventory.sh` | 운영 | 노트북 VM · 데이터 디스크 목록 (CSV) |
 | `02_snapshot_to_disk.sh` | 운영 | VM 중지 → 스냅샷 → GKE 프로젝트에 디스크 |
 | `03_make_request.py` · `defaults.example.json` | 운영 | 이전 과제 요청 JSON 생성 (2.0) |
@@ -168,7 +172,7 @@ flowchart LR
 | `wsgi.py` | 실행 | gunicorn 진입점 (`sandbox-portal.service` 가 씀) |
 | `config.example.json` · `requirements.txt` | 설정 | 포탈 설정 예시 · 패키지 |
 | `systemd/` (3개) | 설정 | 웹 서비스 · 예약 실행기 서비스 · 타이머 |
-| `templates/` (18개) | 실행 | 화면: `base` · `tasks` · `task_new` · `application_detail` · `task_detail` · `_sandbox_info` · `_gpu_choice` (GPU 선택 · 가격표) · `_zone_gpus` (디스크 존에서 쓸 수 있는 GPU) · `_auto_refresh` (진행 중 요청 자동 갱신) · `images` · `requests` · `request_detail` · `migrate` · `ops` · `api_docs` · `login` · `_schedule` · `_repository_picker` |
+| `templates/` (19개) | 실행 | 화면: `base` · `tasks` · `task_new` · `application_detail` · `task_detail` · `_sandbox_info` · `_gpu_choice` (GPU 선택 · 가격표) · `_zone_gpus` (디스크 존에서 쓸 수 있는 GPU) · `_auto_refresh` (진행 중 요청 자동 갱신) · `_vm_parity` (환경 변수 · 호스트 · hostname · 노트북 pip · Git 저장소) · `images` · `requests` · `request_detail` · `migrate` · `ops` · `api_docs` · `login` · `_schedule` · `_repository_picker` |
 | `README.md` | 문서 | 설치 · 화면 구성 · 진행단계 |
 
 ## 01.docs · 04.tests/e2e-test · 06.portal/portal-guide · 10 · 11

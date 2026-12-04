@@ -1446,6 +1446,97 @@ kubectl get pods --namespace="${TASK_NAMESPACE}" \
 
 CLI 로는 `./03.sandbox_deploy/update-task.sh task01 gpu=nvidia-l4:1 --watch` · 제거는 `gpu=` .
 
+## T26. VM 이전 호환 — 환경 변수 · 호스트 · hostname · 노트북 pip · GPU 경로 · sudoers
+
+릴리스 뒤 포탈 task01 → 변경 → **VM 이전 호환 · 노트북 환경 (고급)** 을 펼쳐 아래 값을 넣고 변경 요청 (Pod 1회 재시작).
+
+| 칸 | 값 |
+|---|---|
+| 환경 변수 | `DLK_SBX_PORT=8081` |
+| 호스트 추가 | `172.31.94.24 ldap-test.sonmap.net` |
+| hostname | `sbx-task01` |
+| 노트북 pip install 위치 | 과제원별 홈 (권장) |
+
+```bash
+# 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: task01 Pod (읽기 전용) | 실행 계정: user01@sonmap.net | 가장: tf-manager
+export TASK_NAMESPACE="sbx-general-task01"
+kubectl exec --namespace="${TASK_NAMESPACE}" deploy/jupyter -- sh -c \
+  'hostname; grep ldap-test /etc/hosts; echo "DLK_SBX_PORT=${DLK_SBX_PORT}"; grep -c PIP_USER /etc/jupyterhub/jupyterhub_config.py; grep NoNewPrivs /proc/self/status'
+```
+
+| 정상 | 실패 시 |
+|---|---|
+| `sbx-task01` · `172.31.94.24 ldap-test.sonmap.net` · `DLK_SBX_PORT=8081` · `1` | 요청이 SUCCEEDED 인데 값이 없으면 Pod 가 재시작되지 않은 것 → `kubectl rollout status deploy/jupyter -n sbx-general-task01` |
+
+노트북 (Jupyter Terminal) 에서 확인:
+
+| 순서 | 명령 | 정상 |
+|---|---|---|
+| 1 | `echo $DLK_SBX_PORT $PIP_USER $PYTHONUSERBASE` | `8081 1 /home/jupyter/<계정>/.local` |
+| 2 | `pip install tabulate==0.9.0` → 포탈에서 종료 · 시작 → `python -c "import tabulate; print(tabulate.__file__)"` | 재시작 뒤에도 import 됨 · 경로가 `/home/jupyter/<계정>/.local/…` |
+| 3 | (GPU 장착 중일 때) `nvidia-smi` | `LD_LIBRARY_PATH` 를 직접 넣지 않아도 L4 표시 (CUDA 없는 이미지 포함) |
+| 4 | (sudoers 넣은 이미지일 때) `sudo -n /opt/conda/lib/R/bin/R --version` | R 버전 표시. 위 명령의 `NoNewPrivs: 1` 이면 Autopilot 이 권한 상승을 막아 과제원 sudo 는 동작하지 않음 → 결과 기록표에 적고 R 패키지는 사용자 라이브러리 (`R_LIBS_USER`, 홈) 로 안내 |
+
+CLI: `./03.sandbox_deploy/update-task.sh task01 env.DLK_SBX_PORT=8081 host.172.31.94.24=ldap-test.sonmap.net hostname=sbx-task01 notebook_pip=user --watch`. 이미지 sudoers: `./03.sandbox_deploy/build-image.sh --name jupyter-r --tag v1 --sudoers 'ALL ALL=(root) NOPASSWD: /opt/conda/lib/R/bin/R' --watch`.
+
+## T27. 과제 Git 저장소 (GitHub)
+
+준비: 1차 5-14 ① ~ ④. 포탈 task01 → 변경 → VM 이전 호환 칸의 **과제 Git 저장소 만들기** 체크 → 변경 요청.
+
+| 순서 | 확인 | 정상 |
+|---|---|---|
+| 1 | 요청 화면 · 빌드 로그 | `== task repository` 다음 `[OK] repository sonmap/sbx-general-task01 created` · `deploy key … added` |
+| 2 | 과제 화면 "Sandbox 정보" | `Git 저장소 sonmap/sbx-general-task01` 링크 (GitHub 비공개 저장소 · 템플릿 내용) |
+| 3 | 노트북 로그아웃 · 다시 로그인 → 홈 | `sbx-general-task01/` 폴더 (clone) |
+| 4 | Terminal: `cd ~/sbx-general-task01 && git pull && echo test >> README.md && git commit -am test && git push` | push 성공 (배포 키 쓰기 권한) |
+| 5 | 같은 과제에 다른 변경 요청 (예: 종료 시각) | 저장소 · 키 그대로 (`unchanged`) |
+
+```bash
+# 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: task01 저장소 기록 · Secret (읽기 전용 · 키 값은 보지 않음) | 실행 계정: user01@sonmap.net
+export SBX_GKE_PROJECT="gcp-sbx-gke01"
+export ADMIN_ACCOUNT="user01@sonmap.net"
+export BUNDLE_BUCKET="gcp-sbx-gke01-sbxtest01-bundles"
+gcloud storage cat "gs://${BUNDLE_BUCKET}/tasks/task01/repository.json" --account="${ADMIN_ACCOUNT}"
+gcloud secrets get-iam-policy sbx-git-task01 --project="${SBX_GKE_PROJECT}" --account="${ADMIN_ACCOUNT}" \
+  --format="table(bindings.role,bindings.members)"
+```
+
+| 정상 | 실패 시 |
+|---|---|
+| `"status": "READY"` · `web_url` · Secret 읽기 권한에 과제 서비스 계정 | `"status": "ERROR"` · `message` 로 원인 확인: `HTTP 401/403` 토큰 권한 · `secret … is empty` ① · `PERMISSION_DENIED` ② · 연결 시간 초과는 Pool 외부 통신 |
+
+## T28. 같은 과제의 대기 중 변경 합치기 (SUPERSEDED)
+
+task01 에 배포가 진행 중일 때 (예: 이미지 변경 요청 직후) 같은 과제에 변경 요청을 연달아 2건 (종료 시각 · pip 패키지 등 빌드가 필요한 변경).
+
+| 순서 | 확인 | 정상 |
+|---|---|---|
+| 1 | 두 번째 요청 화면 | `WAITING` |
+| 2 | 세 번째 요청 화면 | `WAITING` · "대기 중이던 변경 REQ-… 을(를) 이 요청 하나로 합쳤습니다" |
+| 3 | 두 번째 요청 화면 | `SUPERSEDED` · 합친 요청 링크 · 조회 종료 |
+| 4 | 첫 배포가 끝난 뒤 | 세 번째 요청만 실행 · 결과에 두 · 세 번째 변경 모두 반영 (포탈은 항상 최신 문서에서 고쳐 보냄) |
+
+`COALESCE_QUEUED_UPDATES: "false"` 이면 예전처럼 차례로 실행.
+
+## T29. 이전 사전 점검 (00_precheck.py)
+
+기존 VM 이 있는 환경 (운영 · 폐쇄망) 에서 실행. Test 환경에는 `lguplus-deeplearning` 저장소 · 노트북 VM 이 없으므로 저장소 경로를 시험 이미지로 바꿔 `image` 판정만 확인.
+
+```bash
+# 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: 시험 이미지 저장소 (읽기 전용) | 실행 계정: user01@sonmap.net | 가장: tf-manager
+cd ~/GCP_SBX_Test04
+export TF_MANAGER="tf-manager@gcp-sbx-gke01.iam.gserviceaccount.com"
+export TEST_IMAGE_PATH="asia-northeast3-docker.pkg.dev/gcp-prod-edp-edge-509423/ar-sbxtest01-platform/sbxtest01-jupyter-test"
+./05.migration/00_precheck.py image --task-code task01 --base-tag v1 --image "${TEST_IMAGE_PATH}" \
+  --impersonate "${TF_MANAGER}" --json
+```
+
+| 정상 | 뜻 |
+|---|---|
+| `"verdict": "WARN", "tag": "v1"` · `reference` 에 `@sha256:` | `v1-task01` 이 없어 공용 `v1` 을 고름 (운영에서는 `2.3-과제코드`) |
+
+운영 VM 1대: `./05.migration/00_precheck.py --project <과제 프로젝트> --vm <VM> --zone <존> --ssh --deep` → FAIL 0건이면 `migrate-task.sh --task-code <과제코드> …` 로 이전 (05.migration/README.md).
+
 ## 결과 기록표
 
 | 단계 | 결과 (성공 / 실패) | 요청 번호 또는 비고 |
@@ -1473,6 +1564,10 @@ CLI 로는 `./03.sandbox_deploy/update-task.sh task01 gpu=nvidia-l4:1 --watch` �
 | T24 바뀐 단계만 적용 | | |
 | T24-1 빌드 한 단계 · ALB 확인 생략 | | |
 | T25 GKE Pod GPU | 장착 성공 (제거 · 교체 미시험) | 2026-12-03 task01 (a 존) L4 × 1 · Driver 580.178.04 · CUDA 13.0 · `GPUS_ALL_REGIONS` 0→1 증가 승인 후 · CUDA 없는 이미지는 `LD_LIBRARY_PATH=/usr/local/nvidia/lib64` 필요 |
+| T26 VM 이전 호환 (env · hosts · hostname · 노트북 pip · GPU 경로 · sudoers) | | |
+| T27 과제 Git 저장소 | | |
+| T28 대기 중 변경 합치기 | | |
+| T29 이전 사전 점검 | | |
 
 ## 이 절차에 없는 것
 

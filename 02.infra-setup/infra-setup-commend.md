@@ -3765,6 +3765,7 @@ Test04 에서 추가된 기능에 필요한 권한입니다. 3장·4장까지 �
 | 5-11 | `tf-manager` | GKE 프로젝트 `roles/compute.storageAdmin` | 종료·보관 · 삭제 전 데이터 디스크 스냅샷 |
 | 5-12 | — (설정) | 저장소 `ar-sbxtest01-platform` 정리 정책 | 릴리스마다 쌓이는 플랫폼 이미지 정리 (Pod 이미지는 건드리지 않음) |
 | 5-13 | — (할당량) | GPU 모델별 리전 할당량 · `GKE_GPU_TYPES` | GKE Pod GPU (`workload.gpu`) 선택 · 장착 · 교체 · 제거 |
+| 5-14 | `tf-manager` · 사용자 | Secret `sbx-github-token` 읽기 · GKE 프로젝트 `roles/secretmanager.admin` · GitHub 토큰 · 템플릿 저장소 | 과제 Git 저장소 (`repository.create` · 개선 15) |
 
 ### 5-1. Provisioner 의 GKE 권한 — 시작·종료 직접 적용
 
@@ -3982,51 +3983,114 @@ gcloud pubsub subscriptions pull "${NOTIFY_SUBSCRIPTION_NAME}" --project="${SBX_
 
 ### 5-10. 동시 배포 수 — Private Pool 할당량 · 주소 범위 (설정만)
 
-코드는 **한 과제 = 한 번에 하나**를 항상 지키고, 전체 동시 배포는 `MAX_PARALLEL_DEPLOYMENTS` 까지만 시작함. 넘치는 요청은 `WAITING` 으로 대기열에 들어감. 실제로 몇 개가 동시에 돌 수 있는지는 아래 두 설정이 정함.
+코드는 **한 과제 = 한 번에 하나**를 항상 지키고, 전체 동시 배포는 `MAX_PARALLEL_DEPLOYMENTS` 까지만 시작함. 넘치는 요청은 `WAITING` 으로 대기열에 들어가고, 같은 과제의 대기 중 변경은 새 변경 하나로 합쳐짐 (`COALESCE_QUEUED_UPDATES` · 합쳐진 요청은 `SUPERSEDED`). 실제로 몇 개가 동시에 돌 수 있는지는 아래 두 설정이 정함. **목표: 과제 10개 동시.**
 
-| 설정 | 지금 (테스트) | 과제 3개 동시 | 과제 10개 동시 |
+| 설정 | 지금 (테스트) | 과제 3개 동시 | 과제 10개 동시 (목표) |
 |---|---|---|---|
 | `Concurrent Private Pool Build CPUs` (과제 1개 = 작업자 2대 × 2 vCPU) | 4 → 1개 | 12 | 40 |
-| Pool 주소 범위 (작업자 1대 = 주소 1개, 과제 1개 = 2개) | `/29` (6) → 3개 | `/29` | `/27` (30) 이상 |
+| Pool 주소 범위 (작업자 1대 = 주소 1개, 과제 1개 = 2개) | `/29` (6) → 3개 | `/29` | `/27` (30) |
 | `MAX_PARALLEL_DEPLOYMENTS` | `"1"` | `"3"` | `"10"` |
 
-```bash
-# 실행 위치: Cloud Shell | 대상: gcp-sbx-gke01 | 실행 계정: admin@sonmap.net
-export SBX_GKE_PROJECT="gcp-sbx-gke01"
-export REGION="asia-northeast3"
-export QUOTA_ADMIN_ACCOUNT="admin@sonmap.net"
-# ① 할당량 ID 확인 (이름에 PrivatePool 이 들어간 항목)
-gcloud beta quotas info list --service=cloudbuild.googleapis.com --project="${SBX_GKE_PROJECT}" \
-  --filter="quotaId~PrivatePool" --format="table(quotaId,quotaDisplayName)" --account="${QUOTA_ADMIN_ACCOUNT}"
-# ② 위에서 나온 vCPU 할당량 ID 로 증설 요청 (승인은 Google 검토 후)
-export POOL_CPU_QUOTA_ID="<①의 quotaId>"
-export POOL_CPU_TARGET="12"
-gcloud beta quotas preferences create --service=cloudbuild.googleapis.com --project="${SBX_GKE_PROJECT}" \
-  --quota-id="${POOL_CPU_QUOTA_ID}" --preferred-value="${POOL_CPU_TARGET}" --dimensions=region="${REGION}" \
-  --justification="sandbox deployments in parallel" --account="${QUOTA_ADMIN_ACCOUNT}"
-# ③ 확인
-gcloud beta quotas preferences list --project="${SBX_GKE_PROJECT}" --account="${QUOTA_ADMIN_ACCOUNT}" \
-  --format="table(name.basename(),quotaId,quotaConfig.preferredValue,quotaConfig.grantedValue)"
+```mermaid
+flowchart LR
+  A["① 할당량 40 요청"] --> B["② 승인 확인<br/>grantedValue 40"]
+  B --> C["③ Pool 다시 만들기 /27<br/>진행 중 배포 0건일 때"]
+  C --> D["④ MAX_PARALLEL_DEPLOYMENTS 10<br/>→ 릴리스"]
 ```
 
-Pool 주소 범위는 **만든 뒤 바꿀 수 없음**. 넓히려면 VPC 운영팀이 PSA 대역에서 더 큰 범위를 배정한 뒤 Pool 을 다시 만듦 (진행 중인 배포가 없을 때, `GET /queue` 의 running 이 비었을 때).
+**① 할당량 증가 요청** · 할당량 ID 는 자동으로 찾음. 하루 요청 한도 오류(429)를 피하려고 `--billing-project` 를 붙임 (5-13 과 같음).
 
 ```bash
-# 실행 위치: Cloud Shell 또는 infra-son01 | 대상: gcp-sbx-gke01 (Pool) | 실행 계정: admin@sonmap.net
+# 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: gcp-sbx-gke01 Cloud Build Private Pool vCPU 할당량 → 40 | 실행 계정: admin@sonmap.net
 export SBX_GKE_PROJECT="gcp-sbx-gke01"
 export REGION="asia-northeast3"
-export POOL_ADMIN_ACCOUNT="admin@sonmap.net"
-export POOL_IP_RANGE="<VPC 운영팀이 배정한 범위, 예: 10.250.0.32/27>"
-gcloud builds worker-pools delete pool-sbxtest01 \
-  --project="${SBX_GKE_PROJECT}" --region="${REGION}" --account="${POOL_ADMIN_ACCOUNT}" --quiet
-gcloud builds worker-pools create pool-sbxtest01 \
-  --project="${SBX_GKE_PROJECT}" --region="${REGION}" \
-  --worker-machine-type=e2-standard-2 --worker-disk-size=100GB \
-  --peered-network=projects/gcp-prod-edp-hub-vpchost/global/networks/vpc-prod-edp-hub \
-  --peered-network-ip-range="${POOL_IP_RANGE}" --account="${POOL_ADMIN_ACCOUNT}"
+export ADMIN_ACCOUNT="admin@sonmap.net"
+export REQUEST_EMAIL="admin@sonmap.net"
+export POOL_CPU_TARGET="40"
+export POOL_CPU_QUOTA_ID="$(gcloud beta quotas info list --service=cloudbuild.googleapis.com \
+  --project="${SBX_GKE_PROJECT}" --billing-project="${SBX_GKE_PROJECT}" --account="${ADMIN_ACCOUNT}" --format=json \
+  | python3 -c 'import json,sys; ids=[q["quotaId"] for q in json.load(sys.stdin) if "PrivatePool" in q["quotaId"] and "CPU" in q["quotaId"].upper()]; print(ids[0] if ids else "")')"
+echo "POOL_CPU_QUOTA_ID=${POOL_CPU_QUOTA_ID}"
+if [ -n "${POOL_CPU_QUOTA_ID}" ]; then
+  gcloud beta quotas preferences create --account="${ADMIN_ACCOUNT}" \
+    --project="${SBX_GKE_PROJECT}" --billing-project="${SBX_GKE_PROJECT}" --service=cloudbuild.googleapis.com \
+    --quota-id="${POOL_CPU_QUOTA_ID}" --preferred-value="${POOL_CPU_TARGET}" --dimensions=region="${REGION}" \
+    --preference-id=sbx-pool-cpus-40 --email="${REQUEST_EMAIL}" \
+    --justification="Sandbox task deployments: 10 tasks in parallel on the Cloud Build private pool (2 workers x 2 vCPU each)"
+else
+  echo "PrivatePool CPU 할당량 ID 를 찾지 못함 → 아래 목록에서 확인"
+  gcloud beta quotas info list --service=cloudbuild.googleapis.com --project="${SBX_GKE_PROJECT}" \
+    --billing-project="${SBX_GKE_PROJECT}" --account="${ADMIN_ACCOUNT}" --format="table(quotaId,quotaDisplayName)"
+fi
 ```
 
-할당량 · 범위를 늘린 뒤 `provisioner-env.yaml` 의 `MAX_PARALLEL_DEPLOYMENTS` 를 같이 올리고 릴리스함.
+**② 승인 확인**
+
+```bash
+# 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: gcp-sbx-gke01 할당량 요청 상태 (읽기 전용) | 실행 계정: admin@sonmap.net
+export SBX_GKE_PROJECT="gcp-sbx-gke01"
+export ADMIN_ACCOUNT="admin@sonmap.net"
+gcloud beta quotas preferences list --project="${SBX_GKE_PROJECT}" --billing-project="${SBX_GKE_PROJECT}" \
+  --account="${ADMIN_ACCOUNT}" --filter="name~sbx-pool-cpus-40" \
+  --format="table(quotaId, quotaConfig.preferredValue, quotaConfig.grantedValue, reconciling)"
+```
+
+| 결과 | 뜻 |
+|---|---|
+| `40  …  True` | 검토 중 (메일 대기) |
+| `40  40  False` | 승인 → ③ 진행 |
+| `40  (40 미만)  False` | 일부 승인 · 거절 → 승인된 값 ÷ 4 만큼만 동시 실행 가능 (`MAX_PARALLEL_DEPLOYMENTS` 를 그 값으로) |
+
+**③ Pool 을 `/27` 로 다시 만들기** · Pool 주소 범위는 만든 뒤 바꿀 수 없어 지우고 다시 만듦. 머신 유형 · 디스크 · 네트워크 · 외부 통신 설정은 지금 Pool 에서 그대로 읽어 씀. 범위는 `/27` 만 주면 PSA 대역 (`psa-prod-edp-cloudbuild` · `/24`) 안에서 빈 곳을 자동으로 고름. **진행 중인 배포가 없을 때만** 실행 (블록이 먼저 확인하고, 있으면 멈춤).
+
+```bash
+# 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: gcp-sbx-gke01 Private Pool pool-sbxtest01 (/29 → /27 다시 만들기) | 실행 계정: admin@sonmap.net
+export SBX_GKE_PROJECT="gcp-sbx-gke01"
+export REGION="asia-northeast3"
+export ADMIN_ACCOUNT="admin@sonmap.net"
+export POOL_NAME="pool-sbxtest01"
+export POOL_PREFIX="/27"
+export ACTIVE_BUILDS="$(gcloud builds list --project="${SBX_GKE_PROJECT}" --region="${REGION}" --account="${ADMIN_ACCOUNT}" \
+  --filter='status=WORKING OR status=QUEUED OR status=PENDING' --format='value(id)' | wc -l)"
+gcloud builds worker-pools describe "${POOL_NAME}" --project="${SBX_GKE_PROJECT}" --region="${REGION}" \
+  --account="${ADMIN_ACCOUNT}" --format=json > /tmp/pool-before.json
+export POOL_MACHINE_TYPE="$(python3 -c 'import json; print(json.load(open("/tmp/pool-before.json"))["privatePoolV1Config"]["workerConfig"]["machineType"])')"
+export POOL_DISK_GB="$(python3 -c 'import json; print(json.load(open("/tmp/pool-before.json"))["privatePoolV1Config"]["workerConfig"]["diskSizeGb"])')"
+export POOL_NETWORK="$(python3 -c 'import json; print(json.load(open("/tmp/pool-before.json"))["privatePoolV1Config"]["networkConfig"]["peeredNetwork"])')"
+export POOL_EGRESS="$(python3 -c 'import json; print(json.load(open("/tmp/pool-before.json"))["privatePoolV1Config"]["networkConfig"].get("egressOption",""))')"
+export POOL_RANGE_BEFORE="$(python3 -c 'import json; print(json.load(open("/tmp/pool-before.json"))["privatePoolV1Config"]["networkConfig"].get("peeredNetworkIpRange",""))')"
+echo "진행 중 빌드=${ACTIVE_BUILDS} · ${POOL_MACHINE_TYPE} · ${POOL_DISK_GB}GB · ${POOL_NETWORK} · egress=${POOL_EGRESS} · 지금 범위=${POOL_RANGE_BEFORE}"
+if [ "${ACTIVE_BUILDS}" != "0" ]; then
+  echo "진행 중인 빌드가 있어 멈춤 → 끝난 뒤 다시 실행"
+else
+  EGRESS_FLAG=""; [ "${POOL_EGRESS}" = "NO_PUBLIC_EGRESS" ] && EGRESS_FLAG="--no-public-egress"
+  gcloud builds worker-pools delete "${POOL_NAME}" --project="${SBX_GKE_PROJECT}" --region="${REGION}" \
+    --account="${ADMIN_ACCOUNT}" --quiet
+  gcloud builds worker-pools create "${POOL_NAME}" --project="${SBX_GKE_PROJECT}" --region="${REGION}" \
+    --worker-machine-type="${POOL_MACHINE_TYPE}" --worker-disk-size="${POOL_DISK_GB}GB" \
+    --peered-network="${POOL_NETWORK}" --peered-network-ip-range="${POOL_PREFIX}" ${EGRESS_FLAG} \
+    --account="${ADMIN_ACCOUNT}"
+  gcloud builds worker-pools describe "${POOL_NAME}" --project="${SBX_GKE_PROJECT}" --region="${REGION}" \
+    --account="${ADMIN_ACCOUNT}" --format="value(state,privatePoolV1Config.networkConfig.peeredNetworkIpRange)"
+fi
+```
+
+| 정상 | 실패 시 |
+|---|---|
+| 마지막 줄 `RUNNING  10.250.0.x/27` | `create` 가 범위 부족 오류 → PSA 대역이 꽉 참 · VPC 운영팀에 PSA 확장 요청. Pool 이름은 그대로라 `WORKER_POOL` 설정은 바뀌지 않음 |
+
+**④ 동시 배포 수 10** · 승인된 vCPU 가 40 이고 ③ 이 끝났을 때. 설정 파일을 바꿔 커밋한 뒤 [릴리스 게시](../03.sandbox_deploy/README.md#1-릴리스-게시-처음-한-번--코드가-바뀔-때마다).
+
+```bash
+# 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: provisioner-env.yaml (MAX_PARALLEL_DEPLOYMENTS → 10) | 실행 계정: user01@sonmap.net
+cd ~/GCP_SBX_Test04
+git pull -q origin main
+sed -i 's/^MAX_PARALLEL_DEPLOYMENTS: .*/MAX_PARALLEL_DEPLOYMENTS: "10"/' 03.sandbox_deploy/03.1.request/provisioner-env.yaml
+grep -n '^MAX_PARALLEL_DEPLOYMENTS' 03.sandbox_deploy/03.1.request/provisioner-env.yaml
+git commit -qam "Parallel deployments: 10 (pool vCPU 40, /27)" && git push -q origin main && git log --oneline -1
+```
+
+할당량보다 큰 값을 넣지 않음: 넘친 빌드는 Cloud Build 안에서 기다리다 1시간이 지나면 `EXPIRED` 로 실패함 (플랫폼 대기열에서 기다리는 것은 시간 제한 없음).
 
 ### 5-11. tf-manager 의 스냅샷 권한 — 종료·보관 · 삭제
 
@@ -4140,6 +4204,102 @@ gcloud beta quotas preferences list --project="${SBX_GKE_PROJECT}" --billing-pro
 | `1  0  True` | 검토 중 (메일 대기) |
 | `1  1  False` | 승인 → 위 할당량 확인에서 `GPUS_ALL_REGIONS limit=1` 확인 |
 | `1  0  False` | 거절 → 메일의 사유 확인 (신규 결제 계정은 GPU 증가가 거절되기 쉬움) |
+
+### 5-14. 과제 Git 저장소 — GitHub 토큰 · 템플릿 저장소 · 권한 (개선 15)
+
+과제를 만들 때 (요청 JSON `repository.create: true` · 포탈 신규 과제는 기본 선택) 배포가 끝난 뒤 GitHub 에 `sbx-<영역>-<과제>` 비공개 저장소를 만들고, 과제원이 노트북에 처음 로그인하면 홈 아래로 받아짐 (clone). 나중에 사내 Git (SSM) 으로 바꿀 때는 `GIT_PROVIDER=ssm` 과 `repo_provisioner.py` 의 `SsmProvider` 만 채우면 됨.
+
+```mermaid
+flowchart LR
+  B["배포 빌드 (tf-manager)<br/>repo_provisioner.py"] -- "토큰 읽기" --> T[("Secret sbx-github-token<br/>값은 사용자가 직접 입력")]
+  B -- "템플릿으로 저장소 · 배포 키" --> G["GitHub sonmap/sbx-영역-과제"]
+  B -- "접속 정보 · 개인 키" --> S[("Secret sbx-git-과제<br/>과제 서비스 계정만 읽음")]
+  H["노트북 로그인 (Hub)"] -- "Workload Identity" --> S
+  H -- "ssh.github.com:443 clone" --> G
+```
+
+| 순서 | 할 일 | 누가 |
+|---|---|---|
+| ① | GitHub 토큰 만들기 · Secret Manager 에 넣기 (값은 문서 · 채팅 · 명령 기록에 남기지 않음) | 사용자 |
+| ② | `tf-manager` 에 Secret 권한 | admin |
+| ③ | 템플릿 저장소 `sonmap/sbx-template` (기본 제공 코드) | admin · 사용자 |
+| ④ | 노트북 이미지에 `git` · `openssh-client` · Pod → `ssh.github.com:443` 경로 확인 | user01 |
+
+**① 토큰** · GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate. Resource owner `sonmap` · Repository access **All repositories** · Repository permissions **Administration: Read and write** (저장소 생성 · 배포 키) · **Contents: Read-only** (템플릿 읽기) · Metadata: Read-only. 만료일은 운영 정책에 맞춤 (만료 전 같은 명령으로 새 버전 추가). 아래 명령은 토큰을 화면에 표시하지 않고 받아 Secret 에만 넣음.
+
+```bash
+# 실행 위치: Cloud Shell 또는 infra-son01 | 대상: gcp-sbx-gke01 Secret sbx-github-token | 실행 계정: admin@sonmap.net
+export SBX_GKE_PROJECT="gcp-sbx-gke01"
+export REGION="asia-northeast3"
+export ADMIN_ACCOUNT="admin@sonmap.net"
+export GIT_TOKEN_SECRET="sbx-github-token"
+gcloud services enable secretmanager.googleapis.com --project="${SBX_GKE_PROJECT}" --account="${ADMIN_ACCOUNT}"
+gcloud secrets describe "${GIT_TOKEN_SECRET}" --project="${SBX_GKE_PROJECT}" --account="${ADMIN_ACCOUNT}" --format="value(name)" \
+  || gcloud secrets create "${GIT_TOKEN_SECRET}" --project="${SBX_GKE_PROJECT}" --account="${ADMIN_ACCOUNT}" \
+       --replication-policy=user-managed --locations="${REGION}" --labels=managed-by=sandbox-platform
+printf 'GitHub token (입력 내용은 표시되지 않음): '; read -rs GIT_TOKEN_INPUT; echo
+printf '%s' "${GIT_TOKEN_INPUT}" | gcloud secrets versions add "${GIT_TOKEN_SECRET}" --data-file=- \
+  --project="${SBX_GKE_PROJECT}" --account="${ADMIN_ACCOUNT}" --format="value(name)"
+unset GIT_TOKEN_INPUT
+```
+
+정상: 마지막 줄에 `projects/…/secrets/sbx-github-token/versions/1` (버전 번호만 · 값은 나오지 않음).
+
+**② `tf-manager` 권한** · 토큰 읽기 + 과제별 Secret (`sbx-git-<과제>`) 만들기 · 버전 추가 · 과제 서비스 계정에 읽기 권한 부여.
+
+```bash
+# 실행 위치: Cloud Shell 또는 infra-son01 | 대상: gcp-sbx-gke01 IAM (tf-manager) | 실행 계정: admin@sonmap.net
+export SBX_GKE_PROJECT="gcp-sbx-gke01"
+export ADMIN_ACCOUNT="admin@sonmap.net"
+export TF_MANAGER="tf-manager@gcp-sbx-gke01.iam.gserviceaccount.com"
+export GIT_TOKEN_SECRET="sbx-github-token"
+gcloud secrets add-iam-policy-binding "${GIT_TOKEN_SECRET}" --project="${SBX_GKE_PROJECT}" --account="${ADMIN_ACCOUNT}" \
+  --member="serviceAccount:${TF_MANAGER}" --role=roles/secretmanager.secretAccessor --condition=None --format=none
+gcloud projects add-iam-policy-binding "${SBX_GKE_PROJECT}" --account="${ADMIN_ACCOUNT}" \
+  --member="serviceAccount:${TF_MANAGER}" --role=roles/secretmanager.admin --condition=None --format=none
+gcloud projects get-iam-policy "${SBX_GKE_PROJECT}" --account="${ADMIN_ACCOUNT}" --format=json \
+  | python3 -c 'import json,sys; m="serviceAccount:tf-manager@gcp-sbx-gke01.iam.gserviceaccount.com"; print([b["role"] for b in json.load(sys.stdin)["bindings"] if m in b["members"] and "secretmanager" in b["role"]])'
+```
+
+정상: `['roles/secretmanager.admin']`.
+
+**③ 템플릿 저장소** · 새 과제 저장소의 시작 내용. Cloud Shell 에서 ① 의 토큰으로 만들고 (토큰은 변수에만 두고 지움), 기본 제공 코드 (예: `notebooks/00_start.ipynb` · `src/` · `requirements.txt` · `README.md`) 는 GitHub 화면에서 올림. 이미 있으면 "already exists" 가 나오고 그대로 씀.
+
+```bash
+# 실행 위치: Cloud Shell | 대상: GitHub sonmap/sbx-template (비공개 · 템플릿) | 실행 계정: admin@sonmap.net (Secret 읽기)
+export SBX_GKE_PROJECT="gcp-sbx-gke01"
+export ADMIN_ACCOUNT="admin@sonmap.net"
+export GIT_TOKEN_SECRET="sbx-github-token"
+GIT_TOKEN_VALUE="$(gcloud secrets versions access latest --secret="${GIT_TOKEN_SECRET}" --project="${SBX_GKE_PROJECT}" --account="${ADMIN_ACCOUNT}")"
+curl -sS -X POST https://api.github.com/user/repos -H "Authorization: Bearer ${GIT_TOKEN_VALUE}" \
+  -H "Accept: application/vnd.github+json" \
+  -d '{"name":"sbx-template","private":true,"auto_init":true,"is_template":true,"description":"Sandbox task repository template"}' \
+  | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("full_name"), "template=%s" % d.get("is_template"), d.get("message",""), d.get("errors",""))'
+curl -sS https://api.github.com/user -H "Authorization: Bearer ${GIT_TOKEN_VALUE}" | python3 -c 'import json,sys; print("token owner:", json.load(sys.stdin).get("login"))'
+unset GIT_TOKEN_VALUE
+```
+
+| 정상 | 실패 시 |
+|---|---|
+| `sonmap/sbx-template template=True` · `token owner: sonmap` | `Resource not accessible by personal access token` → ① 의 권한 (Administration RW · All repositories) 확인 · 이미 있으면 GitHub 화면 Settings → **Template repository** 체크 |
+
+템플릿 없이 빈 저장소 (README 만) 로 만들려면 `provisioner-env.yaml` 의 `GIT_TEMPLATE_REPO: ""` · 끄려면 `GIT_PROVIDER: ""` (바꾼 뒤 릴리스).
+
+**④ 노트북 쪽 확인** · clone 은 노트북 이미지의 `git` · `ssh` 와 Pod → `ssh.github.com:443` 경로가 있어야 함. 없으면 저장소는 만들어지고 로그인도 되지만 홈에 받아지지 않음 (Hub 로그에 경고).
+
+```bash
+# 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: task01 Pod (읽기 전용) | 실행 계정: user01@sonmap.net | 가장: tf-manager
+export TASK_NAMESPACE="sbx-general-task01"
+kubectl exec --namespace="${TASK_NAMESPACE}" deploy/jupyter -- sh -c \
+  'command -v git || echo "git 없음"; command -v ssh || echo "ssh 없음"; timeout 8 bash -c "</dev/tcp/ssh.github.com/443" && echo "ssh.github.com:443 연결됨" || echo "ssh.github.com:443 연결 안 됨"'
+```
+
+| 결과 | 조치 |
+|---|---|
+| `git 없음` · `ssh 없음` | 포탈 "새 이미지 만들기" 에서 apt `git` · `openssh-client` 추가한 이미지로 교체 |
+| `연결 안 됨` | Pod 서브넷의 외부 통신 경로 (Cloud NAT 등) 를 VPC 운영팀에 요청. 폐쇄망 운영은 사내 Git (SSM) 주소로 바꾸므로 그때는 `GIT_SSH_HOST` · `GIT_SSH_PORT` 만 바꿈 |
+
+배포 빌드 (Cloud Build Private Pool) 에서도 `api.github.com` 에 닿아야 저장소가 만들어짐. 안 되면 요청 결과 `repository.status: ERROR` · `message` 에 이유가 남음 (배포 자체는 성공).
 
 ### 5-5. 포탈 설치
 
