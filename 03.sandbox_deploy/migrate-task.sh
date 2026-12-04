@@ -14,6 +14,9 @@
 #   --task NAME        새 과제 이름 (소문자 시작 3~20자). 기존 과제와 겹치면 안 됨
 #   --disk NAME        gcp-sbx-gke01 에 만들어 둔 데이터 디스크 (VM 에 붙어 있으면 안 됨)
 #   --image IMAGE      이전 대상 이미지. 태그 주소면 digest 로 고정
+#   --task-code CODE   --image 대신: 과제 이미지 2.3-<CODE> 를 찾아 digest 로 고정 (개선 8)
+#                      -merged 가 있으면 그것, -needs-merge 만 있으면 중단 (05.migration/00_precheck.py image)
+#   --image-repo PATH  --task-code 로 찾을 이미지 경로 (기본 00_precheck.py 의 DEFAULT_IMAGE)
 #   --project ID       기존 과제 프로젝트 (새로 만들지 않음)
 #   --gsa EMAIL        기존 노트북 서비스 계정 (그 프로젝트 소속)
 #   --members LIST     과제원 이메일 (쉼표 구분, 포탈 표시용 · 선택)
@@ -23,6 +26,11 @@
 #                      auto: 이미지에 jupyterhub 가 있으면 MANAGED (플랫폼 Hub 설정),
 #                            없으면 IMAGE (이미지의 jupyter lab 을 base_url · 포트를 맞춰 실행)
 #   --expires DATE     만료일 (기본 1년 뒤)
+#   --env NAME=VALUE   컨테이너 환경 변수 (VM 의 docker run -e · 여러 번)
+#   --host IP=NAME[,NAME]  /etc/hosts 항목 (VM 의 --add-host · 여러 번)
+#   --hostname NAME    Pod hostname (이미지 안 스크립트가 호스트 이름으로 과제코드를 구할 때)
+#   --notebook-pip M   노트북 pip install 위치 user (기본) · task · image
+#   --repository       과제 Git 저장소 만들기 (플랫폼에 GIT_PROVIDER 설정 시)
 #   --check-only       점검과 JSON 만, 제출 안 함
 #   --watch            제출 후 완료까지 상태 표시
 set -euo pipefail
@@ -39,6 +47,7 @@ CHECK_NAMESPACE="default"
 
 TASK=""; DISK=""; IMAGE=""; PROJECT=""; GSA=""; MEMBERS=""; AREA="general"; CPU=4; MEMORY=16
 MODE="auto"; EXPIRES="$(date -d '+1 year' +%Y-%m-%d)"; CHECK_ONLY="false"; WATCH=""
+TASK_CODE=""; IMAGE_REPO=""; HOSTNAME_VALUE=""; NOTEBOOK_PIP="user"; REPOSITORY="false"; ENV_PAIRS=(); HOST_PAIRS=()
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -53,12 +62,33 @@ while [ $# -gt 0 ]; do
     --memory) MEMORY="$2"; shift 2 ;;
     --mode) MODE="$2"; shift 2 ;;
     --expires) EXPIRES="$2"; shift 2 ;;
+    --task-code) TASK_CODE="$2"; shift 2 ;;
+    --image-repo) IMAGE_REPO="$2"; shift 2 ;;
+    --env) ENV_PAIRS+=("$2"); shift 2 ;;
+    --host) HOST_PAIRS+=("$2"); shift 2 ;;
+    --hostname) HOSTNAME_VALUE="$2"; shift 2 ;;
+    --notebook-pip) NOTEBOOK_PIP="$2"; shift 2 ;;
+    --repository) REPOSITORY="true"; shift ;;
     --check-only) CHECK_ONLY="true"; shift ;;
     --watch) WATCH="--watch"; shift ;;
-    -h|--help) sed -n '2,30p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,40p' "$0"; exit 0 ;;
     *) echo "알 수 없는 옵션: $1 (--help 참고)" >&2; exit 1 ;;
   esac
 done
+if [ -z "${IMAGE}" ] && [ -n "${TASK_CODE}" ]; then
+  echo "== 0/5 과제 이미지 찾기 (2.3-${TASK_CODE})"
+  PRECHECK_ARGS=(image --task-code "${TASK_CODE}" --json)
+  [ -n "${IMAGE_REPO}" ] && PRECHECK_ARGS+=(--image "${IMAGE_REPO}")
+  PICKED="$(python3 "${ROOT}/05.migration/00_precheck.py" "${PRECHECK_ARGS[@]}" || true)"
+  echo "${PICKED}"
+  IMAGE="$(printf '%s' "${PICKED}" | python3 -c 'import json,sys
+try:
+    item = json.load(sys.stdin)
+except ValueError:
+    sys.exit(0)
+print(item["reference"] if item.get("verdict") != "FAIL" else "")')"
+  [ -n "${IMAGE}" ] || { echo "과제 이미지를 쓸 수 없습니다 (위 detail · action 참고)" >&2; exit 1; }
+fi
 for pair in "task:${TASK}" "disk:${DISK}" "image:${IMAGE}" "project:${PROJECT}" "gsa:${GSA}"; do
   [ -n "${pair#*:}" ] || { echo "--${pair%%:*} 가 필요합니다 (--help 참고)" >&2; exit 1; }
 done
@@ -131,10 +161,13 @@ echo "== 4/5 요청 JSON"
 OUT="${ROOT}/.local/migrate-${TASK}.json"
 python3 - "${OUT}" "${TASK}" "${AREA}" "${PROJECT}" "${GSA}" "${MEMBERS}" "${CPU}" "${MEMORY}" "${DISK}" \
   "${DISK_ZONE}" "${DISK_SIZE}" "${IMAGE_DIGEST_REF}" "${MODE}" "${IMAGE_UID:-1000}" "${EXPIRES}" \
-  "${JUPYTER_HOST}" "${HUB_PORT}" "${DATA_MOUNT_PATH}" "${SBX_GKE_PROJECT}" "${REGION}" <<'PY'
+  "${JUPYTER_HOST}" "${HUB_PORT}" "${DATA_MOUNT_PATH}" "${SBX_GKE_PROJECT}" "${REGION}" \
+  "${HOSTNAME_VALUE}" "${NOTEBOOK_PIP}" "${REPOSITORY}" "${#ENV_PAIRS[@]}" \
+  ${ENV_PAIRS[@]+"${ENV_PAIRS[@]}"} ${HOST_PAIRS[@]+"${HOST_PAIRS[@]}"} <<'PY'
 import datetime, json, sys
 (out, task, area, project, gsa, members, cpu, memory, disk, zone, size, image, mode, uid, expires,
- host, port, mount, gke_project, region) = sys.argv[1:]
+ host, port, mount, gke_project, region, hostname, notebook_pip, repository, env_count, *pairs) = sys.argv[1:]
+env_pairs, host_pairs = pairs[:int(env_count)], pairs[int(env_count):]
 base_path = f"/{area}/{task}/"
 container = {"name": "jupyter", "image": image, "hub_port": int(port), "host": host, "base_path": base_path}
 workload = {
@@ -152,6 +185,19 @@ if mode == "IMAGE":
                          f"--ServerApp.root_dir={mount}", "--ServerApp.allow_remote_access=True"]
     if uid == "0":
         container["args"].append("--allow-root")
+# What the VM got from docker run (-e, --add-host, --hostname) and the notebook settings.
+if env_pairs:
+    container["env"] = dict(pair.split("=", 1) for pair in env_pairs)
+aliases = {}
+for pair in host_pairs:
+    ip, _, names = pair.partition("=")
+    aliases.setdefault(ip, []).extend(name for name in names.split(",") if name and name not in aliases.get(ip, []))
+if aliases:
+    workload["host_aliases"] = [{"ip": ip, "hostnames": names} for ip, names in aliases.items()]
+if hostname:
+    workload["hostname"] = hostname
+if notebook_pip != "image" and mode != "IMAGE":
+    workload["notebook_pip"] = notebook_pip
 request = {
     "schema_version": "2.1",
     "request_id": f"REQ-MIG-{task.upper()}-DRAFT",
@@ -167,6 +213,8 @@ request = {
     "gke": {"project_id": gke_project, "cluster_name": "gke-sbx-main-an3", "location": region},
     "workload": workload,
 }
+if repository == "true":
+    request["repository"] = {"create": True}
 member_list = [item.strip() for item in members.split(",") if item.strip()]
 if member_list:
     request["identity"]["members"] = member_list

@@ -72,7 +72,7 @@ flowchart TB
   U["과제원 브라우저"]:::user
   ALB["공유 내부 ALB<br/>sbx.sonmap.net/영역/과제/"]:::gke
   OKTA["Okta (Secret Manager 설정)"]:::ext
-  LDAP["LDAP (hostAliases)<br/>미구현 · 필요 시"]:::todo
+  LDAP["LDAP (hostAliases)<br/>workload.host_aliases"]:::ext
   AR[("AR 이미지<br/>이전: 2.3-과제코드 digest<br/>이후: 이미지 만들기")]:::ar
   P[("포탈 → 요청 JSON<br/>identity.members")]:::user
 
@@ -98,10 +98,10 @@ flowchart TB
 | VM 디스크 `/home/jupyter` | PV (이전 때 기존 디스크를 그대로 연결) |
 | Okta 환경 변수 + `okta_change_setting.sh` | JupyterHub Okta 설정 (client id · secret 은 Secret Manager) |
 | `cron_syncUser.sh` | 요청 JSON `identity.members` + 로그인 때 포탈 구성원 API 확인 |
-| LDAP `--add-host` | Pod `hostAliases` (미구현) |
+| LDAP `--add-host` | Pod `hostAliases` (`workload.host_aliases`) |
 | `--gpus all` | `workload.gpu` |
 | VM 부팅 · 종료 | Pod 시작 · 종료 (replicas, 수 초) |
-| `docker commit` 으로 환경 보존 | PV (홈 · pip) 만 보존 · 그 외는 이미지 만들기로 고정 |
+| `docker commit` 으로 환경 보존 | PV (홈 · pip 칸 · 노트북 `pip install`) 만 보존 · 그 외는 이미지 만들기로 고정 |
 
 ## 3. 적용 포인트
 
@@ -111,18 +111,18 @@ VM 은 컨테이너 안에서 바뀐 모든 것을 종료 때 `docker commit` �
 
 | # | 포인트 | VM 에서 | Pod 에서 해야 할 일 | 상태 |
 |---|---|---|---|---|
-| A1 🔴 | 과제별 이미지를 Pod 이미지로 사용 | `lguplus-deeplearning:2.3-과제코드` (없으면 `2.3`) | 요청 JSON `image` 에 그 과제의 `2.3-과제코드` digest 지정. 기본 `2.3` 을 쓰면 과제원이 설치한 apt · conda · R · gcloud 업그레이드가 사라짐 | 일부 · `image` 지정은 구현, 과제별 태그 자동 조회는 미구현 (가능) |
-| A2 🔴 | 마지막 상태가 AR 에 올라갔는지 확인 | 종료 때 commit 만 하고 push 는 다음 부팅 때 함 | 이전 직전에 VM 을 1번 기동해 push 완료를 확인하거나 VM 에서 직접 `docker push`. 안 하면 마지막 사용 기간의 변경이 빠짐 | 미구현 (가능) · 이전 절차에 추가 |
-| A3 🔴 | 층 정리 대기 이미지 | 층 100개 이상 또는 디스크 80% 이상이면 `-needs-merge` → 정리 후 `-merged` | `-needs-merge` 과제는 정리 후 이전. `-merged` 가 남아 있으면 그것이 최신 | 미구현 (가능) · 이전 사전 점검에 추가 |
-| A4 🔴 | 이전 후 사용자가 직접 설치한 패키지 | `/opt/conda/dlk/site-packages` (777) 나 apt 로 설치 → commit 으로 보존 | 재시작 때 사라짐. ① pip 는 포탈 pip 칸 (PV 에 설치) ② 노트북 직접 `pip install` 결과가 남도록 `PIP_TARGET` · `PYTHONUSERBASE` 를 PV 경로로 ③ apt · conda 는 이미지 만들기로 고정 | 일부 · ① 구현 ② 미구현 (가능) ③ 구현 |
+| A1 🔴 | 과제별 이미지를 Pod 이미지로 사용 | `lguplus-deeplearning:2.3-과제코드` (없으면 `2.3`) | 요청 JSON `image` 에 그 과제의 `2.3-과제코드` digest 지정. 기본 `2.3` 을 쓰면 과제원이 설치한 apt · conda · R · gcloud 업그레이드가 사라짐 | 구현 (가능) · `migrate-task.sh --task-code` · `00_precheck.py image` 가 `2.3-과제코드` digest 를 찾아 고정 |
+| A2 🔴 | 마지막 상태가 AR 에 올라갔는지 확인 | 종료 때 commit 만 하고 push 는 다음 부팅 때 함 | 이전 직전에 VM 을 1번 기동해 push 완료를 확인하거나 VM 에서 직접 `docker push`. 안 하면 마지막 사용 기간의 변경이 빠짐 | 구현 (가능) · `00_precheck.py` A2 (이미지 시각 ↔ VM 기동 · 중지 시각) |
+| A3 🔴 | 층 정리 대기 이미지 | 층 100개 이상 또는 디스크 80% 이상이면 `-needs-merge` → 정리 후 `-merged` | `-needs-merge` 과제는 정리 후 이전. `-merged` 가 남아 있으면 그것이 최신 | 구현 (가능) · `00_precheck.py` (`-merged` 우선 · `-needs-merge` 만 있으면 중단) |
+| A4 🔴 | 이전 후 사용자가 직접 설치한 패키지 | `/opt/conda/dlk/site-packages` (777) 나 apt 로 설치 → commit 으로 보존 | 재시작 때 사라짐. ① pip 는 포탈 pip 칸 (PV 에 설치) ② 노트북 직접 `pip install` 결과가 남도록 `PIP_TARGET` · `PYTHONUSERBASE` 를 PV 경로로 ③ apt · conda 는 이미지 만들기로 고정 | 구현 (가능) · ① pip 칸 ② `workload.notebook_pip` (user · task → `PIP_USER` · `PYTHONUSERBASE` 가 데이터 디스크) ③ 이미지 만들기 |
 | A5 🟠 | 과제원 안내 | "설치하면 유지됨" 에 익숙함 | "홈 폴더와 pip 칸만 유지, 나머지는 이미지 만들기" 공지 | 결정 필요 (구현 가능) |
 
 ### B. 데이터 디스크 (`/home/jupyter`)
 
 | # | 포인트 | VM 에서 | Pod 에서 해야 할 일 | 상태 |
 |---|---|---|---|---|
-| B1 🔴 | `/home/jupyter` 가 어느 디스크에 있는지 | `-v /home/jupyter:/home/jupyter` (VM 경로) | 이전 도구는 부팅 디스크가 아닌 첫 데이터 디스크를 가져감. `/home/jupyter` 가 부팅 디스크에 있으면 데이터가 빠짐 → VM 마다 `df /home/jupyter` 로 확인 | 결정 필요 (구현 가능) · 사전 조사 항목 |
-| B2 🔴 | 디스크 안의 폴더 구조 | 데이터 디스크가 `/home/jupyter` 에 바로 붙는지, 다른 경로에 붙고 하위만 쓰는지 | Pod 는 디스크 최상위를 `/home/jupyter` 에 붙임. 하위 폴더만 써야 하면 `subPath` 필요 | 해당 시 미구현 (가능) |
+| B1 🔴 | `/home/jupyter` 가 어느 디스크에 있는지 | `-v /home/jupyter:/home/jupyter` (VM 경로) | 이전 도구는 부팅 디스크가 아닌 첫 데이터 디스크를 가져감. `/home/jupyter` 가 부팅 디스크에 있으면 데이터가 빠짐 → VM 마다 `df /home/jupyter` 로 확인 | 구현 (가능) · `00_precheck.py --ssh` 또는 `--guest-output` (부팅 디스크면 FAIL) |
+| B2 🔴 | 디스크 안의 폴더 구조 | 데이터 디스크가 `/home/jupyter` 에 바로 붙는지, 다른 경로에 붙고 하위만 쓰는지 | Pod 는 디스크 최상위를 `/home/jupyter` 에 붙임. 하위 폴더만 써야 하면 `subPath` 필요 | 일부 · 감지는 `00_precheck.py` · `subPath` 는 해당 시 미구현 (가능) |
 | B3 🟠 | 파일 소유자 (UID) | VM 사용자 계정 UID | Hub 설정이 로그인 때 홈 폴더의 기존 UID 로 계정을 다시 만듦 → 권한 유지 | 구현 (MANAGED 설정) |
 | B4 🟠 | 디스크 존과 GPU | VM 존 = 디스크 존 | 스냅샷으로 같은 존에 디스크 생성. GPU 는 그 존에서 제공되는 것만 (a: L4 / b: L4 · T4 · A100 / c: T4 · H100) | 구현 (존 표시 · 검사) |
 | B5 ⚪ | 디스크 정리 (overlay2 tmp · prune) | 부팅마다 docker 정리 | 노드는 Google 이 관리 | 해당 없음 (가능) |
@@ -137,16 +137,16 @@ VM 은 컨테이너 안에서 바뀐 모든 것을 종료 때 `docker commit` �
 | C4 🔴 | Okta 로그인 | `DLK_SSO_IP=lguplus.okta.com` · 443 | Hub OAuth 설정 (client id · secret 은 Secret Manager) | 구현 (시험 중에는 꺼 둠) |
 | C5 🔴 | Okta 로 나가는 경로 (폐쇄망) | VM 경로로 `lguplus.okta.com:443` 에 나감 | Pod (GKE 서브넷) 에서도 Okta 에 나가는 경로 필요 (NAT · 프록시 · 허용 목록). 없으면 로그인 불가 → VPC 팀 요청 | 결정 필요 (구현 가능) |
 | C6 🟠 | 허용 사용자 동기화 | `cron_syncUser.sh` 매시 | ① 요청 JSON `identity.members` ② 로그인 때 포탈 구성원 API (`portal_members_api`) 확인 → cron 대체 | 구현 (API 주소 설정 필요) · `cron_syncUser.sh` 와 대조 필요 |
-| C7 🟠 | LDAP 호스트 이름 | `--add-host l4tcp-prod-edge-sso…:172.31.94.24` | Pod `hostAliases` 추가 또는 사내 DNS 로 해결되는지 확인 | 미구현 (가능) |
-| C8 🟠 | 환경 변수 `DLK_*` | `docker run -e …` | 이미지 시작 스크립트가 이 값을 쓰면 Pod 에도 전달. 지금 모듈은 컨테이너 환경 변수 항목이 없음 | 미구현 (가능) |
-| C9 🟠 | 호스트 이름 의존 | 과제코드 = `hostname` 일부 (예외 IP · `mvno`) | Pod 호스트 이름은 `jupyter-…-랜덤`. 이미지 안 스크립트가 호스트 이름으로 과제코드를 구하면 깨짐 → Pod `hostname` 지정 또는 환경 변수. 예외 과제는 이름 매핑표 필요 | 미구현 (가능) |
+| C7 🟠 | LDAP 호스트 이름 | `--add-host l4tcp-prod-edge-sso…:172.31.94.24` | Pod `hostAliases` 추가 또는 사내 DNS 로 해결되는지 확인 | 구현 (가능) · `workload.host_aliases` · 포탈 VM 이전 호환 칸 · `00_precheck.py` 가 시작 스크립트에서 제안 |
+| C8 🟠 | 환경 변수 `DLK_*` | `docker run -e …` | 이미지 시작 스크립트가 이 값을 쓰면 Pod 에도 전달 | 구현 (가능) · `containers[].env` (MANAGED 면 노트북까지 전달 · 플랫폼 이름은 예약) |
+| C9 🟠 | 호스트 이름 의존 | 과제코드 = `hostname` 일부 (예외 IP · `mvno`) | Pod 호스트 이름은 `jupyter-…-랜덤`. 이미지 안 스크립트가 호스트 이름으로 과제코드를 구하면 깨짐 → Pod `hostname` 지정 또는 환경 변수. 예외 과제는 이름 매핑표 필요 | 구현 (가능) · `workload.hostname` · `pods[].hostname` (예외 과제 매핑표는 결정 필요) |
 
 ### D. GPU
 
 | # | 포인트 | VM 에서 | Pod 에서 해야 할 일 | 상태 |
 |---|---|---|---|---|
 | D1 🔴 | GPU 사용 | `nvidia-smi` 가 있으면 `--gpus all` | 요청 JSON `workload.gpu` (모델 · 개수) | 구현 (2026-12-03 L4 시험 성공) |
-| D2 🟠 | 드라이버 경로 | VM 에 드라이버 설치 | GKE 가 `/usr/local/nvidia` 제공. CUDA 이미지가 아니면 `LD_LIBRARY_PATH` 필요 | 일부 · 자동 지정은 미구현 (가능) |
+| D2 🟠 | 드라이버 경로 | VM 에 드라이버 설치 | GKE 가 `/usr/local/nvidia` 제공. CUDA 이미지가 아니면 `LD_LIBRARY_PATH` 필요 | 구현 (가능) · GPU Pod 면 Hub 설정이 노트북 `LD_LIBRARY_PATH` · `PATH` 에 자동 추가 (IMAGE 방식은 `env` 로 지정) |
 | D3 🟠 | 드라이버 버전 | VM 별 설치 버전 | GKE 드라이버 580 · CUDA 13.0. 과제 이미지의 CUDA 가 이보다 낮으면 대체로 동작하나 확인 필요 | 결정 필요 (구현 가능) |
 | D4 🟠 | GPU VM 과제 | GPU VM 에서 같은 스크립트 | Pod GPU 로 옮길지, `60-gpu-vm` (VM 유지) 으로 갈지 과제별 결정 | 결정 필요 (구현 가능) |
 
@@ -154,7 +154,7 @@ VM 은 컨테이너 안에서 바뀐 모든 것을 종료 때 `docker commit` �
 
 | # | 포인트 | VM 에서 | Pod 에서 해야 할 일 | 상태 |
 |---|---|---|---|---|
-| E1 🔴 | 서비스 계정 권한 | VM 서비스 계정 (메타데이터 서버) 으로 BigQuery · GCS · AR 접근 | Workload Identity 로 과제 노트북 계정 사용. VM 계정 역할 목록과 비교해 빠진 권한 추가 | 일부 · 40-data 가 기본 역할 부여, VM 별 비교는 미구현 (가능) |
+| E1 🔴 | 서비스 계정 권한 | VM 서비스 계정 (메타데이터 서버) 으로 BigQuery · GCS · AR 접근 | Workload Identity 로 과제 노트북 계정 사용. VM 계정 역할 목록과 비교해 빠진 권한 추가 | 구현 (가능) · 40-data 기본 역할 + `00_precheck.py` E1 (프로젝트 역할 · `--deep` 자원 권한 비교, 부여 명령 출력) |
 | E2 🔴 | 과제 이미지 읽기 권한 | VM 이 `gcp-prod-edp-edge/dlk` 에서 pull | GKE 노드 계정에 그 저장소 읽기 권한 필요 (사전 점검에서 확인) | 구현 (사전 점검) · 권한 부여는 1차 인프라 작업 |
 | E3 🟠 | gcloud 버전 | 부팅마다 392 미만이면 업그레이드 | 과제별 이미지에는 이미 반영. 새 과제는 이미지 만들기에서 `google-cloud-cli` | 구현 |
 | E4 🟠 | gcsfuse | 컨테이너 안에 gcsfuse 설치 | Pod 안 gcsfuse 는 FUSE 권한 문제로 Autopilot 에서 동작하지 않을 수 있음 → GKE Cloud Storage FUSE CSI 드라이버로 버킷을 볼륨으로 연결 | 미구현 (가능) · 사용 과제 조사 필요 |
@@ -164,7 +164,7 @@ VM 은 컨테이너 안에서 바뀐 모든 것을 종료 때 `docker commit` �
 
 | # | 포인트 | VM 에서 | Pod 에서 해야 할 일 | 상태 |
 |---|---|---|---|---|
-| F1 🟠 | R 의 sudo 권한 | 부팅마다 `sudoers` 에 `/opt/conda/lib/R/bin/R` 추가 | 과제별 이미지에는 반영됨. 새 이미지는 이미지 만들기에 sudoers 단계 필요 (지금은 apt · pip 칸만 있음) | 미구현 (가능) |
+| F1 🟠 | R 의 sudo 권한 | 부팅마다 `sudoers` 에 `/opt/conda/lib/R/bin/R` 추가 | 과제별 이미지에는 반영됨. 새 이미지는 이미지 만들기 sudoers 칸 | 구현 (가능) · `image.sudoers` (visudo 검사) · Autopilot 에서 과제원 sudo 동작은 T26 으로 확인 |
 | F2 🟠 | QueryPie 접속 | SSH CA 키 설치 → QueryPie 로 VM 접속 | Pod 에는 SSH 가 없음. 운영자 접근은 `kubectl exec` (QueryPie 의 Kubernetes 연동 여부 확인) 또는 Jupyter 터미널 | 결정 필요 (구현 가능) |
 | F3 🟠 | docker · airflow · tomcat 계정 | 운영이관 계정 생성 · `docker` 그룹 추가 | 아래 4절 참고 | 결정 필요 (구현 가능) · 사용 과제 조사 필요 |
 | F4 🟠 | 로그 · 감사 | ops agent 가 syslog 수집 · gcplogs | 컨테이너 표준 출력은 Cloud Logging 으로 자동 수집. Jupyter 터미널 명령 기록이 필요하면 별도 설정 | 일부 |
@@ -218,16 +218,18 @@ sudo usermod -aG docker airflow
 | 홈 디렉터리 | `sudo ls -la /home/tomcat /home/airflow` | 스크립트 · 설정 파일 유무 |
 | Airflow DAG 쪽 | 운영 Airflow 에서 과제 VM 호스트 이름 · IP 검색 | 과제 VM 을 원격 실행 대상으로 쓰는지 |
 
-## 5. Test04 에 추가해야 할 것 (구현 가능 · 우선순위 순)
+## 5. Test04 에 추가한 것 · 남은 것
 
-| 순위 | 항목 | 관련 포인트 |
-|---|---|---|
-| 1 | 이전 도구가 과제별 `2.3-과제코드` 이미지 digest 를 자동 조회 (`-merged` · `-needs-merge` 확인 포함) | A1 · A3 |
-| 2 | 이전 사전 점검: `/home/jupyter` 디스크 위치 · 마지막 push 여부 · VM 서비스 계정 역할 비교 | A2 · B1 · E1 |
-| 3 | Pod 에 환경 변수 · `hostAliases` · `hostname` 지정 기능 | C7 · C8 · C9 |
-| 4 | 노트북 직접 `pip install` 결과를 PV 에 남기기 (`PIP_TARGET` · `PYTHONUSERBASE`) | A4 |
-| 5 | GPU Pod `LD_LIBRARY_PATH` 자동 지정 | D2 |
-| 6 | Cloud Storage FUSE CSI · 이미지 만들기 sudoers 단계 | E4 · F1 |
+| 순위 | 항목 | 관련 포인트 | 상태 |
+|---|---|---|---|
+| 1 | 이전 도구가 과제별 `2.3-과제코드` 이미지 digest 를 자동 조회 (`-merged` · `-needs-merge` 확인 포함) | A1 · A3 | 구현 (가능) · `00_precheck.py image` · `migrate-task.sh --task-code` |
+| 2 | 이전 사전 점검: `/home/jupyter` 디스크 위치 · 마지막 push 여부 · VM 서비스 계정 역할 비교 | A2 · B1 · E1 | 구현 (가능) · `00_precheck.py` |
+| 3 | Pod 에 환경 변수 · `hostAliases` · `hostname` 지정 기능 | C7 · C8 · C9 | 구현 (가능) · 요청 JSON · 포탈 · `task_update.py` · `migrate-task.sh` |
+| 4 | 노트북 직접 `pip install` 결과를 PV 에 남기기 | A4 | 구현 (가능) · `notebook_pip` (`PIP_USER` · `PYTHONUSERBASE`) |
+| 5 | GPU Pod `LD_LIBRARY_PATH` 자동 지정 | D2 | 구현 (가능) |
+| 6 | 이미지 만들기 sudoers 단계 | F1 | 구현 (가능) · Autopilot 동작 확인은 T26 |
+| 7 | Cloud Storage FUSE CSI | E4 | 미구현 (가능) · 사용 과제 조사 후 |
+| 8 | 디스크 하위 폴더 `subPath` | B2 | 미구현 (가능) · 사전 점검에서 해당 과제가 나오면 |
 
 ## 6. 결정 · 확인이 필요한 것
 
@@ -249,12 +251,12 @@ flowchart TB
   classDef mv fill:#e8f1ff,stroke:#2f6fd0,color:#222
   classDef ok fill:#e9f7ee,stroke:#1c7c3c,color:#222
   classDef dec fill:#fdecea,stroke:#c0392b,color:#222
-  A["① 사전 조사 (VM 1대마다)<br/>과제코드 예외 · /home/jupyter 디스크 위치<br/>이미지 태그 상태 · VM SA 권한 · docker/airflow 사용"]:::pre
+  A["① 사전 점검 00_precheck.py (VM 1대마다)<br/>과제코드 · /home/jupyter 디스크 위치<br/>이미지 태그 · 마지막 push · VM SA 권한 · 시작 스크립트"]:::pre
   B{"needs-merge 태그<br/>또는 층 100개 이상?"}:::dec
   C["merge 처리 후 진행"]:::pre
   D["② 마지막 상태 이미지 확정<br/>VM 1회 기동 → push 확인<br/>(종료 commit 은 다음 부팅 때 push)"]:::pre
   E["③ VM 중지 → 데이터 디스크 스냅샷<br/>→ GKE 프로젝트 · 같은 존에 디스크"]:::mv
-  F["④ 요청 JSON<br/>image = 2.3-과제코드 digest · existing_disk<br/>hub_port 8081 · cpu/mem · gpu · members"]:::mv
+  F["④ 요청 JSON (migrate-task.sh --task-code)<br/>image = 2.3-과제코드 digest · existing_disk<br/>hub_port 8081 · env · host_aliases · hostname · notebook_pip"]:::mv
   G["⑤ 포탈 · Provisioner 배포 (CREATE)"]:::mv
   H["⑥ 검증<br/>Okta 로그인 · 홈 파일 · 소유자(UID)<br/>conda/pip 패키지 · R sudo · gcloud · GPU · BigQuery"]:::ok
   I{"정상?"}:::dec
@@ -270,9 +272,9 @@ flowchart TB
 
 | 단계 | 확인 항목 | 관련 포인트 |
 |---|---|---|
-| ① 사전 조사 | 과제코드 예외 · `/home/jupyter` 디스크 · 이미지 태그 · VM SA 역할 · docker/airflow 사용 | A3 · B1 · C9 · E1 · F3 |
+| ① 사전 점검 | `00_precheck.py`: 과제코드 · `/home/jupyter` 디스크 · 이미지 태그 · 마지막 push · VM SA 역할 · 시작 스크립트 제안값 · (docker/airflow 사용은 4절 조사) | A1 · A2 · A3 · B1 · C7~C9 · E1 · F3 |
 | ② 이미지 확정 | 마지막 commit 의 push 완료 · digest 기록 | A1 · A2 |
 | ③ 디스크 이동 | 같은 존 · GPU 가능 여부 | B4 · D4 |
-| ④ 요청 JSON | image digest · existing_disk · hub_port 8081 · 사양 · GPU · 구성원 | A1 · C3 · D1 |
+| ④ 요청 JSON | image digest · existing_disk · hub_port 8081 · 사양 · GPU · 구성원 · env · host_aliases · hostname · notebook_pip | A1 · A4 · C3 · C7~C9 · D1 |
 | ⑤ 배포 | 포탈 과제 이전 화면 또는 `migrate-task.sh` | — |
 | ⑥ 검증 | Okta 로그인 · 홈 파일 · UID · 패키지 · R sudo · gcloud · GPU · BigQuery | B3 · C4 · E1 · F1 |
