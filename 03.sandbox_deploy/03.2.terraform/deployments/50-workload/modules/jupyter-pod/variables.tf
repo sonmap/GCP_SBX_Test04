@@ -54,7 +54,31 @@ variable "containers" {
     args       = optional(list(string), [])
     cpu        = optional(number)
     memory_gib = optional(number)
+    env        = optional(map(string), {})
   }))
+}
+
+variable "hostname" {
+  type    = string
+  default = ""
+}
+
+variable "host_aliases" {
+  type = list(object({
+    ip        = string
+    hostnames = list(string)
+  }))
+  default = []
+}
+
+variable "notebook_pip" {
+  type    = string
+  default = "image"
+}
+
+variable "git_secret" {
+  type    = string
+  default = ""
 }
 
 variable "pip_packages" { type = list(string) }

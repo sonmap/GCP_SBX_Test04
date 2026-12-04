@@ -87,6 +87,9 @@ variable "containers" {
     # Per-container sizing. Unset = the Pod total split evenly.
     cpu        = optional(number)
     memory_gib = optional(number)
+    # Environment of the container (VM: docker run -e). Passed on to notebooks
+    # by the managed Hub config.
+    env = optional(map(string), {})
   }))
   description = "Containers of the single Pod (containers mode). Empty when var.pods is used."
 }
@@ -133,11 +136,47 @@ variable "pods" {
       args       = optional(list(string), [])
       cpu        = optional(number)
       memory_gib = optional(number)
+      env        = optional(map(string), {})
     }))
     pip_packages  = optional(list(string), [])
     pip_index_url = optional(string, "")
+    hostname      = optional(string, "")
   }))
   default = []
+}
+
+# ---------------------------------------------------------------- Pod network identity
+# What the notebook VM got from `docker run --hostname / --add-host`.
+variable "hostname" {
+  type        = string
+  default     = ""
+  description = "hostname of the single Pod (containers mode). \"\" = the name Kubernetes gives."
+}
+
+variable "host_aliases" {
+  type = list(object({
+    ip        = string
+    hostnames = list(string)
+  }))
+  default     = []
+  description = "/etc/hosts entries of every Pod of the task."
+}
+
+# ---------------------------------------------------------------- notebooks
+variable "notebook_pip" {
+  type        = string
+  default     = "image"
+  description = "Where `pip install` in a notebook goes: user = ~/.local of the member (data disk), task = one folder on the data disk for all members, image = inside the container (lost on restart)."
+  validation {
+    condition     = contains(["user", "task", "image"], var.notebook_pip)
+    error_message = "notebook_pip must be user, task or image."
+  }
+}
+
+variable "git_secret" {
+  type        = string
+  default     = ""
+  description = "projects/<p>/secrets/<s>: clone settings and deploy key of the task repository, read by the Hub on login. \"\" = no repository."
 }
 
 # ---------------------------------------------------------------- hub config

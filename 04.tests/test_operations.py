@@ -142,8 +142,8 @@ def task_doc(task='task01', **changes):
 
 # ------------------------------------------------------------------ ③ queue and task lease
 class QueueTests(GcsTestCase):
-    def dispatch(self, task, request_id, active=()):
-        payload = dict(task_doc(task), request_id=request_id)
+    def dispatch(self, task, request_id, active=(), **changes):
+        payload = dict(task_doc(task), request_id=request_id, **changes)
         prefix = f'requests/{request_id}/git-old'
         put(self.store, f'{prefix}/approved-request.json', payload)
         with mock.patch.object(p, 'active_deploy_builds', return_value=list(active)), \
@@ -208,6 +208,53 @@ class QueueTests(GcsTestCase):
         body, _ = p.request_status('REQ-T01-000001')
         self.assertEqual((body['status'], body['error']['step']), ('FAILED', 'dispatch'))
         self.assertNotIn('locks/task-task01.json', self.store.objects)
+
+    def test_queued_updates_of_a_task_become_one(self):
+        # task01 is deploying; three quick changes arrive, then one of task02.
+        with mock.patch.dict(os.environ, {'MAX_PARALLEL_DEPLOYMENTS': '0'}):
+            self.dispatch('task01', 'REQ-T01-000001')
+            with mock.patch.object(p, 'find_build', return_value=Build('b-REQ-T01-000001', 'WORKING')):
+                first = self.dispatch('task01', 'REQ-T01-000002', action='UPDATE', document_version=2)
+                place = p.queue_blobs()[0].name.split('-', 1)[0]
+                second = self.dispatch('task01', 'REQ-T01-000003', action='UPDATE', document_version=3)
+                third = self.dispatch('task01', 'REQ-T01-000004', action='UPDATE', document_version=4)
+            self.assertEqual(first['status'], 'WAITING')
+            self.assertEqual(second['supersedes'], ['REQ-T01-000002'])
+            self.assertEqual(third['supersedes'], ['REQ-T01-000003'])
+            # The newest change keeps the queue place of the first one.
+            self.assertEqual([blob.name for blob in p.queue_blobs()], [f'{place}-REQ-T01-000004.json'])
+            self.assertEqual(third['queue_position'], 1)
+            body, _ = p.request_status('REQ-T01-000002')
+            self.assertEqual((body['status'], body['superseded_by']), ('SUPERSEDED', 'REQ-T01-000003'))
+            body, _ = p.request_status('REQ-T01-000004')
+            self.assertEqual((body['status'], body['supersedes']), ('WAITING', ['REQ-T01-000003']))
+            again = self.dispatch('task01', 'REQ-T01-000002', action='UPDATE', document_version=2)
+            self.assertEqual((again['status'], again['duplicate']), ('SUPERSEDED', True))
+            # The first build ends: only the newest change runs.
+            with mock.patch.object(p, 'find_build', return_value=Build('b-REQ-T01-000001', 'SUCCESS')), \
+                    mock.patch.object(p, 'start_any_build', side_effect=lambda payload, *args: Started(f"b-{payload['request_id']}")):
+                started = p.drain_queue()
+            self.assertEqual([item['request_id'] for item in started], ['REQ-T01-000004'])
+
+    def test_only_older_updates_are_replaced(self):
+        with mock.patch.dict(os.environ, {'MAX_PARALLEL_DEPLOYMENTS': '0'}):
+            self.dispatch('task01', 'REQ-T01-000001')
+            with mock.patch.object(p, 'find_build', return_value=Build('b-REQ-T01-000001', 'WORKING')):
+                self.dispatch('task01', 'REQ-T01-000002', action='UPDATE', document_version=5)
+                late = self.dispatch('task01', 'REQ-T01-000003', action='UPDATE', document_version=4)
+                archive = self.dispatch('task01', 'REQ-T01-000004', action='ARCHIVE', document_version=9)
+            self.assertNotIn('supersedes', late)
+            self.assertNotIn('supersedes', archive)
+            self.assertEqual(len(p.queue_blobs()), 3)
+
+    def test_coalescing_can_be_switched_off(self):
+        with mock.patch.dict(os.environ, {'MAX_PARALLEL_DEPLOYMENTS': '0', 'COALESCE_QUEUED_UPDATES': 'false'}):
+            self.dispatch('task01', 'REQ-T01-000001')
+            with mock.patch.object(p, 'find_build', return_value=Build('b-REQ-T01-000001', 'WORKING')):
+                self.dispatch('task01', 'REQ-T01-000002', action='UPDATE', document_version=2)
+                second = self.dispatch('task01', 'REQ-T01-000003', action='UPDATE', document_version=3)
+            self.assertNotIn('supersedes', second)
+            self.assertEqual(len(p.queue_blobs()), 2)
 
     def test_deploy_builds_are_tagged_for_the_limit(self):
         self.assertEqual(p.deploy_tags('task01', 'REQ-ABC-000001'), ['task-task01', 'sandbox-deploy', 'req-abc-000001'])

@@ -118,6 +118,90 @@ class TaskDocumentTests(unittest.TestCase):
 
 
 @mock.patch.dict(os.environ, ENV)
+class VmParityTests(unittest.TestCase):
+    """What the notebook VM got from docker run (-e, --add-host, --hostname),
+    notebook pip on the data disk, and the task repository (items 10, 11, 15)."""
+
+    def request(self):
+        request = make_request()
+        request['schema_version'] = '2.1'
+        workload = request['workload']
+        workload['containers'][0]['env'] = {'DLK_SBX_IP': '10.10.1.5', 'DLK_SBX_PORT': '8081',
+                                            'DLK_SSO_IP': 'sso.sonmap.net'}
+        workload.update(hostname='sbx03-notebook', notebook_pip='user',
+                        host_aliases=[{'ip': '172.31.94.24', 'hostnames': ['ldap.sonmap.net']}])
+        return request
+
+    def test_document_and_variables(self):
+        request = self.request()
+        self.assertEqual(errors(request), [])
+        p.validate_semantics(request)
+        variables = p.workload_variables(request)
+        self.assertEqual(variables['containers'][0]['env']['DLK_SBX_PORT'], '8081')
+        self.assertEqual(variables['hostname'], 'sbx03-notebook')
+        self.assertEqual(variables['host_aliases'], [{'ip': '172.31.94.24', 'hostnames': ['ldap.sonmap.net']}])
+        self.assertEqual(variables['notebook_pip'], 'user')
+        self.assertEqual(variables['git_secret'], '')
+        names, _ = declared_variables('50-workload')
+        self.assertLessEqual(set(variables), names)
+
+    def test_existing_documents_keep_their_old_settings(self):
+        variables = p.workload_variables(make_request())
+        self.assertEqual((variables['notebook_pip'], variables['hostname'], variables['host_aliases'],
+                          variables['git_secret']), ('image', '', [], ''))
+        self.assertNotIn('env', variables['containers'][0])
+
+    def test_platform_names_cannot_be_overridden(self):
+        for name in ('PATH', 'PYTHONPATH', 'PIP_INDEX_URL', 'GOOGLE_CLOUD_PROJECT', 'JUPYTERHUB_API_TOKEN', 'SANDBOX_GIT'):
+            request = self.request()
+            request['workload']['containers'][0]['env'] = {name: 'x'}
+            with self.assertRaisesRegex(ValueError, 'set by the platform'):
+                p.validate_semantics(request)
+        request = self.request()
+        request['workload']['containers'][0]['env'] = {'LD_LIBRARY_PATH': '/opt/lib'}
+        p.validate_semantics(request)
+
+    def test_bad_values_are_refused_by_the_schema(self):
+        for field, value in (('hostname', 'Bad_Host'), ('host_aliases', [{'ip': '999.1.1.1', 'hostnames': ['a']}]),
+                             ('host_aliases', [{'ip': '10.0.0.1', 'hostnames': []}]), ('notebook_pip', 'conda')):
+            request = self.request()
+            request['workload'][field] = value
+            self.assertTrue(errors(request), field)
+        request = self.request()
+        request['workload']['containers'][0]['env'] = {'1BAD': 'x'}
+        self.assertTrue(errors(request))
+
+    def test_pods_mode_hostname_is_per_pod(self):
+        request = pods_request()
+        request['workload']['pods'][0]['hostname'] = 'user01-a'
+        request['workload']['host_aliases'] = [{'ip': '10.0.0.1', 'hostnames': ['sso.sonmap.net']}]
+        self.assertEqual(errors(request), [])
+        p.validate_semantics(request)
+        variables = p.workload_variables(request)
+        self.assertEqual([pod['hostname'] for pod in variables['pods']], ['user01-a', ''])
+        request['workload']['hostname'] = 'x'
+        with self.assertRaisesRegex(ValueError, 'pods\\[\\]\\.hostname'):
+            p.validate_semantics(request)
+
+    def test_repository_only_when_asked_and_configured(self):
+        request = self.request()
+        request['repository'] = {'create': True}
+        self.assertEqual(errors(request), [])
+        self.assertEqual(p.workload_variables(request)['git_secret'], '')  # no GIT_PROVIDER
+        with mock.patch.dict(os.environ, {'GIT_PROVIDER': 'github'}):
+            self.assertEqual(p.workload_variables(request)['git_secret'],
+                             'projects/gcp-sbx-gke01/secrets/sbx-git-sbx03')
+            self.assertEqual(p.git_repo_name(request), 'sbx-general-sbx03')
+            request['repository']['name'] = 'my-repo'
+            self.assertEqual(p.git_repo_name(request), 'my-repo')
+            request['repository']['create'] = False
+            self.assertEqual(p.workload_variables(request)['git_secret'], '')
+        with mock.patch.dict(os.environ, {'GIT_PROVIDER': 'gitlab'}):
+            with self.assertRaisesRegex(ValueError, 'GIT_PROVIDER'):
+                p.validate_semantics(request)
+
+
+@mock.patch.dict(os.environ, ENV)
 class PodsModeTests(unittest.TestCase):
     def test_pods_document(self):
         request = pods_request()

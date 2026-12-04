@@ -54,7 +54,8 @@ CREATE TABLE IF NOT EXISTS schedule_runs (
 );
 """
 # DISPATCHED: an UPGRADE handed every task over as its own request (followed there).
-FINAL_STATUSES = ("SUCCEEDED", "FAILED", "PARTIAL", "REJECTED", "DISPATCHED")
+# SUPERSEDED: replaced in the queue by a newer document of the task (never started).
+FINAL_STATUSES = ("SUCCEEDED", "FAILED", "PARTIAL", "REJECTED", "DISPATCHED", "SUPERSEDED")
 
 
 def now() -> str:

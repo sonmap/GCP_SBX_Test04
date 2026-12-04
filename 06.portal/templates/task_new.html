@@ -222,6 +222,12 @@
   {% set current_gpu = {'type': form.get('pod_gpu'), 'count': (form.get('pod_gpu_count') or 1)|int} if form.get('pod_gpu') else none %}
   {% set disk_zone = '' %}{% include "_gpu_choice.html" %}
 
+  {% set env_value = form.get('env', '') %}{% set hosts_value = form.get('host_aliases', '') %}
+  {% set hostname_value = form.get('hostname', '') %}{% set notebook_pip_value = form.get('notebook_pip', 'user') %}
+  {% set repository_value = form.get('repository') if form.get('repository_shown') else true %}
+  {% set form_env = form.get('env') or form.get('host_aliases') or form.get('hostname') %}
+  {% include "_vm_parity.html" %}
+
   <h2>GPU VM 일 때</h2>
   <div class="grid">
     <div><label>GPU 모델</label><select name="gpu_type">{% for item in portal.gpu.types %}<option>{{ item }}</option>{% endfor %}</select></div>

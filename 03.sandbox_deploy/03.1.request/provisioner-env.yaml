@@ -75,6 +75,9 @@ GKE_GPU_TYPES: nvidia-l4,nvidia-tesla-t4,nvidia-tesla-a100
 # 전체 동시 배포 상한. 0 = 제한 없음. 테스트: Pool vCPU 할당량 4 → 1 (과제 1개 = 워커 2대 × 2 vCPU)
 # 넘치는 요청은 WAITING 으로 대기열(queue/)에 들어가고 /tick 이 차례로 시작한다.
 MAX_PARALLEL_DEPLOYMENTS: "1"
+# 같은 과제의 대기 중 UPDATE 를 새 UPDATE 하나로 합침 (과제 문서는 전체 상태 · 최신 것만 적용).
+# 합쳐진 요청은 SUPERSEDED (시작 안 됨 · 바뀐 것 없음). "false" = 하나씩 차례로 적용
+COALESCE_QUEUED_UPDATES: "true"
 # --- 사전 점검 (개선 ⑥) ---------------------------------------------------------
 # CREATE·UPDATE 전에 프로젝트 ID · 그룹 · 이미지 · 이전 디스크를 확인. false = 끔
 PREFLIGHT_CHECKS: "true"
@@ -83,3 +86,17 @@ GKE_NODE_SERVICE_ACCOUNT: 402269387486-compute@developer.gserviceaccount.com
 # --- 완료 알림 (개선 ⑩) ---------------------------------------------------------
 # 요청이 끝나면(SUCCEEDED·FAILED·PARTIAL) 이 Pub/Sub 토픽에 한 번 발행. 비우면 알리지 않음.
 NOTIFY_TOPIC: ""
+# --- 과제 Git 저장소 (repository.create · 개선 15) --------------------------------
+# github = GitHub (지금) · ssm = 사내 Git (전환 시 · 03.3.gke/repo_provisioner.py 의 SsmProvider) · "" = 끔
+# 토큰 값은 여기에 쓰지 않음: Secret Manager GIT_TOKEN_SECRET 에 사용자가 직접 넣음 (명령서 5-14)
+GIT_PROVIDER: github
+GIT_OWNER: sonmap
+# 새 저장소의 시작 내용 (템플릿 저장소 · 비우면 README 만 있는 빈 저장소)
+GIT_TEMPLATE_REPO: sonmap/sbx-template
+GIT_REPO_TEMPLATE: sbx-{area}-{task}
+GIT_TOKEN_SECRET: sbx-github-token
+# 과제별 접속 정보 · 배포 키를 담는 Secret (GKE 프로젝트). 과제 서비스 계정이 읽음
+GIT_SECRET_TEMPLATE: sbx-git-{task}
+# Pod 에서 Git 에 붙는 SSH 주소 (GitHub 은 443 포트 SSH 사용)
+GIT_SSH_HOST: ssh.github.com
+GIT_SSH_PORT: "443"

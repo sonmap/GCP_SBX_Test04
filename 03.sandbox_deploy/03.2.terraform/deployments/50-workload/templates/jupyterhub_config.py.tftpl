@@ -47,6 +47,103 @@ def _task_members():
     return {str(item).split("@")[0].lower() for item in members}
 
 
+%{ if notebook_pip != "image" ~}
+# `pip install` in a notebook goes to the data disk (PIP_USER, PYTHONUSERBASE),
+# so it survives Pod restarts. On the notebook VM the packages went into the
+# image and lived on through `docker commit`; a Pod has no such step.
+# user = ~/.local of each member. task = one folder for all members (as the
+# shared site-packages of the VM image).
+NOTEBOOK_PIP = "${notebook_pip}"
+NOTEBOOK_PATH = os.environ.get("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
+
+
+def _notebook_packages(spawner, home):
+    if NOTEBOOK_PIP == "task":
+        userbase = os.path.join(DATA_ROOT, ".sandbox", "notebook-packages")
+        if not os.path.isdir(userbase):
+            subprocess.check_call(["sudo", "install", "-d", "-m", "2777", "-g", "jupyterhub", userbase])
+    else:
+        userbase = os.path.join(home, ".local")
+    spawner.environment["PIP_USER"] = "1"
+    spawner.environment["PYTHONUSERBASE"] = userbase
+    spawner.environment["PATH"] = userbase + "/bin:" + NOTEBOOK_PATH
+
+
+%{ endif ~}
+%{ if git_secret != "" ~}
+# Task repository (made by the platform after the deploy). On login it is
+# cloned into the member's home with the task's deploy key. A problem here is
+# logged and never blocks the login.
+import base64
+import sys
+
+GIT_SECRET = "${git_secret}"
+METADATA_TOKEN = "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token"
+
+# Runs as the member (sudo -u), settings on stdin.
+_REPOSITORY_SCRIPT = r"""
+import json, os, subprocess, sys
+settings = json.load(sys.stdin)
+home = os.path.expanduser("~")
+ssh = os.path.join(home, ".ssh")
+os.makedirs(ssh, mode=0o700, exist_ok=True)
+config = os.path.join(ssh, "sandbox_git_config")
+files = {
+    os.path.join(ssh, "sandbox_git"): settings["private_key"].strip() + "\n",
+    os.path.join(ssh, "sandbox_git_known_hosts"): settings.get("known_hosts", ""),
+    config: "\n".join([
+        "Host " + settings["ssh_host"],
+        "  HostName " + settings["ssh_host"],
+        "  Port " + str(settings.get("ssh_port", 22)),
+        "  User git",
+        "  IdentityFile " + os.path.join(ssh, "sandbox_git"),
+        "  IdentitiesOnly yes",
+        "  UserKnownHostsFile " + os.path.join(ssh, "sandbox_git_known_hosts"),
+        "  StrictHostKeyChecking " + ("yes" if settings.get("known_hosts") else "accept-new"),
+        "",
+    ]),
+}
+for path, text in files.items():
+    with open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as stream:
+        stream.write(text)
+command = "ssh -F " + config
+target = os.path.join(home, settings["directory"])
+if not os.path.isdir(os.path.join(target, ".git")):
+    subprocess.run(["git", "clone", "--quiet", settings["clone_url"], target],
+                   env=dict(os.environ, GIT_SSH_COMMAND=command), check=True, timeout=120)
+subprocess.run(["git", "-C", target, "config", "core.sshCommand", command], check=True)
+for key in ("user.name", "user.email"):
+    value = settings.get(key, "")
+    if value and subprocess.run(["git", "config", "--global", "--get", key], capture_output=True).returncode != 0:
+        subprocess.run(["git", "config", "--global", key, value], check=True)
+"""
+
+
+def _secret_json(name):
+    request = urllib.request.Request(METADATA_TOKEN, headers={"Metadata-Flavor": "Google"})
+    with urllib.request.urlopen(request, timeout=10) as response:
+        token = json.load(response)["access_token"]
+    request = urllib.request.Request("https://secretmanager.googleapis.com/v1/" + name + "/versions/latest:access",
+                                     headers={"Authorization": "Bearer " + token})
+    with urllib.request.urlopen(request, timeout=10) as response:
+        return json.loads(base64.b64decode(json.load(response)["payload"]["data"]))
+
+
+def _task_repository(spawner, username):
+    try:
+        settings = _secret_json(GIT_SECRET)
+        settings["user.name"] = username
+        if settings.get("email_domain"):
+            settings["user.email"] = username + "@" + settings["email_domain"]
+        subprocess.run(["sudo", "-u", username, "-H", sys.executable, "-c", _REPOSITORY_SCRIPT],
+                       input=json.dumps(settings).encode(), capture_output=True, check=True, timeout=150)
+    except Exception as error:
+        detail = getattr(error, "stderr", b"") or b""
+        spawner.log.warning("task repository not prepared for %s: %s %s", username, error,
+                            detail.decode(errors="replace")[-500:])
+
+
+%{ endif ~}
 def create_user(spawner):
     """Create the Linux account on first login. Home lives on the data disk, so
     it survives Pod restarts; the account itself is recreated when missing."""
@@ -72,6 +169,12 @@ def create_user(spawner):
         subprocess.check_call(["sudo", "chmod", "700", home])
     spawner.environment["HOME"] = home
     spawner.notebook_dir = home
+%{ if notebook_pip != "image" ~}
+    _notebook_packages(spawner, home)
+%{ endif ~}
+%{ if git_secret != "" ~}
+    _task_repository(spawner, username)
+%{ endif ~}
 
 
 c = get_config()  # noqa: F821
@@ -112,4 +215,20 @@ c.Spawner.environment.update({"PYTHONPATH": "${pip_target}"})
 %{ if pip_index_url != "" ~}
 c.Spawner.environment.update({"PIP_INDEX_URL": "${pip_index_url}"})
 %{ endif ~}
+%{ endif ~}
+%{ if user_env != "[]" ~}
+
+# Environment of the container (request: containers[].env, VM: docker run -e)
+# for the notebooks as well; sudospawner starts them with a clean environment.
+c.Spawner.environment.update({name: os.environ[name] for name in json.loads('${user_env}') if name in os.environ})
+%{ endif ~}
+%{ if gpu_enabled ~}
+
+# GPU Pod: GKE mounts the NVIDIA driver and its tools at /usr/local/nvidia.
+# Images without CUDA do not look there (nvidia-smi: libnvidia-ml.so not found).
+_NVIDIA = "/usr/local/nvidia"
+_ld_paths = [path for path in os.environ.get("LD_LIBRARY_PATH", "").split(":") if path and not path.startswith(_NVIDIA)]
+c.Spawner.environment.update({"LD_LIBRARY_PATH": ":".join([_NVIDIA + "/lib64", _NVIDIA + "/lib"] + _ld_paths)})
+NOTEBOOK_PATH = _NVIDIA + "/bin:" + os.environ.get("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
+c.Spawner.environment.update({"PATH": NOTEBOOK_PATH})
 %{ endif ~}

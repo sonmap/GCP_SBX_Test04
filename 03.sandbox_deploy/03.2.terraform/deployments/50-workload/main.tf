@@ -30,6 +30,7 @@ locals {
     containers    = var.containers
     pip_packages  = var.pip_packages
     pip_index_url = var.pip_index_url
+    hostname      = var.hostname
   }] : var.pods
   pod_inputs = { for pod in local.pod_list : (pod.name == "" ? "_single" : pod.name) => pod }
 
@@ -215,6 +216,10 @@ module "pod" {
   pip_target            = local.pip_target
   hub_config_managed    = var.hub_config_managed
   hub_config_mount_path = var.hub_config_mount_path
+  hostname              = each.value.hostname
+  host_aliases          = var.host_aliases
+  notebook_pip          = var.notebook_pip
+  git_secret            = var.git_secret
 
   hub_settings = {
     auth_mode          = var.hub_auth_mode

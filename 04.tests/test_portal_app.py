@@ -63,7 +63,7 @@ class FakeProvisioner:
     def __init__(self, tasks):
         self.documents = {document['task']['name']: document for document in tasks}
         self.submitted, self.answer = [], (202, {'status': 'ACCEPTED'})
-        self.statuses, self.calls = {}, []
+        self.statuses, self.calls, self.repositories = {}, [], {}
 
     def get(self, path):
         if path == '/tasks':
@@ -103,7 +103,10 @@ class FakeProvisioner:
         document = self.documents[match.group(1)]
         if match.group(2):
             return {'task': match.group(1), 'compute': 'gke', 'pods': [], 'requested': {'cpu': 0, 'memory_gib': 0}}
-        return {'task': match.group(1), 'document': copy.deepcopy(document), 'summary': summary_of(document)}
+        body = {'task': match.group(1), 'document': copy.deepcopy(document), 'summary': summary_of(document)}
+        if match.group(1) in self.repositories:
+            body['repository'] = self.repositories[match.group(1)]
+        return body
 
     def submit(self, payload):
         self.submitted.append(payload)
@@ -144,6 +147,37 @@ class DocumentTests(unittest.TestCase):
                                       ('image', 'repo/image:latest', 'digest'), ('schedule_stop', '8pm', 'HH:MM')):
             with self.assertRaisesRegex(ValueError, message):
                 documents.new_task_document(CONFIG, dict(NEW_FORM, **{field: value}), 'a@sonmap.net', SOURCE)
+
+    def test_vm_parity_fields_of_a_new_task(self):
+        form = dict(NEW_FORM, env='DLK_SBX_IP=10.10.1.5\n# comment\nDLK_SBX_PORT = 8081',
+                    host_aliases='172.31.94.24 ldap.sonmap.net\n172.31.94.24 sso.sonmap.net', hostname='task31',
+                    notebook_pip='user', repository_shown='1', repository='on')
+        document = documents.new_task_document(CONFIG, form, 'admin@sonmap.net', SOURCE)
+        self.assertEqual(schema_errors(document), [])
+        workload = document['workload']
+        self.assertEqual(workload['containers'][0]['env'], {'DLK_SBX_IP': '10.10.1.5', 'DLK_SBX_PORT': '8081'})
+        self.assertEqual(workload['host_aliases'], [{'ip': '172.31.94.24', 'hostnames': ['ldap.sonmap.net', 'sso.sonmap.net']}])
+        self.assertEqual((workload['hostname'], workload['notebook_pip']), ('task31', 'user'))
+        self.assertEqual(document['repository'], {'create': True})
+        for field, value, message in (('env', 'NO_EQUALS', '이름=값'), ('env', 'A=1\nA=2', '두 번'),
+                                      ('host_aliases', '10.0.0.300 a', 'IP'), ('hostname', 'bad_name', 'hostname')):
+            with self.assertRaisesRegex(ValueError, message):
+                documents.new_task_document(CONFIG, dict(form, **{field: value}), 'a@sonmap.net', SOURCE)
+
+    def test_vm_parity_box_leaves_an_existing_task_alone(self):
+        current = make_request()
+        size = current['workload']
+        base = {'running': 'on', 'cpu': str(size['cpu']), 'memory_gib': str(size['memory_gib']),
+                'disk_gb': str(size['storage']['size_gb']), 'env': '', 'host_aliases': '', 'hostname': '',
+                'notebook_pip': 'image', 'repository_shown': '1'}
+        self.assertEqual(documents.changed_fields(documents.apply_task_form(current, base), current), [])
+        changed = documents.apply_task_form(current, {**base, 'env': 'DLK_SSO_IP=sso.sonmap.net', 'notebook_pip': 'task',
+                                                      'repository': 'on'})
+        self.assertEqual(documents.changed_fields(changed, current),
+                         ['repository', 'workload.containers', 'workload.notebook_pip'])
+        self.assertEqual(documents.env_text(changed['workload']), 'DLK_SSO_IP=sso.sonmap.net')
+        off = documents.apply_task_form(changed, {**base, 'notebook_pip': 'task', 'env': 'DLK_SSO_IP=sso.sonmap.net'})
+        self.assertEqual(off['repository'], {'create': False})
 
     def test_stop_keeps_the_release_so_it_is_applied_directly(self):
         current = dict(make_request(), document_version=4)
@@ -336,6 +370,24 @@ class PortalScreenTests(unittest.TestCase):
         self.assertEqual(payload['workload']['schedule'], {'stop': '22:00'})
         self.assertEqual(payload['source'], SOURCE)
         self.assertIn('workload.cpu', self.db.requests()[0]['note'])
+
+    def test_vm_parity_box_on_the_pages(self):
+        self.login()
+        self.post('/sync')
+        page = self.client.get('/tasks/sbx03').get_data(as_text=True)
+        for text in ('VM 이전 호환', 'name="env"', 'name="host_aliases"', 'name="hostname"', '과제 Git 저장소 만들기',
+                     '<option value="image" selected>'):
+            self.assertIn(text, page)
+        page = self.client.get('/tasks/new').get_data(as_text=True)
+        self.assertIn('<option value="user" selected>', page)
+        self.assertRegex(page, r'name="repository" checked')
+        self.backend.repositories['sbx03'] = {'status': 'READY', 'repository': 'sonmap/sbx-general-sbx03',
+                                              'web_url': 'https://github.com/sonmap/sbx-general-sbx03'}
+        page = self.client.get('/tasks/sbx03').get_data(as_text=True)
+        self.assertIn('href="https://github.com/sonmap/sbx-general-sbx03"', page)
+        self.backend.repositories['sbx03'] = {'status': 'ERROR', 'repository': 'sonmap/sbx-general-sbx03',
+                                              'message': 'HTTP 403'}
+        self.assertIn('HTTP 403', self.client.get('/tasks/sbx03').get_data(as_text=True))
 
     def test_gpu_attach_replace_remove_from_the_change_form(self):
         self.login()

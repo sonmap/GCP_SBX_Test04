@@ -205,6 +205,26 @@ class BundleAndBuildTests(unittest.TestCase):
         self.assertTrue(spec['steps'][1]['name'].endswith('sbxtest01-automation-runner:git-test123'))
 
 
+    def test_task_repository_runs_after_the_alb_and_never_fails_the_build(self):
+        request = make_request()
+        self.assertNotIn('repo_provisioner', self.build_spec(request)['steps'][0]['args'][-1])
+        request['repository'] = {'create': True}
+        with mock.patch.dict(os.environ, {'GIT_PROVIDER': 'github', 'GIT_OWNER': 'sonmap',
+                                          'GIT_TEMPLATE_REPO': 'sonmap/sbx-template'}):
+            step = self.build_spec(request)['steps'][0]
+            script = step['args'][-1]
+            line = 'python3 /opt/sandbox/repo_provisioner.py gs://b/requests/x/git-test123/approved-request.json'
+            self.assertGreater(script.index(line), script.index('reconcile_postdeploy.py'))
+            self.assertIn(line + ' || echo', script)
+            for item in ('GIT_PROVIDER=github', 'GIT_REPO_NAME=sbx-general-sbx03', 'GIT_SECRET_NAME=sbx-git-sbx03',
+                         'GIT_TOKEN_SECRET=sbx-github-token', 'GIT_SSH_PORT=443', 'MEMBER_EMAIL_DOMAINS=sonmap.net'):
+                self.assertIn(item, step['env'])
+            self.assertFalse(any('token' in item.lower() and 'secret' not in item.lower() for item in step['env']))
+            with mock.patch.dict(os.environ, {'DEPLOY_SINGLE_STEP': 'false'}):
+                steps = self.build_spec(request)['steps']
+            self.assertEqual([item['id'] for item in steps], ['terraform', 'alb', 'repository'])
+            self.assertTrue(steps[2]['allow_failure'])
+
 @mock.patch.dict(os.environ, ENV)
 class SkipUnchangedStageTests(unittest.TestCase):
     """UPDATE applies only the stages whose bundle changes (2026-12-02: an image

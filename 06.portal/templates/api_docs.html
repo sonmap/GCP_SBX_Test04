@@ -180,6 +180,7 @@ bucket.blob(f"approved/{request_id}/request.json").upload_from_string(
     <tr><td class="code">SUCCEEDED</td><td>완료 · urls 안내 · warnings 있으면 경고</td><td>조회 종료</td></tr>
     <tr><td class="code">FAILED</td><td>실패 · error.message 표시</td><td>조회 종료 · 원인 수정 후 RETRY(retry_of) 또는 새 번호로 재신청</td></tr>
     <tr><td class="code">PARTIAL</td><td>일부 실패 (SCALE · UPGRADE)</td><td>tasks[] 의 과제별 result 표시</td></tr>
+    <tr><td class="code">SUPERSEDED</td><td>더 새 변경으로 합쳐짐 (superseded_by)</td><td>조회 종료. 같은 과제의 대기 중 UPDATE 는 새 UPDATE 하나로 합쳐짐 (새 문서가 전체 상태라 최신 것만 적용 · 바뀐 것 없음)</td></tr>
     <tr><td class="code">DISPATCHED</td><td>UPGRADE 접수 완료</td><td>조회 종료. tasks[].request_id 를 과제별로 조회</td></tr>
     <tr><td class="code">NOT_FOUND</td><td>—</td><td>요청번호 확인 (HTTP 404)</td></tr>
   </table>

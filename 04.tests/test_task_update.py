@@ -45,6 +45,19 @@ class UpdateTaskTests(unittest.TestCase):
         _, removed = self.update(current=document, gpu='')
         self.assertNotIn('gpu', removed['workload'])
 
+    def test_vm_parity_keys(self):
+        current, document = self.update(**{'env.DLK_SBX_IP': '10.10.1.5', 'host.172.31.94.24': 'ldap.sonmap.net,sso.sonmap.net',
+                                           'hostname': 'sbx03', 'notebook_pip': 'user', 'repository': 'true'})
+        workload = document['workload']
+        self.assertEqual(workload['containers'][0]['env'], {'DLK_SBX_IP': '10.10.1.5'})
+        self.assertEqual(workload['host_aliases'], [{'ip': '172.31.94.24', 'hostnames': ['ldap.sonmap.net', 'sso.sonmap.net']}])
+        self.assertEqual((workload['hostname'], workload['notebook_pip'], document['repository']), ('sbx03', 'user', {'create': True}))
+        self.assertEqual(document['source'], LATEST)
+        _, cleared = self.update(current=document, **{'env.DLK_SBX_IP': '', 'host.172.31.94.24': '', 'hostname': ''})
+        for field in ('host_aliases', 'hostname'):
+            self.assertNotIn(field, cleared['workload'])
+        self.assertNotIn('env', cleared['workload']['containers'][0])
+
     def test_stop_is_a_direct_update(self):
         current, document = self.update(running='false')
         self.assertFalse(document['workload']['running'])

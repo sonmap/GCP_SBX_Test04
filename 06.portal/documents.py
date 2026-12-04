@@ -14,6 +14,11 @@ RUNTIME_ONLY_IGNORED = ("schema_version", "request_id", "approval", "action", "d
 DAYS = ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"]
 TASK_RE = re.compile(r"^[a-z][a-z0-9-]{2,19}$")
 TIME_RE = re.compile(r"^([01][0-9]|2[0-3]):[0-5][0-9]$")
+ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
+IPV4_RE = re.compile(r"^((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])$")
+HOST_RE = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$")
+HOSTNAME_RE = re.compile(r"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$")
+NOTEBOOK_PIP = {"user": "과제원별 홈 (권장)", "task": "과제 공용 폴더", "image": "이미지 안 (재시작하면 사라짐)"}
 
 
 def new_request_id(label: str) -> str:
@@ -263,6 +268,94 @@ def gke_workload(config: dict, form, names: dict, members: list[str], migrated: 
     return workload
 
 
+# ------------------------------------------------------------------ VM parity (items 10 · 11 · 15)
+# What the notebook VM got from `docker run -e / --add-host / --hostname`, where
+# `pip install` in a notebook goes, and the task Git repository.
+def env_from_text(text: str) -> dict:
+    """NAME=value per line ('#' lines and blank lines are skipped)."""
+    env = {}
+    for line in (text or "").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        name, sep, value = line.partition("=")
+        name = name.strip()
+        if not sep or not ENV_NAME_RE.fullmatch(name):
+            raise ValueError(f"환경 변수는 '이름=값' 형식이고 이름은 영문·숫자·_ 여야 합니다: {line}")
+        if name in env:
+            raise ValueError(f"환경 변수 {name} 가 두 번 들어 있습니다")
+        env[name] = value.strip()
+    return env
+
+
+def host_aliases_from_text(text: str) -> list[dict]:
+    """'IP host [host ...]' per line, like /etc/hosts. Lines of one IP are joined."""
+    aliases: dict[str, list[str]] = {}
+    for line in (text or "").splitlines():
+        parts = line.split("#", 1)[0].split()
+        if not parts:
+            continue
+        ip, hosts = parts[0], parts[1:]
+        if not IPV4_RE.fullmatch(ip) or not hosts:
+            raise ValueError(f"호스트 항목은 'IP 호스트이름' 형식입니다 (예: 172.31.94.24 ldap.example.com): {line.strip()}")
+        for host in hosts:
+            if not HOST_RE.fullmatch(host):
+                raise ValueError(f"호스트 이름 형식이 아닙니다: {host}")
+            if host not in aliases.setdefault(ip, []):
+                aliases[ip].append(host)
+    return [{"ip": ip, "hostnames": hosts} for ip, hosts in aliases.items()]
+
+
+def env_text(workload: dict) -> str:
+    containers = [item for pod in workload.get("pods", []) for item in pod["containers"]] + workload.get("containers", [])
+    env = containers[0].get("env", {}) if containers else {}
+    return "\n".join(f"{name}={value}" for name, value in env.items())
+
+
+def host_aliases_text(workload: dict) -> str:
+    return "\n".join(f"{item['ip']} {' '.join(item['hostnames'])}" for item in workload.get("host_aliases", []))
+
+
+def apply_vm_parity(document: dict, form) -> None:
+    """Fields of the 'VM 이전 호환' box. A field not on the form is left as it is.
+    The environment goes to every container of the task."""
+    workload = document["workload"]
+    if workload.get("compute", "gke") != "gke":
+        return
+    containers = [item for pod in workload.get("pods", []) for item in pod["containers"]] + workload.get("containers", [])
+    if "env" in form:
+        env = env_from_text(form.get("env", ""))
+        for container in containers:
+            container.pop("env", None)
+            if env:
+                container["env"] = dict(env)
+    if "host_aliases" in form:
+        workload.pop("host_aliases", None)
+        aliases = host_aliases_from_text(form.get("host_aliases", ""))
+        if aliases:
+            workload["host_aliases"] = aliases
+    if "hostname" in form and "pods" not in workload:
+        hostname = (form.get("hostname") or "").strip().lower()
+        workload.pop("hostname", None)
+        if hostname:
+            if not HOSTNAME_RE.fullmatch(hostname):
+                raise ValueError(f"hostname 은 소문자·숫자·- 로 63자 이내여야 합니다: {hostname}")
+            workload["hostname"] = hostname
+    if form.get("notebook_pip"):
+        choice = form["notebook_pip"]
+        if choice not in NOTEBOOK_PIP:
+            raise ValueError(f"노트북 pip 위치는 {list(NOTEBOOK_PIP)} 중 하나입니다")
+        # Leaving an absent field absent keeps the Hub config (and the Pod) as it is.
+        if choice != "image" or "notebook_pip" in workload:
+            workload["notebook_pip"] = choice
+    if "repository_shown" in form:
+        repository = document.get("repository", {})
+        if form.get("repository"):
+            document["repository"] = {**repository, "create": True}
+        elif repository:
+            document["repository"] = {**repository, "create": False}
+
+
 def pod_gpu_from_form(form) -> dict | None:
     """GPU of a GKE Pod task from the form: pod_gpu = model ("" = none), pod_gpu_count."""
     model = (form.get("pod_gpu") or "").strip()
@@ -359,6 +452,7 @@ def new_task_document(config: dict, form: dict, requested_by: str, source: dict)
         if gpu:
             workload["gpu"] = gpu
     document["workload"] = workload
+    apply_vm_parity(document, form)
     return document
 
 
@@ -429,6 +523,7 @@ def apply_task_form(current: dict, form: dict, domains: list[str] | None = None)
         workload.pop("packages", None)
         if packages:
             workload["packages"] = packages
+    apply_vm_parity(document, form)
     return document
 
 

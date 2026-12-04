@@ -111,6 +111,74 @@ def check_pod_gpu(workload: dict) -> None:
                              "(the data disk is zonal; choose another GPU or move the disk)")
 
 
+# Environment variables the platform sets itself (Hub config, pip, Git, GKE).
+# A request may not override them: the notebook would lose its project, its
+# packages or its home.
+RESERVED_ENV = {"PATH", "HOME", "USER", "SHELL", "PYTHONPATH", "PYTHONUSERBASE", "PIP_USER", "PIP_TARGET",
+                "PIP_INDEX_URL", "CLOUDSDK_CORE_PROJECT", "GOOGLE_CLOUD_PROJECT"}
+RESERVED_ENV_PREFIXES = ("JUPYTERHUB_", "KUBERNETES_", "SANDBOX_")
+
+
+def check_container_env(container: dict, where: str) -> None:
+    for name in container.get("env", {}):
+        if name in RESERVED_ENV or name.startswith(RESERVED_ENV_PREFIXES):
+            raise ValueError(f"{where}.env.{name}: this name is set by the platform "
+                             f"(reserved: {sorted(RESERVED_ENV)} and {list(RESERVED_ENV_PREFIXES)}*)")
+
+
+# ------------------------------------------------------------------ Git repository (item 15)
+# The repository itself is made after the deploy, by the runner
+# (03.3.gke/repo_provisioner.py). The Provisioner only decides whether the task
+# has one and where its settings live; the Hub config reads them on login.
+def git_provider() -> str:
+    provider = os.environ.get("GIT_PROVIDER", "")
+    if provider not in ("", "github", "ssm"):
+        raise ValueError("GIT_PROVIDER must be empty, github or ssm")
+    return provider
+
+
+def git_wanted(payload: dict) -> bool:
+    return (bool(git_provider()) and compute_of(payload["workload"]) == "gke"
+            and payload.get("repository", {}).get("create", False))
+
+
+def git_repo_name(payload: dict) -> str:
+    name = payload.get("repository", {}).get("name")
+    if name:
+        return name
+    template = os.environ.get("GIT_REPO_TEMPLATE", "sbx-{area}-{task}")
+    return template.format(area=payload["workload"]["area"], task=payload["task"]["name"]).lower()
+
+
+def git_secret_name(task: str) -> str:
+    return os.environ.get("GIT_SECRET_TEMPLATE", "sbx-git-{task}").format(task=task)
+
+
+def git_secret_path(payload: dict) -> str:
+    """Secret Manager secret (GKE project) with the clone settings and the
+    deploy key of the task repository. "" = the task has no repository."""
+    if not git_wanted(payload):
+        return ""
+    return f"projects/{payload['gke']['project_id']}/secrets/{git_secret_name(payload['task']['name'])}"
+
+
+def git_build_env(payload: dict) -> list[str]:
+    """Settings of repo_provisioner.py in the deploy build. No token here: the
+    script reads it from Secret Manager (GIT_TOKEN_SECRET)."""
+    task = payload["task"]["name"]
+    values = {
+        "GIT_PROVIDER": git_provider(), "GIT_OWNER": os.environ.get("GIT_OWNER", ""),
+        "GIT_TEMPLATE_REPO": os.environ.get("GIT_TEMPLATE_REPO", ""),
+        "GIT_TOKEN_SECRET": os.environ.get("GIT_TOKEN_SECRET", "sbx-github-token"),
+        "GIT_REPO_NAME": git_repo_name(payload), "GIT_SECRET_NAME": git_secret_name(task),
+        "GIT_SSH_HOST": os.environ.get("GIT_SSH_HOST", "ssh.github.com"),
+        "GIT_SSH_PORT": os.environ.get("GIT_SSH_PORT", "443"),
+        "GIT_KNOWN_HOSTS": os.environ.get("GIT_KNOWN_HOSTS", ""),
+        "MEMBER_EMAIL_DOMAINS": os.environ.get("MEMBER_EMAIL_DOMAINS", ""),
+    }
+    return [f"{key}={value}" for key, value in values.items()]
+
+
 def hub_auth_mode() -> str:
     """oauth = real login server. dummy = no login check, for tests only."""
     mode = os.environ.get("HUB_AUTH_MODE", "oauth")
@@ -141,6 +209,7 @@ def pods_of(workload: dict) -> list[dict]:
         "name": "", "running": workload["running"], "cpu": workload["cpu"],
         "memory_gib": workload["memory_gib"], "storage": workload["storage"],
         "containers": workload["containers"], "packages": workload.get("packages", {}),
+        "hostname": workload.get("hostname", ""),
     }]
 
 
@@ -212,7 +281,7 @@ def _storage_variables(storage: dict) -> dict:
 
 
 def _container_variables(containers: list[dict]) -> list[dict]:
-    keys = ("name", "image", "hub_port", "host", "base_path", "command", "args", "cpu", "memory_gib")
+    keys = ("name", "image", "hub_port", "host", "base_path", "command", "args", "cpu", "memory_gib", "env")
     return [{key: item[key] for key in keys if key in item} for item in containers]
 
 
@@ -225,7 +294,7 @@ def workload_variables(payload: dict) -> dict:
     # In pods mode the single-Pod inputs are placeholders; the module ignores them.
     single = pods[0] if not multi else {
         "running": workload["running"], "cpu": 1, "memory_gib": 1, "containers": [],
-        "storage": {"size_gb": 10, "zone": pods[0]["storage"]["zone"]}, "packages": {},
+        "storage": {"size_gb": 10, "zone": pods[0]["storage"]["zone"]}, "packages": {}, "hostname": "",
     }
     return {
         "gke_project_id": payload["gke"]["project_id"],
@@ -259,9 +328,14 @@ def workload_variables(payload: dict) -> dict:
                 "containers": _container_variables(pod["containers"]),
                 "pip_packages": pip_requirements(pod["packages"]),
                 "pip_index_url": pip_index_url(pod["packages"]),
+                "hostname": pod.get("hostname", ""),
             }
             for pod in (pods if multi else [])
         ],
+        "hostname": single["hostname"],
+        "host_aliases": workload.get("host_aliases", []),
+        "notebook_pip": workload.get("notebook_pip", "image"),
+        "git_secret": git_secret_path(payload),
         "hub_config_managed": workload.get("hub_config", "MANAGED") == "MANAGED",
         "hub_auth_mode": hub_auth_mode(),
         "hub_oauth_base_url": os.environ.get("HUB_OAUTH_BASE_URL", ""),
@@ -477,7 +551,8 @@ def validate_workload_shape(payload: dict) -> None:
         for field in ("vm", "gpu", "storage"):
             if field not in workload:
                 raise ValueError(f"workload.{field} is required when compute=vm")
-        for field in ("pods", "containers", "packages", "cpu", "memory_gib"):
+        for field in ("pods", "containers", "packages", "cpu", "memory_gib", "hostname", "host_aliases",
+                      "notebook_pip"):
             if field in workload:
                 raise ValueError(f"workload.{field} is not used when compute=vm")
         check_storage(workload["storage"], "workload.storage")
@@ -489,6 +564,9 @@ def validate_workload_shape(payload: dict) -> None:
         return
     if "vm" in workload:
         raise ValueError("workload.vm requires compute=vm")
+    if "pods" in workload and "hostname" in workload:
+        raise ValueError("workload.hostname is for the single Pod; use pods[].hostname")
+    git_provider()
 
     if "pods" in workload:
         for field in ("containers", "cpu", "memory_gib", "storage"):
@@ -526,6 +604,7 @@ def validate_workload_shape(payload: dict) -> None:
             if given and (len(given) != len(containers) or sum(given) != total):
                 raise ValueError(f"{where}: containers[].{field} must be set on every container and add up to {total}")
         for item in containers:
+            check_container_env(item, f"{where}.containers[{item['name']}]")
             if not any(item["image"].startswith(prefix) for prefix in prefixes):
                 raise ValueError(f"image registry is not allowed: {item['image'].split('@')[0]}")
             if not any(item["host"].endswith(suffix) for suffix in host_suffixes):
@@ -884,20 +963,27 @@ def start_build(payload: dict, request_uri: str, bundle_prefix: str):
         # Containers, ports, host and paths are those of the applied document:
         # the step only waits for the backends and records the result.
         env.append("ROUTES_UNCHANGED=true")
+    # Task Git repository (repository.create): after the ALB step, never fails the build.
+    repository = ["python3", "/opt/sandbox/repo_provisioner.py", f"{bundle_prefix}/approved-request.json"]
+    repository_env = git_build_env(payload) if git_wanted(payload) else []
     if os.environ.get("DEPLOY_SINGLE_STEP", "true") == "true":
         # The runner image is cloud-sdk:slim + kubectl + the scripts, so it runs
         # the applies too: one image pull instead of two.
-        steps = [{
-            "id": "deploy", "name": runner_image, "entrypoint": "bash",
-            "args": ["-ceu", "\n".join(commands + ['echo "== terraform done; ALB attachment"', " ".join(reconcile)])],
-            "env": env,
-        }]
+        script = commands + ['echo "== terraform done; ALB attachment"', " ".join(reconcile)]
+        if repository_env:
+            script += ['echo "== task repository"',
+                       " ".join(repository) + ' || echo "[WARN] repository step failed; the deployment is done"']
+        steps = [{"id": "deploy", "name": runner_image, "entrypoint": "bash", "args": ["-ceu", "\n".join(script)],
+                  "env": env + repository_env}]
     else:
         steps = [
             {"id": "terraform", "name": "gcr.io/google.com/cloudsdktool/cloud-sdk:slim", "entrypoint": "bash",
              "args": ["-ceu", "\n".join(commands)]},
             {"id": "alb", "name": runner_image, "entrypoint": reconcile[0], "args": reconcile[1:], "env": env},
         ]
+        if repository_env:
+            steps.append({"id": "repository", "name": runner_image, "entrypoint": repository[0],
+                          "args": repository[1:], "env": env + repository_env, "allow_failure": True})
     build_spec = {
         "steps": steps,
         "options": {"logging": "CLOUD_LOGGING_ONLY", "pool": {"name": worker_pool}},
@@ -1221,8 +1307,18 @@ def _request_status(request_id: str) -> tuple[dict, int, str]:
     result = {"request_id": request_id, "status": "ACCEPTED", **operation_summary(payload)}
     if dispatch.get("status") == "WAITING":
         # Queued: the task has a deployment in progress, or MAX_PARALLEL_DEPLOYMENTS is reached.
-        return {**result, "status": "WAITING", "reason": dispatch.get("reason", ""),
-                "queue_position": queue_position(request_id)}, 200, prefix
+        waiting = {**result, "status": "WAITING", "reason": dispatch.get("reason", ""),
+                   "queue_position": queue_position(request_id)}
+        if dispatch.get("supersedes"):
+            waiting["supersedes"] = dispatch["supersedes"]
+        return waiting, 200, prefix
+    repository = bucket.get_blob(f"{prefix}/repository.json")
+    if repository is not None:
+        result["repository"] = json.loads(repository.download_as_bytes())
+    if dispatch.get("status") == "SUPERSEDED":
+        # Replaced in the queue by a newer document of the task; never started.
+        return {**result, "status": "SUPERSEDED", "superseded_by": dispatch.get("superseded_by", ""),
+                "superseded_at": dispatch.get("superseded_at", "")}, 200, prefix
     if dispatch.get("status") == "FAILED":
         # Taken from the queue but the build could not be started.
         return {**result, "status": "FAILED", "error": {
@@ -1962,14 +2058,59 @@ def queue_position(request_id: str) -> int:
     return next((index + 1 for index, name in enumerate(names) if name.endswith(f"-{request_id}.json")), 0)
 
 
-def enqueue(payload: dict, request_uri: str, bundle_prefix: str, reason: str) -> int:
+def enqueue(payload: dict, request_uri: str, bundle_prefix: str, reason: str, stamp: str = "") -> int:
+    """stamp = the queue place (oldest first). A request that replaces queued
+    ones of its task takes the place of the oldest of them."""
     request_id = payload["request_id"]
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%f")
+    stamp = stamp or datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%f")
     entry = {"request_id": request_id, "task": task_of(payload), "action": payload["action"],
+             "document_version": payload.get("document_version", 0),
              "request_uri": request_uri, "bundle_prefix": bundle_prefix, "reason": reason, "queued_at": now_utc()}
     bundle_bucket().blob(f"queue/{stamp}-{request_id}.json").upload_from_string(
         json.dumps(entry, indent=2).encode(), content_type="application/json", if_generation_match=0)
     return queue_position(request_id)
+
+
+def coalesce_queued(payload: dict) -> tuple[str, list[str]]:
+    """An UPDATE replaces the UPDATEs of its task still waiting in the queue.
+
+    A task document is the whole wanted state, so only the newest one has to run:
+    5 quick changes of one task become 1 deployment instead of 5 in a row. The
+    replaced requests end as SUPERSEDED (never started, nothing changed). Only an
+    older document_version is replaced; CREATE and other actions always run.
+    Returns the queue place of the oldest replaced request and their IDs."""
+    if payload["action"] != "UPDATE" or os.environ.get("COALESCE_QUEUED_UPDATES", "true") != "true":
+        return "", []
+    task, version = task_of(payload), payload.get("document_version", 0)
+    bucket, stamp, replaced = bundle_bucket(), "", []
+    for blob in queue_blobs():
+        try:
+            entry = json.loads(blob.download_as_bytes())
+        except NotFound:
+            continue
+        if entry.get("task") != task or entry.get("action") != "UPDATE":
+            continue
+        _, prefix = parse_gs_uri(entry["bundle_prefix"])
+        queued_version = entry.get("document_version")
+        if queued_version is None:
+            queued_version = json.loads(bucket.blob(f"{prefix}/approved-request.json").download_as_bytes()).get(
+                "document_version", 0)
+        if queued_version >= version:
+            continue
+        try:
+            # Whoever deletes the entry owns the request (drain_queue starts it, this replaces it).
+            blob.delete(if_generation_match=blob.generation)
+        except (NotFound, PreconditionFailed):
+            continue
+        bucket.blob(f"{prefix}/dispatch.json").upload_from_string(json.dumps({
+            "request_id": entry["request_id"], "status": "SUPERSEDED", "superseded_by": payload["request_id"],
+            "superseded_at": now_utc(),
+        }).encode(), content_type="application/json")
+        stamp = stamp or blob.name[len("queue/"):].split("-", 1)[0]
+        replaced.append(entry["request_id"])
+    if replaced:
+        app.logger.info("request %s replaces queued %s of task %s", payload["request_id"], replaced, task)
+    return stamp, replaced
 
 
 def dispatch_deploy(payload: dict, request_uri: str, bundle_prefix: str) -> dict:
@@ -1984,6 +2125,8 @@ def dispatch_deploy(payload: dict, request_uri: str, bundle_prefix: str) -> dict
         if previous.get("status") == "WAITING":
             return {"status": "WAITING", "reason": previous.get("reason", ""), "duplicate": True,
                     "queue_position": queue_position(request_id)}
+        if previous.get("status") == "SUPERSEDED":
+            return {"status": "SUPERSEDED", "superseded_by": previous.get("superseded_by", ""), "duplicate": True}
         raise ValueError("this approved request is already being dispatched")
 
     # Requests queued earlier go first.
@@ -1991,13 +2134,18 @@ def dispatch_deploy(payload: dict, request_uri: str, bundle_prefix: str) -> dict
         drain_queue()
     code, reason = ("QUEUE", "earlier requests are waiting") if queue_blobs() else start_blocker(task, request_id)
     if code:
-        waiting = json.dumps({"request_id": request_id, "status": "WAITING", "reason": reason}).encode()
+        waiting = {"request_id": request_id, "status": "WAITING", "reason": reason}
         try:
-            lock.upload_from_string(waiting, content_type="application/json", if_generation_match=0)
+            lock.upload_from_string(json.dumps(waiting).encode(), content_type="application/json", if_generation_match=0)
         except PreconditionFailed:
             return dispatch_deploy(payload, request_uri, bundle_prefix)
-        position = enqueue(payload, request_uri, bundle_prefix, reason)
-        return {"status": "WAITING", "reason": reason, "duplicate": False, "queue_position": position}
+        stamp, replaced = coalesce_queued(payload)
+        if replaced:
+            lock.upload_from_string(json.dumps({**waiting, "supersedes": replaced}).encode(),
+                                    content_type="application/json")
+        position = enqueue(payload, request_uri, bundle_prefix, reason, stamp=stamp)
+        result = {"status": "WAITING", "reason": reason, "duplicate": False, "queue_position": position}
+        return {**result, "supersedes": replaced} if replaced else result
     try:
         operation, duplicate = start_build_once(payload, request_uri, bundle_prefix)
     except Exception:
@@ -2689,7 +2837,21 @@ def get_task(task: str):
     document = load_applied_request(task)
     if document is None:
         return jsonify(error="no applied state for this task", task=task), 404
-    return jsonify(task=task, document=document, summary=task_summary(document)), 200
+    body = {"task": task, "document": document, "summary": task_summary(document)}
+    repository = task_repository(task)
+    if repository:
+        body["repository"] = repository
+    return jsonify(body), 200
+
+
+def task_repository(task: str) -> dict | None:
+    """tasks/<task>/repository.json (repo_provisioner.py): web address and state."""
+    try:
+        blob = storage.Client().bucket(os.environ["BUNDLE_BUCKET"]).get_blob(f"tasks/{task}/repository.json")
+        return json.loads(blob.download_as_bytes()) if blob is not None else None
+    except Exception:
+        app.logger.warning("repository record of %s is unreadable", task, exc_info=True)
+        return None
 
 
 @app.get("/tasks/<task>/resources")

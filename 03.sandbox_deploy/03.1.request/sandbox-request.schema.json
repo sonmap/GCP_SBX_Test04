@@ -454,6 +454,23 @@
         },
         "schedule": {
           "$ref": "#/$defs/schedule"
+        },
+        "hostname": {
+          "type": "string",
+          "pattern": "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$",
+          "description": "Pod 의 hostname (VM 의 docker run --hostname 대응). 생략하면 Kubernetes 가 정한 이름. containers 형식(Pod 1개)에 적용. pods 형식은 pods[].hostname."
+        },
+        "host_aliases": {
+          "$ref": "#/$defs/host_aliases"
+        },
+        "notebook_pip": {
+          "enum": [
+            "user",
+            "task",
+            "image"
+          ],
+          "default": "image",
+          "description": "노트북에서 pip install 한 패키지 위치 (hub_config=MANAGED). user=과제원별 홈(~/.local, 데이터 디스크) · task=과제 공용 폴더(데이터 디스크 .sandbox/notebook-packages, VM 의 공용 site-packages 대응) · image=이미지 안(재시작하면 사라짐). 생략하면 image (기존 과제의 Hub 설정이 그대로라 Pod 가 재시작되지 않음). 포털 신규 과제는 user."
         }
       },
       "description": "구성 방식은 셋 중 하나: (1) containers+cpu+memory_gib+storage = Pod 1개, (2) pods = Pod 여러 개, (3) compute=vm+vm+gpu+storage = GPU VM."
@@ -524,6 +541,23 @@
       "properties": {
         "full_apply": {
           "type": "boolean"
+        }
+      }
+    },
+    "repository": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "과제 Git 저장소 (플랫폼에 GIT_PROVIDER 가 설정된 경우). create=true 면 과제 적용 뒤 만들고, 이미 있으면 그대로 둠. 과제원이 노트북에 로그인하면 홈 아래에 받아짐(clone). 생략하면 만들지 않음 (포털 신규 과제는 기본 선택).",
+      "properties": {
+        "create": {
+          "type": "boolean",
+          "default": false,
+          "description": "true = 저장소를 만들고 노트북에 연결. false = 연결만 끊음 (이미 만든 저장소는 지우지 않음)."
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._-]{1,99}$",
+          "description": "저장소 이름. 생략하면 GIT_REPO_TEMPLATE (기본 sbx-{area}-{task}). 만든 뒤에는 바꿀 수 없음."
         }
       }
     }
@@ -614,6 +648,18 @@
           "minimum": 1,
           "maximum": 512,
           "description": "컨테이너별 메모리(GiB). 규칙은 cpu 와 같다."
+        },
+        "env": {
+          "type": "object",
+          "maxProperties": 50,
+          "propertyNames": {
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "maxLength": 4096
+          },
+          "description": "컨테이너 환경 변수 (VM 의 docker run -e 대응). hub_config=MANAGED 면 노트북에도 전달됨. 플랫폼이 쓰는 이름(PATH · HOME · PYTHONPATH · PIP_* · JUPYTERHUB_* · SANDBOX_* 등)은 쓸 수 없음."
         }
       }
     },
@@ -743,6 +789,11 @@
         },
         "packages": {
           "$ref": "#/$defs/packages"
+        },
+        "hostname": {
+          "type": "string",
+          "pattern": "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$",
+          "description": "Pod 의 hostname (VM 의 docker run --hostname 대응). 생략하면 Kubernetes 가 정한 이름."
         }
       }
     },
@@ -769,6 +820,34 @@
           "minimum": 20,
           "maximum": 2000,
           "default": 100
+        }
+      }
+    },
+    "host_aliases": {
+      "type": "array",
+      "maxItems": 20,
+      "description": "Pod 의 /etc/hosts 에 넣을 항목 (VM 의 docker run --add-host 대응). 과제의 모든 Pod 에 들어감.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "ip",
+          "hostnames"
+        ],
+        "properties": {
+          "ip": {
+            "type": "string",
+            "pattern": "^((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\\.){3}(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])$"
+          },
+          "hostnames": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 10,
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$"
+            }
+          }
         }
       }
     }

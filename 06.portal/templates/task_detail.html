@@ -34,6 +34,11 @@
   </div>
   <p>{% for url in summary.urls %}<a href="{{ url }}" target="_blank" rel="noopener">{{ url }}</a><br>{% endfor %}
      {% if summary.vm %}GPU VM: {{ summary.vm.name }} ({{ summary.vm.zone }}){% endif %}</p>
+  {% if repository %}<p><b>Git 저장소</b>
+     {% if repository.status == 'READY' %}<a href="{{ repository.web_url }}" target="_blank" rel="noopener">{{ repository.repository }}</a>
+       <span class="muted">· 과제원 로그인 시 홈 아래 {{ repository.repository.split('/')[-1] }} 폴더로 받아짐</span>
+     {% else %}<span class="tag bad">{{ repository.status }}</span> {{ repository.repository }} · {{ repository.get('message', '') }}{% endif %}</p>
+  {% elif document.get('repository', {}).get('create') %}<p class="muted">Git 저장소: 다음 배포가 끝나면 만들어집니다.</p>{% endif %}
   <div class="row">
     <form method="post" action="{{ url_for('task_running', task=task) }}">
       <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="running" value="{{ 'false' if workload.running else 'true' }}">
@@ -89,6 +94,12 @@
   {% set current_gpu = workload.get('gpu') %}{% set disk_zone = workload.storage.zone %}{% include "_gpu_choice.html" %}
   {% else %}
   <p class="muted">이 과제는 Pod 여러 개 또는 GPU VM 구성입니다. 규격·Pod 변경은 아래 'JSON 직접 수정' 을 사용하세요.</p>
+  {% endif %}
+  {% if workload.get('compute', 'gke') == 'gke' %}
+  {% set env_value = env_text %}{% set hosts_value = hosts_text %}{% set hostname_value = workload.get('hostname', '') %}
+  {% set notebook_pip_value = workload.get('notebook_pip', 'image') %}
+  {% set repository_value = document.get('repository', {}).get('create') %}{% set form_env = false %}
+  {% include "_vm_parity.html" %}
   {% endif %}
   {% if document.identity.manage_group %}
   <label>과제원 이메일</label><textarea name="members">{{ document.identity.get('members', [])|join('\n') }}</textarea>

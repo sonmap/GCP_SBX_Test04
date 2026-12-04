@@ -1,0 +1,21 @@
+{# VM 이전 호환 · 노트북 pip · Git 저장소. workload / document 가 있으면 현재 값으로 채움 (변경 화면). #}
+{% set w = workload if workload is defined and workload else {} %}
+{% set editing = w != {} %}
+<details {{ 'open' if (editing and (w.get('host_aliases') or w.get('hostname') or env_value)) or form_env }}>
+  <summary>VM 이전 호환 · 노트북 환경 (고급)</summary>
+  <p class="muted">VM 의 <code>docker run -e · --add-host · --hostname</code> 에 해당합니다. 바꾸면 Pod 가 다시 시작됩니다.</p>
+  <label>환경 변수 <span class="muted">(한 줄에 '이름=값' · 모든 컨테이너와 노트북에 전달 · 예: DLK_SBX_PORT=8081)</span></label>
+  <textarea name="env" placeholder="DLK_SBX_IP=10.10.1.5&#10;DLK_SBX_PORT=8081">{{ env_value }}</textarea>
+  <label>호스트 추가 <span class="muted">(/etc/hosts · 한 줄에 'IP 호스트이름…')</span></label>
+  <textarea name="host_aliases" placeholder="172.31.94.24 ldap.example.com">{{ hosts_value }}</textarea>
+  <div class="grid">
+    {% if not editing or 'pods' not in w %}
+    <div><label>hostname <span class="muted">(비우면 자동)</span></label><input type="text" name="hostname" value="{{ hostname_value }}" placeholder="sbx-task01"></div>
+    {% endif %}
+    <div><label>노트북 pip install 위치</label><select name="notebook_pip">
+      {% for key, label in notebook_pip_choices.items() %}<option value="{{ key }}" {{ 'selected' if key == notebook_pip_value }}>{{ label }}</option>{% endfor %}
+    </select></div>
+  </div>
+  <input type="hidden" name="repository_shown" value="1">
+  <label class="inline"><input type="checkbox" name="repository" {{ 'checked' if repository_value }}> 과제 Git 저장소 만들기 <span class="muted">(플랫폼에 Git 이 설정된 경우 · 과제원 로그인 시 홈 아래에 받아짐)</span></label>
+</details>

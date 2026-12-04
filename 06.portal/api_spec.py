@@ -499,7 +499,7 @@ DB_TABLES = [
                  ("action", "TEXT", "", "CREATE · UPDATE · SCALE · BUILD_IMAGE"),
                  ("task", "TEXT", "→ tasks.task", "대상 과제. BUILD_IMAGE 는 이미지 이름, SCALE 은 빈 값"),
                  ("requested_by", "TEXT", "→ users.email", "요청한 계정. 예약 실행기는 scheduler@portal.local"),
-                 ("status", "TEXT", "", "ACCEPTED · QUEUED · RUNNING · SUCCEEDED · FAILED · PARTIAL, 그리고 포탈 전용 REJECTED (② 가 400 등으로 거절)"),
+                 ("status", "TEXT", "", "ACCEPTED · WAITING · QUEUED · RUNNING · SUCCEEDED · FAILED · PARTIAL · SUPERSEDED (대기 중 새 변경으로 합쳐짐), 그리고 포탈 전용 REJECTED (② 가 400 등으로 거절)"),
                  ("note", "TEXT", "", "화면 표시용 메모 (예: 자원 변경, 예약 종료)"),
                  ("payload", "TEXT (JSON)", "", "업로드한 요청 JSON 원본"),
                  ("result", "TEXT (JSON)", "", "② 응답 또는 마지막 GET /requests/{id} 응답"),

@@ -119,6 +119,11 @@ resource "kubernetes_config_map" "hub" {
       data_mount_path    = var.data_mount_path
       pip_target         = local.has_pip ? var.pip_target : ""
       pip_index_url      = var.pip_index_url
+      # Names only: the values are in the container environment.
+      user_env     = jsonencode(sort(keys(each.value.env)))
+      gpu_enabled  = var.gpu != null
+      notebook_pip = var.notebook_pip
+      git_secret   = var.git_secret
     })
   }
 }
@@ -180,6 +185,15 @@ resource "kubernetes_deployment" "jupyter" {
         node_selector                    = merge({ "topology.kubernetes.io/zone" = var.zone }, var.accelerator_selector)
         termination_grace_period_seconds = 60
         enable_service_links             = false
+        hostname                         = var.hostname == "" ? null : var.hostname
+
+        dynamic "host_aliases" {
+          for_each = var.host_aliases
+          content {
+            ip        = host_aliases.value.ip
+            hostnames = host_aliases.value.hostnames
+          }
+        }
 
         dynamic "init_container" {
           for_each = local.has_pip ? [1] : []
@@ -233,6 +247,13 @@ resource "kubernetes_deployment" "jupyter" {
             env {
               name  = "GOOGLE_CLOUD_PROJECT"
               value = var.task_project_id
+            }
+            dynamic "env" {
+              for_each = container.value.env
+              content {
+                name  = env.key
+                value = env.value
+              }
             }
 
             resources {

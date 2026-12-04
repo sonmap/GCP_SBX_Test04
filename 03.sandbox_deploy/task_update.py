@@ -15,6 +15,11 @@ same way the portal does. Keys:
     stop=HH:MM start=HH:MM    schedule ("stop=" removes the value)
     exempt_until=YYYY-MM-DD   no automatic stop until this day ("exempt_until=" removes it)
     gpu=<model>[:<count>]     attach or change the Pod GPU, e.g. gpu=nvidia-l4:1 ("gpu=" removes it)
+    env.<NAME>=<value>        environment variable of every container ("env.<NAME>=" removes it)
+    host.<IP>=<name>[,<name>] /etc/hosts entry of every Pod ("host.<IP>=" removes it)
+    hostname=<name>           hostname of the Pod (Pod 1개 과제 · "hostname=" removes it)
+    notebook_pip=user|task|image  where pip install in a notebook goes
+    repository=true|false     task Git repository
 """
 import copy
 import json
@@ -70,6 +75,34 @@ def apply_changes(document: dict, changes: dict[str, str]) -> dict:
             if value:
                 model, _, count = value.partition(":")
                 workload["gpu"] = {"type": model, "count": int(count or 1)}
+        elif key.startswith(("env.", "host.")) or key in ("hostname", "notebook_pip"):
+            if workload.get("compute", "gke") != "gke":
+                raise ValueError(f"{key} 는 GKE Pod 과제에서만 바꿀 수 있습니다")
+            name = key.split(".", 1)[1] if "." in key else ""
+            if key.startswith("env."):
+                containers = [item for pod in workload.get("pods", []) for item in pod["containers"]]
+                for container in containers + workload.get("containers", []):
+                    env = container.setdefault("env", {})
+                    env.pop(name, None)
+                    if value:
+                        env[name] = value
+                    if not env:
+                        del container["env"]
+            elif key.startswith("host."):
+                aliases = [item for item in workload.get("host_aliases", []) if item["ip"] != name]
+                if value:
+                    aliases.append({"ip": name, "hostnames": [item.strip() for item in value.split(",") if item.strip()]})
+                workload.pop("host_aliases", None)
+                if aliases:
+                    workload["host_aliases"] = aliases
+            elif key == "hostname" and "pods" in workload:
+                raise ValueError("Pod 여러 개 과제는 포탈의 JSON 직접 수정에서 pods[].hostname 을 바꾸세요")
+            else:
+                workload.pop(key, None)
+                if value:
+                    workload[key] = value
+        elif key == "repository":
+            document["repository"] = {**document.get("repository", {}), "create": boolean(value)}
         elif key in ("cpu", "memory_gib", "image", "pip", "upgrade_pip"):
             if not single_pod:
                 raise ValueError(f"{key} 는 Pod 1개 과제에서만 이 스크립트로 바꿀 수 있습니다 (그 외는 포탈의 JSON 직접 수정)")

@@ -12,6 +12,10 @@
   {% if row.status == 'WAITING' %}<p>대기 중 · 순서 {{ r.get('queue_position', '-') }} · {{ r.get('reason', '') }}
      <span class="muted">(한 과제는 한 번에 하나만, 전체 동시 배포는 상한까지만 실행)</span></p>
   {% endif %}
+  {% if r.get('supersedes') %}<p>대기 중이던 변경 {% for item in r.supersedes %}<a href="{{ url_for('request_detail', request_id=item) }}">{{ item }}</a> {% endfor %}을(를) 이 요청 하나로 합쳤습니다.</p>{% endif %}
+  {% if row.status == 'SUPERSEDED' %}<p>이 변경은 배포 전에 더 새 변경
+     {% if r.get('superseded_by') %}<a href="{{ url_for('request_detail', request_id=r.superseded_by) }}">{{ r.superseded_by }}</a>{% endif %}
+     으로 합쳐졌습니다. <span class="muted">(과제 문서는 전체 상태라 최신 문서만 적용합니다 · 이 요청으로 바뀐 것은 없습니다)</span></p>{% endif %}
   {% if row.status not in final_statuses %}{% set refresh_seconds = 15 %}{% set refresh_label = '진행 중 (' ~ row.status ~ ')' %}{% include "_auto_refresh.html" %}
   {% elif just_finished %}<div class="flash {{ 'ok' if row.status == 'SUCCEEDED' else 'error' }}">요청이 끝났습니다: {{ row.status }}{% if row.status == 'SUCCEEDED' and r.get('urls') %} · 아래 접속 주소로 들어갈 수 있습니다{% endif %}</div>
   <script>document.title = '{{ '✔' if row.status == 'SUCCEEDED' else '✖' }} {{ row.status }} · ' + document.title;</script>{% endif %}

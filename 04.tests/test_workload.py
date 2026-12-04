@@ -1,6 +1,11 @@
 import importlib.util
+import io
 import os
 import re
+import shutil
+import subprocess
+import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -97,19 +102,52 @@ class InfrastructureManagerFitTests(unittest.TestCase):
         self.assertNotRegex(template, r'client_secret\s*=\s*["\']')
 
 
+def render_template(text, values):
+    """Enough of Terraform's templatefile for the Hub config: %{ if }, %{ else },
+    %{ endif } on lines of their own (with ~), ${name} and $${ escapes."""
+    def holds(expression):
+        match = re.fullmatch(r'(\w+) (==|!=) "(.*)"', expression)
+        if match:
+            equal = str(values[match.group(1)]) == match.group(3)
+            return equal if match.group(2) == '==' else not equal
+        return bool(values[expression])
+
+    lines, stack = [], []
+    for line in text.splitlines(keepends=True):
+        directive = re.fullmatch(r'%\{ (if (.+?)|else|endif) ~\}\n?', line)
+        if directive:
+            if directive.group(2) is not None:
+                stack.append(holds(directive.group(2)))
+            elif directive.group(1) == 'else':
+                stack[-1] = not stack[-1]
+            else:
+                stack.pop()
+            continue
+        if all(stack):
+            lines.append(line)
+    assert not stack
+    rendered = re.sub(r'(?<!\$)\$\{(\w+)\}', lambda m: str(values[m.group(1)]), ''.join(lines))
+    return rendered.replace('$${', '${')
+
+
+HUB_VALUES = {
+    'hub_port': 8081, 'hub_internal_port': 8881, 'proxy_api_port': 8001, 'base_url': '/general/sbx03/',
+    'public_url': 'https://sbx.sonmap.net/general/sbx03/', 'auth_mode': 'dummy', 'oauth_base_url': '',
+    'portal_members_api': '', 'admin_users': '[]', 'task_project_id': 'gcp-sbx-edp-sbx03',
+    'data_mount_path': '/home/jupyter', 'pip_target': '', 'pip_index_url': '',
+    'user_env': '[]', 'gpu_enabled': False, 'notebook_pip': 'image', 'git_secret': '',
+}
+
+
 class LoginSwitchTests(unittest.TestCase):
     template = (MODULE / 'templates/jupyterhub_config.py.tftpl').read_text()
 
-    def render(self, mode, packages=False):
-        def pick(match):
-            return match.group(1) if mode == 'oauth' else (match.group(2) or '')
-        text = re.sub(r'%\{ if auth_mode == "oauth" ~\}\n(.*?)(?:%\{ else ~\}\n(.*?))?%\{ endif ~\}\n', pick, self.template, flags=re.S)
-        # Package settings: the inner block (index URL) first, then the outer one.
-        for name in ('pip_index_url', 'pip_target'):
-            text = re.sub(r'%\{ if ' + name + r' != "" ~\}\n(.*?)%\{ endif ~\}\n',
-                          lambda match: match.group(1) if packages else '', text, flags=re.S)
+    def render(self, mode, packages=False, **values):
+        settings = dict(HUB_VALUES, auth_mode=mode, **values)
+        if packages:
+            settings.update(pip_target='x', pip_index_url='x')
+        text = render_template(self.template, settings)
         self.assertNotIn('%{', text)
-        text = re.sub(r'\$\{(\w+)\}', lambda m: '[]' if m.group(1) == 'admin_users' else '8081' if 'port' in m.group(1) else 'x', text)
         compile(text, 'jupyterhub_config.py', 'exec')
         return text
 
@@ -126,8 +164,141 @@ class LoginSwitchTests(unittest.TestCase):
         self.assertIn('c.Spawner.environment.update({"PYTHONPATH": "x"})', text)
         self.assertIn('PIP_INDEX_URL', text)
 
+    def test_new_settings_leave_the_config_of_existing_tasks_alone(self):
+        # Env, GPU path, notebook pip and Git are all off by default: the config
+        # (and so the Pod) of a task that uses none of them does not change.
+        for mode in ('dummy', 'oauth'):
+            text = self.render(mode, packages=True)
+            for absent in ('NOTEBOOK_PIP', 'PIP_USER', 'GIT_SECRET', '_task_repository', '/usr/local/nvidia',
+                           'LD_LIBRARY_PATH', 'import base64', 'import sys'):
+                self.assertNotIn(absent, text)
+
     def test_oauth_mode_reads_the_mounted_secret(self):
         self.assertIn('_secret("client_secret")', self.render('oauth'))
+
+
+class FakeSection:
+    def __init__(self):
+        self.environment = {}
+
+
+class FakeConfig:
+    def __getattr__(self, name):
+        section = FakeSection()
+        setattr(self, name, section)
+        return section
+
+
+class FakeSpawner:
+    def __init__(self, name='kim'):
+        self.user = type('User', (), {'name': name})()
+        self.environment = {}
+        self.log = mock.Mock()
+
+
+class HubSettingsTests(unittest.TestCase):
+    """Runs the rendered Hub config (dummy login) with a stand-in config object."""
+    template = (MODULE / 'templates/jupyterhub_config.py.tftpl').read_text()
+
+    def load(self, environ=None, **values):
+        text = render_template(self.template, dict(HUB_VALUES, **values))
+        namespace = {'get_config': FakeConfig, '__name__': 'jupyterhub_config'}
+        with mock.patch.dict(os.environ, environ or {}):
+            exec(compile(text, 'jupyterhub_config.py', 'exec'), namespace)
+        return namespace
+
+    def test_container_env_reaches_the_notebooks(self):
+        environ = {'DLK_SBX_IP': '10.0.0.5', 'DLK_SSO_IP': 'sso.sonmap.net'}
+        config = self.load(environ, user_env='["DLK_SBX_IP", "DLK_SSO_IP", "NOT_SET"]')['c']
+        self.assertEqual(config.Spawner.environment, environ)
+
+    def test_gpu_pod_finds_the_driver(self):
+        environ = {'PATH': '/opt/conda/bin:/usr/bin', 'LD_LIBRARY_PATH': '/opt/lib:/usr/local/nvidia/lib64'}
+        config = self.load(environ, gpu_enabled=True)['c']
+        self.assertEqual(config.Spawner.environment['LD_LIBRARY_PATH'],
+                         '/usr/local/nvidia/lib64:/usr/local/nvidia/lib:/opt/lib')
+        self.assertEqual(config.Spawner.environment['PATH'], '/usr/local/nvidia/bin:/opt/conda/bin:/usr/bin')
+
+    def test_notebook_pip_goes_to_the_home_on_the_data_disk(self):
+        namespace = self.load({'PATH': '/opt/conda/bin:/usr/bin'}, notebook_pip='user', gpu_enabled=True)
+        spawner = FakeSpawner()
+        namespace['_notebook_packages'](spawner, '/home/jupyter/kim')
+        self.assertEqual(spawner.environment, {
+            'PIP_USER': '1', 'PYTHONUSERBASE': '/home/jupyter/kim/.local',
+            'PATH': '/home/jupyter/kim/.local/bin:/usr/local/nvidia/bin:/opt/conda/bin:/usr/bin'})
+
+    def test_notebook_pip_task_folder_is_shared(self):
+        namespace = self.load({'PATH': '/usr/bin'}, notebook_pip='task')
+        spawner = FakeSpawner()
+        with mock.patch('os.path.isdir', return_value=False), mock.patch('subprocess.check_call') as call:
+            namespace['_notebook_packages'](spawner, '/home/jupyter/kim')
+        folder = '/home/jupyter/.sandbox/notebook-packages'
+        call.assert_called_once_with(['sudo', 'install', '-d', '-m', '2777', '-g', 'jupyterhub', folder])
+        self.assertEqual(spawner.environment['PYTHONUSERBASE'], folder)
+
+    def test_create_user_calls_the_new_steps_only_when_enabled(self):
+        text = render_template(self.template, dict(HUB_VALUES))
+        body = text[text.index('def create_user'):text.index('c = get_config()')]
+        self.assertNotIn('_notebook_packages', body)
+        self.assertNotIn('_task_repository', body)
+        text = render_template(self.template, dict(HUB_VALUES, notebook_pip='user',
+                                                   git_secret='projects/p/secrets/sbx-git-sbx03'))
+        body = text[text.index('def create_user'):text.index('c = get_config()')]
+        self.assertIn('    _notebook_packages(spawner, home)\n', body)
+        self.assertIn('    _task_repository(spawner, username)\n', body)
+
+    def test_repository_settings_are_read_with_the_pod_identity_and_handed_to_the_member(self):
+        namespace = self.load(git_secret='projects/gcp-sbx-gke01/secrets/sbx-git-sbx03')
+        settings = {'clone_url': 'ssh://git@ssh.github.com:443/sonmap/sbx-general-sbx03.git', 'ssh_host': 'ssh.github.com',
+                    'ssh_port': 443, 'directory': 'sbx-general-sbx03', 'private_key': 'KEY', 'email_domain': 'sonmap.net'}
+        encoded = __import__('base64').b64encode(__import__('json').dumps(settings).encode()).decode()
+        responses = [io.BytesIO(b'{"access_token": "t"}'), io.BytesIO(('{"payload": {"data": "%s"}}' % encoded).encode())]
+        spawner = FakeSpawner()
+        with mock.patch('urllib.request.urlopen', side_effect=lambda *a, **k: responses.pop(0)) as urlopen, \
+                mock.patch('subprocess.run') as run:
+            namespace['_task_repository'](spawner, 'kim')
+        secret_url = urlopen.call_args_list[1].args[0].full_url
+        self.assertEqual(secret_url, 'https://secretmanager.googleapis.com/v1/projects/gcp-sbx-gke01/secrets/sbx-git-sbx03/versions/latest:access')
+        command = run.call_args.args[0]
+        self.assertEqual(command[:5], ['sudo', '-u', 'kim', '-H', sys.executable])
+        handed = __import__('json').loads(run.call_args.kwargs['input'])
+        self.assertEqual((handed['user.name'], handed['user.email']), ('kim', 'kim@sonmap.net'))
+        spawner.log.warning.assert_not_called()
+
+    def test_a_repository_problem_never_blocks_the_login(self):
+        namespace = self.load(git_secret='projects/p/secrets/s')
+        spawner = FakeSpawner()
+        with mock.patch('urllib.request.urlopen', side_effect=OSError('no route')):
+            namespace['_task_repository'](spawner, 'kim')
+        spawner.log.warning.assert_called_once()
+
+    @unittest.skipUnless(shutil.which('git'), 'git is not installed')
+    def test_repository_script_clones_and_configures_git(self):
+        namespace = self.load(git_secret='projects/p/secrets/s')
+        with tempfile.TemporaryDirectory() as temp:
+            origin, home = Path(temp, 'origin.git'), Path(temp, 'home')
+            home.mkdir()
+            subprocess.run(['git', 'init', '--quiet', '--bare', str(origin)], check=True)
+            settings = {'clone_url': str(origin), 'ssh_host': 'ssh.github.com', 'ssh_port': 443,
+                        'directory': 'sbx-general-sbx03', 'private_key': 'KEY', 'known_hosts': '',
+                        'user.name': 'kim', 'user.email': 'kim@sonmap.net'}
+            environ = {key: value for key, value in os.environ.items() if not key.startswith('GIT_')}
+            environ.update(HOME=str(home))
+            for _ in range(2):  # a second login changes nothing
+                subprocess.run([sys.executable, '-c', namespace['_REPOSITORY_SCRIPT']], input=__import__('json').dumps(settings).encode(),
+                               env=environ, check=True, capture_output=True)
+            repo = home / 'sbx-general-sbx03'
+            self.assertTrue((repo / '.git').is_dir())
+            self.assertEqual(oct((home / '.ssh/sandbox_git').stat().st_mode & 0o777), '0o600')
+            config = (home / '.ssh/sandbox_git_config').read_text()
+            self.assertIn('Port 443', config)
+            self.assertIn('StrictHostKeyChecking accept-new', config)
+            ssh_command = subprocess.run(['git', '-C', str(repo), 'config', 'core.sshCommand'], env=environ,
+                                         capture_output=True, text=True).stdout.strip()
+            self.assertEqual(ssh_command, f'ssh -F {home}/.ssh/sandbox_git_config')
+            email = subprocess.run(['git', 'config', '--global', 'user.email'], env=environ,
+                                   capture_output=True, text=True).stdout.strip()
+            self.assertEqual(email, 'kim@sonmap.net')
 
 
 if __name__ == '__main__':

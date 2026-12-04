@@ -36,6 +36,7 @@ def create_app(config: dict | None = None, database: Database | None = None, pro
     app = Flask(__name__)
     # {{ items|selectattr('zones', 'contains', zone) }}: GPUs offered in a disk zone.
     app.jinja_env.tests["contains"] = lambda value, item: item in (value or ())
+    app.jinja_env.globals["notebook_pip_choices"] = documents.NOTEBOOK_PIP
     app.secret_key = os.environ.get("PORTAL_SECRET_KEY") or secrets.token_hex(32)
     config = config or load_config()
     db = database or Database()
@@ -411,7 +412,8 @@ def create_app(config: dict | None = None, database: Database | None = None, pro
             application=application, info=(application or {}).get("info", {}),
             document_json=json.dumps(document, ensure_ascii=False, indent=2), resources=resources,
             history=db.requests(20, task), images=images_or_empty() if simple else [], token=token,
-            gpu_catalog=gpus_or_empty())
+            gpu_catalog=gpus_or_empty(), env_text=documents.env_text(workload), repository=current.get("repository"),
+            hosts_text=documents.host_aliases_text(workload))
 
     @app.post("/tasks/<task>")
     @login_required
