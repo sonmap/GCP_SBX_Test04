@@ -2088,8 +2088,11 @@ def coalesce_queued(payload: dict) -> tuple[str, list[str]]:
 
     A task document is the whole wanted state, so only the newest one has to run:
     5 quick changes of one task become 1 deployment instead of 5 in a row. The
-    replaced requests end as SUPERSEDED (never started, nothing changed). Only an
-    older document_version is replaced; CREATE and other actions always run.
+    replaced requests end as SUPERSEDED (never started, nothing changed). The
+    portal builds every change from the applied document, so two quick changes
+    usually carry the same document_version: the later one replaces the earlier.
+    A queued document with a higher version (the new one is stale) is kept, and
+    CREATE and other actions always run.
     Returns the queue place of the oldest replaced request and their IDs."""
     if payload["action"] != "UPDATE" or os.environ.get("COALESCE_QUEUED_UPDATES", "true") != "true":
         return "", []
@@ -2107,7 +2110,7 @@ def coalesce_queued(payload: dict) -> tuple[str, list[str]]:
         if queued_version is None:
             queued_version = json.loads(bucket.blob(f"{prefix}/approved-request.json").download_as_bytes()).get(
                 "document_version", 0)
-        if queued_version >= version:
+        if queued_version > version:
             continue
         try:
             # Whoever deletes the entry owns the request (drain_queue starts it, this replaces it).

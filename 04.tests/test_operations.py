@@ -236,16 +236,20 @@ class QueueTests(GcsTestCase):
                 started = p.drain_queue()
             self.assertEqual([item['request_id'] for item in started], ['REQ-T01-000004'])
 
-    def test_only_older_updates_are_replaced(self):
+    def test_same_version_is_replaced_stale_and_other_actions_are_not(self):
+        # Portal changes start from the applied document: two quick ones are both v2.
         with mock.patch.dict(os.environ, {'MAX_PARALLEL_DEPLOYMENTS': '0'}):
             self.dispatch('task01', 'REQ-T01-000001')
             with mock.patch.object(p, 'find_build', return_value=Build('b-REQ-T01-000001', 'WORKING')):
-                self.dispatch('task01', 'REQ-T01-000002', action='UPDATE', document_version=5)
-                late = self.dispatch('task01', 'REQ-T01-000003', action='UPDATE', document_version=4)
-                archive = self.dispatch('task01', 'REQ-T01-000004', action='ARCHIVE', document_version=9)
-            self.assertNotIn('supersedes', late)
+                self.dispatch('task01', 'REQ-T01-000002', action='UPDATE', document_version=2)
+                same = self.dispatch('task01', 'REQ-T01-000003', action='UPDATE', document_version=2)
+                stale = self.dispatch('task01', 'REQ-T01-000004', action='UPDATE', document_version=1)
+                archive = self.dispatch('task01', 'REQ-T01-000005', action='ARCHIVE', document_version=9)
+            self.assertEqual(same['supersedes'], ['REQ-T01-000002'])
+            self.assertNotIn('supersedes', stale)
             self.assertNotIn('supersedes', archive)
-            self.assertEqual(len(p.queue_blobs()), 3)
+            self.assertEqual([blob.name.split('-', 1)[1] for blob in p.queue_blobs()],
+                             ['REQ-T01-000003.json', 'REQ-T01-000004.json', 'REQ-T01-000005.json'])
 
     def test_coalescing_can_be_switched_off(self):
         with mock.patch.dict(os.environ, {'MAX_PARALLEL_DEPLOYMENTS': '0', 'COALESCE_QUEUED_UPDATES': 'false'}):

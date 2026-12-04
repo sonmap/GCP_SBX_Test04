@@ -323,13 +323,15 @@ def apply_vm_parity(document: dict, form) -> None:
     if workload.get("compute", "gke") != "gke":
         return
     containers = [item for pod in workload.get("pods", []) for item in pod["containers"]] + workload.get("containers", [])
-    if "env" in form:
+    # The box shows the first container's values. Unchanged text leaves every
+    # container as it is (containers may differ after a JSON edit).
+    if "env" in form and env_from_text(form.get("env", "")) != (containers[0].get("env", {}) if containers else {}):
         env = env_from_text(form.get("env", ""))
         for container in containers:
             container.pop("env", None)
             if env:
                 container["env"] = dict(env)
-    if "host_aliases" in form:
+    if "host_aliases" in form and host_aliases_from_text(form.get("host_aliases", "")) != workload.get("host_aliases", []):
         workload.pop("host_aliases", None)
         aliases = host_aliases_from_text(form.get("host_aliases", ""))
         if aliases:

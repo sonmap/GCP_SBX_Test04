@@ -588,7 +588,7 @@ Provisioner 가 GKE 의 Deployment replicas(GPU VM 은 VM 시작 · 종료)를 �
 | 스크립트 | 하는 일 |
 |---|---|
 | `provisioner-get.sh <경로>` | 조회 한 번 (`/tasks`, `/tasks/<과제>`, `/tasks/<과제>/resources`, `/images`, `/requests/<번호>`) |
-| `update-task.sh <과제> key=value …` | 기존 과제 변경. 현재 문서를 읽어 값만 바꾼 `UPDATE` 를 제출 (`running`, `cpu`, `memory_gib`, `disk_gb`, `image`, `pip`, `stop`, `start`, `exempt_until`) |
+| `update-task.sh <과제> key=value …` | 기존 과제 변경. 현재 문서를 읽어 값만 바꾼 `UPDATE` 를 제출 (`running`, `cpu`, `memory_gib`, `disk_gb`, `image`, `pip`, `stop`, `start`, `exempt_until`, `gpu`, `env.<이름>`, `host.<IP>`, `hostname`, `notebook_pip`, `repository`) |
 | `submit-request.sh <JSON 파일>` | 요청 JSON 1건 제출 (아래) |
 | `request-status.sh <요청번호>` | 결과 조회 |
 

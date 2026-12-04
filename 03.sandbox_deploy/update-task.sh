@@ -11,7 +11,11 @@
 #   ./03.sandbox_deploy/update-task.sh task01 pip=pandas==2.2.2,scikit-learn --watch
 #   ./03.sandbox_deploy/update-task.sh task01 disk_gb=200 --watch
 #
-# Keys: running cpu memory_gib disk_gb image pip upgrade_pip stop start exempt_until
+#   ./03.sandbox_deploy/update-task.sh task01 env.DLK_SBX_PORT=8081 host.172.31.94.24=ldap.example.com hostname=sbx-task01 --watch
+#   ./03.sandbox_deploy/update-task.sh task01 notebook_pip=user repository=true --watch
+#
+# Keys: running cpu memory_gib disk_gb image pip upgrade_pip stop start exempt_until gpu
+#       env.<NAME> host.<IP> hostname notebook_pip repository
 # (see task_update.py). Add --dry-run to only write the request file.
 set -euo pipefail
 

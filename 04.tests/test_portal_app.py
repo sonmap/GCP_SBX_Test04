@@ -178,6 +178,13 @@ class DocumentTests(unittest.TestCase):
         self.assertEqual(documents.env_text(changed['workload']), 'DLK_SSO_IP=sso.sonmap.net')
         off = documents.apply_task_form(changed, {**base, 'notebook_pip': 'task', 'env': 'DLK_SSO_IP=sso.sonmap.net'})
         self.assertEqual(off['repository'], {'create': False})
+        # Containers with their own values (JSON edit) keep them when the box is untouched.
+        two = make_request(containers=2)
+        two['workload']['containers'][0]['env'] = {'A': '1'}
+        two['workload']['containers'][1]['env'] = {'B': '2'}
+        form = {**base, 'env': 'A=1\r\n'}
+        kept = documents.apply_task_form(two, form)
+        self.assertEqual([item['env'] for item in kept['workload']['containers']], [{'A': '1'}, {'B': '2'}])
 
     def test_stop_keeps_the_release_so_it_is_applied_directly(self):
         current = dict(make_request(), document_version=4)
