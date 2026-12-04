@@ -559,11 +559,15 @@ def image_document(form: dict, requested_by: str) -> dict:
         values = split_lines(form.get(field, ""))
         if values:
             image[key] = values
+    # sudoers lines keep their commas (user lists, command lists).
+    sudoers = [line for line in plain_lines(form.get("sudoers", "")) if not line.startswith("#")]
+    if sudoers:
+        image["sudoers"] = sudoers
     for field in ("index_url", "description"):
         if (form.get(field) or "").strip():
             image[field] = form[field].strip()
-    if "pip" not in image and "apt" not in image:
-        raise ValueError("pip 또는 apt 패키지를 하나 이상 입력하세요")
+    if "pip" not in image and "apt" not in image and "sudoers" not in image:
+        raise ValueError("pip · apt 패키지 또는 sudoers 줄을 하나 이상 입력하세요")
     document["image"] = image
     return document
 

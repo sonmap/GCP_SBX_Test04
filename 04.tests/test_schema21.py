@@ -582,6 +582,25 @@ class ImageBuildTests(unittest.TestCase):
         self.assertIn('gpg --batch --yes --dearmor', dockerfile)
         self.assertIn('if grep -rqs packages.cloud.google.com /etc/apt/sources.list', dockerfile)
 
+    def test_sudoers_step(self):
+        # VM startup script gave every member `sudo R` at boot (migration F1).
+        line = 'ALL ALL=(root) NOPASSWD: /opt/conda/lib/R/bin/R'
+        payload = self.payload(sudoers=[line, '%jupyterhub ALL=(ALL) NOPASSWD: /usr/bin/apt-get'])
+        self.assertEqual(errors(payload), [])
+        files = p.image_build_files(payload)
+        self.assertEqual(files['sudoers'].splitlines()[0], line)
+        dockerfile = files['Dockerfile']
+        self.assertIn('install -m 0440 -o root -g root /tmp/sandbox-build/sudoers /etc/sudoers.d/sandbox', dockerfile)
+        self.assertIn('visudo -c', dockerfile)
+        self.assertLess(dockerfile.index('sudoers.d/sandbox'), dockerfile.index('USER ${BASE_USER}'))
+        self.assertNotIn('sudoers.d', p.image_build_files(self.payload())['Dockerfile'])
+        for bad in ('Defaults env_keep += "PYTHONPATH"', '#includedir /tmp', 'ALL ALL=(ALL) NOPASSWD: /bin/sh -c "id"',
+                    'User_Alias ADMINS = kim', 'ALL ALL=(ALL) ALL\n#includedir /tmp'):
+            self.assertTrue(errors(self.payload(sudoers=[bad])), bad)
+        only = self.payload(sudoers=[line])
+        del only['image']['pip'], only['image']['apt']
+        self.assertEqual(errors(only), [])
+
     def test_build_never_puts_package_text_in_the_script(self):
         payload = self.payload()
         with mock.patch.object(p.cloudbuild_v1, 'Build', side_effect=lambda spec: spec), \
@@ -604,7 +623,7 @@ class ImageBuildTests(unittest.TestCase):
             p.start_image_build(self.payload(base=f'docker.io/library/python@{DIGEST}'))
         payload = self.payload()
         del payload['image']['pip'], payload['image']['apt']
-        with self.assertRaisesRegex(ValueError, 'image.pip or image.apt'):
+        with self.assertRaisesRegex(ValueError, 'image.pip, image.apt or image.sudoers'):
             p.start_image_build(payload)
         with mock.patch.dict(os.environ, {'IMAGE_BUILD_REPO': ''}):
             with self.assertRaisesRegex(ValueError, 'IMAGE_BUILD_REPO'):

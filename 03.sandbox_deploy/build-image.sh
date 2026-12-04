@@ -16,6 +16,7 @@
 #   --pip-file FILE        pip 패키지 파일 (한 줄에 하나, # 주석 허용)
 #   --apt NAME             OS 패키지 (여러 번 지정 가능)
 #   --apt-file FILE        OS 패키지 파일 (한 줄에 하나)
+#   --sudoers LINE         sudoers 줄 (여러 번 지정 가능 · 예: 'ALL ALL=(root) NOPASSWD: /opt/conda/lib/R/bin/R')
 #   --index-url URL        패키지 저장소 주소 (생략 = 이미지 기본값)
 #   --description TEXT     설명
 #   --requested-by EMAIL   요청자 (생략 = user01@sonmap.net)
@@ -31,7 +32,7 @@ PLACEHOLDER_BASE="${AR_REPO}/replace-me-jupyter@sha256:$(printf '0%.0s' $(seq 64
 
 IMAGE_NAME=""; IMAGE_TAG=""; BASE_IMAGE=""; INDEX_URL=""; DESCRIPTION=""
 REQUESTED_BY="${ADMIN_ACCOUNT}"; DRY_RUN="false"; WATCH=""
-PIP_PACKAGES=(); APT_PACKAGES=()
+PIP_PACKAGES=(); APT_PACKAGES=(); SUDOERS_LINES=()
 
 read_list_file() {
   [ -f "$1" ] || { echo "파일 없음: $1" >&2; exit 1; }
@@ -47,20 +48,21 @@ while [ $# -gt 0 ]; do
     --pip-file) while IFS= read -r line; do PIP_PACKAGES+=("$line"); done < <(read_list_file "$2"); shift 2 ;;
     --apt) APT_PACKAGES+=("$2"); shift 2 ;;
     --apt-file) while IFS= read -r line; do APT_PACKAGES+=("$line"); done < <(read_list_file "$2"); shift 2 ;;
+    --sudoers) SUDOERS_LINES+=("$2"); shift 2 ;;
     --index-url) INDEX_URL="$2"; shift 2 ;;
     --description) DESCRIPTION="$2"; shift 2 ;;
     --requested-by) REQUESTED_BY="$2"; shift 2 ;;
     --dry-run) DRY_RUN="true"; shift ;;
     --watch) WATCH="--watch"; shift ;;
-    -h|--help) sed -n '2,25p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,26p' "$0"; exit 0 ;;
     *) echo "알 수 없는 옵션: $1 (--help 참고)" >&2; exit 1 ;;
   esac
 done
 
 [ -n "${IMAGE_NAME}" ] || { echo "--name 이 필요합니다" >&2; exit 1; }
 [ -n "${IMAGE_TAG}" ] || { echo "--tag 가 필요합니다" >&2; exit 1; }
-[ "${#PIP_PACKAGES[@]}" -gt 0 ] || [ "${#APT_PACKAGES[@]}" -gt 0 ] \
-  || { echo "--pip 또는 --apt 가 하나 이상 필요합니다" >&2; exit 1; }
+[ "${#PIP_PACKAGES[@]}" -gt 0 ] || [ "${#APT_PACKAGES[@]}" -gt 0 ] || [ "${#SUDOERS_LINES[@]}" -gt 0 ] \
+  || { echo "--pip · --apt · --sudoers 중 하나 이상 필요합니다" >&2; exit 1; }
 
 # 바탕 이미지: 생략 -> submit-request.sh 가 시험 Jupyter 이미지 digest 로 채움.
 #              <이름>:<태그> -> 저장소에서 digest 를 찾아 고정.
@@ -80,10 +82,14 @@ esac
 mkdir -p "${ROOT}/.local"
 OUT="${ROOT}/.local/build-image-request.json"
 python3 - "${OUT}" "${IMAGE_NAME}" "${IMAGE_TAG}" "${BASE_IMAGE}" "${INDEX_URL}" "${DESCRIPTION}" "${REQUESTED_BY}" \
-  "${#PIP_PACKAGES[@]}" ${PIP_PACKAGES[@]+"${PIP_PACKAGES[@]}"} ${APT_PACKAGES[@]+"${APT_PACKAGES[@]}"} <<'PY'
+  "${ROOT}/03.sandbox_deploy/03.1.request/image-build.schema.json" "${#PIP_PACKAGES[@]}" "${#APT_PACKAGES[@]}" \
+  ${PIP_PACKAGES[@]+"${PIP_PACKAGES[@]}"} ${APT_PACKAGES[@]+"${APT_PACKAGES[@]}"} ${SUDOERS_LINES[@]+"${SUDOERS_LINES[@]}"} <<'PY'
 import json, re, sys
-out, name, tag, base, index_url, description, requested_by, pip_count, *packages = sys.argv[1:]
-pip, apt = packages[:int(pip_count)], packages[int(pip_count):]
+out, name, tag, base, index_url, description, requested_by, schema, pip_count, apt_count, *packages = sys.argv[1:]
+pip_count, apt_count = int(pip_count), int(apt_count)
+pip, apt = packages[:pip_count], packages[pip_count:pip_count + apt_count]
+sudoers = packages[pip_count + apt_count:]
+sudoers_pattern = json.load(open(schema, encoding="utf-8"))["properties"]["image"]["properties"]["sudoers"]["items"]["pattern"]
 # Same rules as image-build.schema.json, checked here so a typo fails before upload.
 rules = [
     ("이름", name, r"[a-z]([-a-z0-9]{0,38}[a-z0-9])?"),
@@ -93,6 +99,7 @@ rules = [
 ]
 rules += [("pip 패키지", item, r"[A-Za-z0-9][A-Za-z0-9._\[\],<>=!~-]{0,119}") for item in pip]
 rules += [("OS 패키지", item, r"[a-z0-9][a-z0-9+.-]{0,79}(=[A-Za-z0-9.:~+-]{1,60})?") for item in apt]
+rules += [("sudoers 줄", item, sudoers_pattern.strip("^$")) for item in sudoers]
 if index_url:
     rules.append(("패키지 저장소 주소", index_url, r"https?://[A-Za-z0-9._~:/?#@!$&'()*+,;=%-]{1,300}"))
 errors = [f"{label} 형식 오류: {value!r}" for label, value, pattern in rules if not re.fullmatch(pattern, value)]
@@ -110,6 +117,8 @@ if pip:
     image["pip"] = pip
 if apt:
     image["apt"] = apt
+if sudoers:
+    image["sudoers"] = sudoers
 if index_url:
     image["index_url"] = index_url
 if description:

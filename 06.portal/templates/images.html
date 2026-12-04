@@ -34,6 +34,8 @@
     <div><label>pip 패키지 <span class="muted">(한 줄에 하나)</span></label><textarea name="pip"></textarea></div>
     <div><label>OS 패키지 (apt) <span class="muted">(한 줄에 하나 · google-cloud-cli · kubectl 은 Google 저장소를 자동 추가)</span></label><textarea name="apt"></textarea></div>
   </div>
+  <label>sudoers <span class="muted">(한 줄에 하나 · 과제원에게 줄 관리자 권한 · 빌드에서 visudo 로 검사 · VM 의 R 권한 예: ALL ALL=(root) NOPASSWD: /opt/conda/lib/R/bin/R)</span></label>
+  <textarea name="sudoers" placeholder="ALL ALL=(root) NOPASSWD: /opt/conda/lib/R/bin/R"></textarea>
   <label>패키지 저장소 주소 <span class="muted">(비우면 이미지 기본값)</span></label><input type="text" name="index_url">
   <label>설명</label><input type="text" name="description" maxlength="200">
   <div class="row"><button>이미지 생성 요청</button></div>

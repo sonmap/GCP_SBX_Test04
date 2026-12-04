@@ -1627,7 +1627,7 @@ def image_build_files(payload: dict) -> dict[str, str]:
     image = payload["image"]
     dockerfile = [
         "ARG BASE", "FROM ${BASE}", "ARG BASE_USER=root", "USER root",
-        "COPY apt.txt requirements.txt /tmp/sandbox-build/",
+        "COPY apt.txt requirements.txt sudoers /tmp/sandbox-build/",
     ]
     if any(google_cloud_apt_package(item) for item in image.get("apt", [])):
         # google-cloud-cli* is not in the distribution's own repositories: add
@@ -1650,6 +1650,17 @@ def image_build_files(payload: dict) -> dict[str, str]:
         "&& xargs -a /tmp/sandbox-build/apt.txt apt-get install -y --no-install-recommends "
         "&& rm -rf /var/lib/apt/lists/*; fi",
     ]
+    if image.get("sudoers"):
+        # Rules the notebook VM added at boot (e.g. R for every member, F1). The
+        # file is checked by visudo; a wrong line fails the build, not the Pod.
+        dockerfile += [
+            "RUN command -v visudo >/dev/null || (apt-get update && apt-get install -y --no-install-recommends sudo "
+            "&& rm -rf /var/lib/apt/lists/*) "
+            "&& install -m 0440 -o root -g root /tmp/sandbox-build/sudoers /etc/sudoers.d/sandbox "
+            "&& (grep -Eq '^[#@]includedir[[:space:]]+/etc/sudoers.d' /etc/sudoers "
+            "|| echo '#includedir /etc/sudoers.d' >> /etc/sudoers) "
+            "&& visudo -c",
+        ]
     if image.get("index_url"):
         dockerfile += ["ARG PIP_INDEX_URL"]
     dockerfile += [
@@ -1662,6 +1673,7 @@ def image_build_files(payload: dict) -> dict[str, str]:
         "Dockerfile": "\n".join(dockerfile) + "\n",
         "apt.txt": "".join(f"{item}\n" for item in image.get("apt", [])),
         "requirements.txt": "".join(f"{item}\n" for item in image.get("pip", [])),
+        "sudoers": "".join(f"{item}\n" for item in image.get("sudoers", [])),
     }
 
 
@@ -1669,8 +1681,8 @@ def start_image_build(payload: dict):
     image = payload["image"]
     if not any(image["base"].startswith(prefix) for prefix in env_list("IMAGE_REGISTRY_PREFIXES")):
         raise ValueError(f"image registry is not allowed: {image['base'].split('@')[0]}")
-    if not image.get("pip") and not image.get("apt"):
-        raise ValueError("image.pip or image.apt is required")
+    if not image.get("pip") and not image.get("apt") and not image.get("sudoers"):
+        raise ValueError("image.pip, image.apt or image.sudoers is required")
     project, region = os.environ["SBX_GKE_PROJECT"], os.environ["GCP_REGION"]
     target = image_build_target(payload)
     commands = ["set -euo pipefail", "mkdir -p /workspace/context", "cd /workspace/context"]

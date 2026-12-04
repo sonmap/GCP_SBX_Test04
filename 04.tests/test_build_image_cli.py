@@ -17,6 +17,8 @@ class BuildImageCliTests(unittest.TestCase):
         self.work = pathlib.Path(tempfile.mkdtemp())
         (self.work / "03.sandbox_deploy").mkdir()
         shutil.copy(SCRIPT, self.work / "03.sandbox_deploy" / "build-image.sh")
+        (self.work / "03.sandbox_deploy" / "03.1.request").mkdir()
+        shutil.copy(SCHEMA, self.work / "03.sandbox_deploy" / "03.1.request" / "image-build.schema.json")
         self.addCleanup(shutil.rmtree, self.work)
 
     def run_script(self, *args):
@@ -43,10 +45,19 @@ class BuildImageCliTests(unittest.TestCase):
             self.skipTest("jsonschema not installed")
         jsonschema.validate(request, json.loads(SCHEMA.read_text(encoding="utf-8")))
 
+    def test_sudoers_only_image(self):
+        result = self.run_script("--name", "jupyter-r", "--tag", "v1",
+                                 "--sudoers", "ALL ALL=(root) NOPASSWD: /opt/conda/lib/R/bin/R")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        image = json.loads((self.work / ".local" / "build-image-request.json").read_text(encoding="utf-8"))["image"]
+        self.assertEqual(image["sudoers"], ["ALL ALL=(root) NOPASSWD: /opt/conda/lib/R/bin/R"])
+        self.assertNotIn("pip", image)
+
     def test_bad_input_stops_before_upload(self):
         for args, message in (
             (["--name", "Bad", "--tag", "v1", "--pip", "six"], "이름 형식 오류"),
-            (["--name", "ok", "--tag", "v1"], "--pip 또는 --apt"),
+            (["--name", "ok", "--tag", "v1"], "--pip · --apt · --sudoers"),
+            (["--name", "ok", "--tag", "v1", "--sudoers", "Defaults env_reset"], "sudoers 줄 형식 오류"),
             (["--name", "ok", "--tag", "v1", "--pip", "six; rm -rf /"], "pip 패키지 형식 오류"),
             (["--name", "ok", "--tag", "v1", "--apt", "Bad_Pkg"], "OS 패키지 형식 오류"),
         ):

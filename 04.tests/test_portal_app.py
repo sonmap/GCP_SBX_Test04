@@ -232,8 +232,13 @@ class DocumentTests(unittest.TestCase):
         image = documents.image_document({'name': 'jupyter-ml', 'tag': 'v1', 'base': IMAGE, 'pip': 'tensorflow==2.16.1',
                                           'apt': 'openjdk-17-jre-headless', 'description': 'ML'}, 'user01@sonmap.net')
         self.assertEqual(schema_errors(image), [])
-        with self.assertRaisesRegex(ValueError, 'pip 또는 apt'):
+        with self.assertRaisesRegex(ValueError, 'sudoers 줄을 하나 이상'):
             documents.image_document({'name': 'x1', 'tag': 'v1', 'base': IMAGE}, 'user01@sonmap.net')
+        sudo = documents.image_document({'name': 'jupyter-r', 'tag': 'v1', 'base': IMAGE,
+                                         'sudoers': '# R for every member (VM F1)\nALL ALL=(root) NOPASSWD: /opt/conda/lib/R/bin/R, /usr/bin/apt-get'},
+                                        'user01@sonmap.net')
+        self.assertEqual(sudo['image']['sudoers'], ['ALL ALL=(root) NOPASSWD: /opt/conda/lib/R/bin/R, /usr/bin/apt-get'])
+        self.assertEqual(schema_errors(sudo), [])
 
 
 class ScheduleTests(unittest.TestCase):

@@ -102,6 +102,17 @@
         "description": {
           "type": "string",
           "maxLength": 200
+        },
+        "sudoers": {
+          "type": "array",
+          "maxItems": 20,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "maxLength": 300,
+            "pattern": "^(%?[a-z_][a-z0-9_.-]{0,31}|ALL)( *, *(%?[a-z_][a-z0-9_.-]{0,31}|ALL))* +(ALL|[A-Za-z0-9_.-]+) *= *(\\((ALL|[a-z_][a-z0-9_-]{0,31})(:(ALL|[a-z_][a-z0-9_-]{0,31}))?\\) *)?(NOPASSWD: *)?(ALL|/[A-Za-z0-9_./*-]+( [A-Za-z0-9_./*=-]+)*)( *, *(ALL|/[A-Za-z0-9_./*-]+( [A-Za-z0-9_./*=-]+)*))*$"
+          },
+          "description": "sudoers 줄 (/etc/sudoers.d/sandbox 에 들어감 · 빌드에서 visudo 로 검사). 사용자 규칙만 허용 (Defaults · #include · 별칭 불가). 예: ALL ALL=(root) NOPASSWD: /opt/conda/lib/R/bin/R (VM 시작 스크립트가 부팅마다 넣던 R 권한)"
         }
       }
     }
