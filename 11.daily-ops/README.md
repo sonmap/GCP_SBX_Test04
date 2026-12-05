@@ -163,7 +163,7 @@ cd ~/GCP_SBX_Test04
 | 항목 | 켜진 상태 | 꺼진 상태 |
 |---|---|---|
 | `postgresql` · `sandbox-portal.service` · `sandbox-portal-scheduler.timer` | `active` | `inactive` |
-| 포탈 `http://127.0.0.1:8088/login` | `HTTP 200` | `HTTP 000` |
+| 포탈 `http://127.0.0.1:18088/login` | `HTTP 200` | `HTTP 000` |
 | 내부 ALB 전달 규칙 | `fr-alb-sbxtest01-shared-http 172.31.96.2 80-80` · `…-https … 443-443` | `없음 (삭제됨 · 접속 불가 · 비용 없음)` |
 | 과제 Pod | `sbx-general-task01 jupyter-… 1/1 Running` | `없음 (모두 중지)` |
 | 과제별 running | `running=true` + 접속 주소 | `running=false` |
