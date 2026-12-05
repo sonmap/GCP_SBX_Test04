@@ -6,11 +6,14 @@ Everything a member or an operator does here becomes one request JSON
   start and stop (one task, selected tasks, all tasks), build an image,
   request a GPU VM, and follow the result of every request."""
 import json
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 import os
 import re
 import secrets
-from urllib.parse import quote
+import socket
+import time
+from urllib.parse import quote, urlparse
 from functools import wraps
 from pathlib import Path
 
@@ -30,6 +33,29 @@ HERE = Path(__file__).parent
 def load_config() -> dict:
     path = Path(os.environ.get("PORTAL_CONFIG", HERE / "config.json"))
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+_RESOLVER = ThreadPoolExecutor(max_workers=2)
+_HOST_IPS: dict[str, tuple[float, str]] = {}
+
+
+def host_ip(host: str) -> str:
+    """IP of a URL host as this VM's DNS answers (the internal ALB of the
+    Jupyter URL). 2 s at most; kept 10 minutes ("" for 1 minute)."""
+    cached = _HOST_IPS.get(host)
+    if cached and time.time() < cached[0]:
+        return cached[1]
+    try:
+        ip = _RESOLVER.submit(socket.gethostbyname, host).result(timeout=2)
+    except Exception:
+        ip = ""
+    _HOST_IPS[host] = (time.time() + (600 if ip else 60), ip)
+    return ip
+
+
+def access_points(urls: list[str]) -> list[dict]:
+    return [{"url": url, "host": urlparse(url).hostname or "", "ip": host_ip(urlparse(url).hostname or "")}
+            for url in urls]
 
 
 def create_app(config: dict | None = None, database: Database | None = None, provisioner=None) -> Flask:
@@ -413,7 +439,10 @@ def create_app(config: dict | None = None, database: Database | None = None, pro
             document_json=json.dumps(document, ensure_ascii=False, indent=2), resources=resources,
             history=db.requests(20, task), images=images_or_empty() if simple else [], token=token,
             gpu_catalog=gpus_or_empty(), env_text=documents.env_text(workload), repository=current.get("repository"),
-            hosts_text=documents.host_aliases_text(workload))
+            hosts_text=documents.host_aliases_text(workload), access=access_points(current["summary"].get("urls", [])),
+            users=documents.notebook_users(document),
+            roles=documents.granted_roles(document, current.get("repository"),
+                                          current["summary"].get("vm", {}).get("name", "")))
 
     @app.post("/tasks/<task>")
     @login_required

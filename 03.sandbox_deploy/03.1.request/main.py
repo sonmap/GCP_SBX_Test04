@@ -1898,6 +1898,7 @@ def task_resources(document: dict) -> dict:
             "phase": item["status"].get("phase", ""),
             "started": item["status"].get("startTime", ""),
             "node": item["spec"].get("nodeName", ""),
+            "pod_ip": item["status"].get("podIP", ""),
             "packages": packages,
             "cpu": round(sum(_quantity(r.get("cpu", "0"), {"m": 0.001}) for r in requests_), 3),
             "memory_gib": round(sum(

@@ -268,6 +268,63 @@ def gke_workload(config: dict, form, names: dict, members: list[str], migrated: 
     return workload
 
 
+# ------------------------------------------------------------------ 데이터 관리: users · permissions
+# Roles the platform grants, as written in the Terraform stages (tests compare
+# these with the .tf files, so the page never shows a role that is not given).
+GROUP_PROJECT_ROLES = ("roles/bigquery.jobUser", "roles/browser")      # 30-project-iam
+DATASET_ROLE = "roles/bigquery.dataEditor"                             # 40-data: group · notebook account
+BUCKET_ROLE = "roles/storage.objectUser"                               # 40-data: group · notebook account
+JOB_ROLE = "roles/bigquery.jobUser"                                    # 40-data: notebook account
+DATALAKE_ROLE = "roles/bigquery.dataViewer"                            # 40-data: data.datalake_datasets
+WORKLOAD_IDENTITY_ROLE = "roles/iam.workloadIdentityUser"              # 50-workload: KSA -> notebook account
+DATA_MOUNT_PATH = "/home/jupyter"                                      # 50-workload data_mount_path
+
+
+def notebook_users(document: dict) -> list[dict]:
+    """Members and the notebook account each gets: the Hub uses the part of the
+    e-mail before @ in lower case, and the home is on the data disk."""
+    users = []
+    for email in document["identity"].get("members", []):
+        username = email.split("@")[0].lower()
+        users.append({"email": email, "username": username, "home": f"{DATA_MOUNT_PATH}/{username}"})
+    return users
+
+
+def granted_roles(document: dict, repository: dict | None = None, vm_name: str = "") -> list[dict]:
+    """Who gets which role on what, from the task document (stages the task manages)."""
+    rows = []
+    project = document["project"]["project_id"]
+    group = document["identity"]["group_email"]
+    notebook = document["identity"]["jupyter_gsa"]["email"]
+    data, workload = document["data"], document["workload"]
+
+    def add(who, kind, target, role, stage):
+        rows.append({"who": who, "kind": kind, "target": target, "role": role, "stage": stage})
+
+    if document["project"]["manage"]:
+        for role in GROUP_PROJECT_ROLES:
+            add(group, "그룹", f"프로젝트 {project}", role, "30-project-iam")
+    if data["manage"]:
+        dataset, bucket = f"BigQuery {project}.{data['bigquery_dataset']}", f"GCS {data['gcs_bucket']}"
+        add(group, "그룹", dataset, DATASET_ROLE, "40-data")
+        add(group, "그룹", bucket, BUCKET_ROLE, "40-data")
+        add(notebook, "노트북 서비스 계정", dataset, DATASET_ROLE, "40-data")
+        add(notebook, "노트북 서비스 계정", bucket, BUCKET_ROLE, "40-data")
+        add(notebook, "노트북 서비스 계정", f"프로젝트 {project}", JOB_ROLE, "40-data")
+        for item in data.get("datalake_datasets", []):
+            add(notebook, "노트북 서비스 계정", f"BigQuery {item['project_id']}.{item['dataset_id']}", DATALAKE_ROLE,
+                "40-data (datalake)")
+    if workload.get("compute", "gke") == "gke":
+        add(f"{workload['namespace']}/ksa-jupyter-{document['task']['name']}", "Pod (KSA)", notebook,
+            WORKLOAD_IDENTITY_ROLE, "50-workload")
+    else:
+        add(vm_name or "GPU VM", "GPU VM", notebook, "VM 에 연결된 서비스 계정", "60-gpu-vm")
+    if repository and repository.get("status") == "READY" and repository.get("secret"):
+        add(notebook, "노트북 서비스 계정", f"Secret {repository['secret']}", "roles/secretmanager.secretAccessor",
+            "Git 저장소")
+    return rows
+
+
 # ------------------------------------------------------------------ VM parity (items 10 · 11 · 15)
 # What the notebook VM got from `docker run -e / --add-host / --hostname`, where
 # `pip install` in a notebook goes, and the task Git repository.

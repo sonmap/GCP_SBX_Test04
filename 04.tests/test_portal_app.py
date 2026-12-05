@@ -6,6 +6,7 @@ import re
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from datetime import datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -56,7 +57,8 @@ def summary_of(document):
             'schedule': workload.get('schedule', {}), 'urls': ['https://sbx.sonmap.net/general/x/'],
             'expires_on': document['task']['expires_on'], 'lifecycle': document.get('lifecycle', {}).get('status', 'ACTIVE'),
             'pods': [{'name': '', 'running': workload['running'], 'cpu': workload.get('cpu', 0),
-                      'memory_gib': workload.get('memory_gib', 0), 'owner': ''}]}
+                      'memory_gib': workload.get('memory_gib', 0), 'owner': '',
+                      'disk_gb': workload.get('storage', {}).get('size_gb', 0), 'zone': workload.get('storage', {}).get('zone', '')}]}
 
 
 class FakeProvisioner:
@@ -102,7 +104,9 @@ class FakeProvisioner:
         match = re.fullmatch(r'/tasks/([a-z0-9-]+)(/resources)?', path)
         document = self.documents[match.group(1)]
         if match.group(2):
-            return {'task': match.group(1), 'compute': 'gke', 'pods': [], 'requested': {'cpu': 0, 'memory_gib': 0}}
+            return {'task': match.group(1), 'compute': 'gke', 'requested': {'cpu': 4, 'memory_gib': 16},
+                    'pods': [{'name': 'jupyter-7d9f-abcde', 'phase': 'Running', 'started': '2026-12-05T01:00:00Z',
+                              'cpu': 4, 'memory_gib': 16, 'pod_ip': '10.20.1.23'}]}
         body = {'task': match.group(1), 'document': copy.deepcopy(document), 'summary': summary_of(document)}
         if match.group(1) in self.repositories:
             body['repository'] = self.repositories[match.group(1)]
@@ -147,6 +151,41 @@ class DocumentTests(unittest.TestCase):
                                       ('image', 'repo/image:latest', 'digest'), ('schedule_stop', '8pm', 'HH:MM')):
             with self.assertRaisesRegex(ValueError, message):
                 documents.new_task_document(CONFIG, dict(NEW_FORM, **{field: value}), 'a@sonmap.net', SOURCE)
+
+    def test_notebook_users_and_granted_roles(self):
+        document = make_request()
+        document['identity']['members'] = ['Kim.A@sonmap.net', 'user02@sonmap.net']
+        document['data']['datalake_datasets'] = [{'project_id': 'pjt-c-admin', 'dataset_id': 'sbx_a'}]
+        self.assertEqual(documents.notebook_users(document)[0],
+                         {'email': 'Kim.A@sonmap.net', 'username': 'kim.a', 'home': '/home/jupyter/kim.a'})
+        roles = documents.granted_roles(document, {'status': 'READY', 'secret': 'sbx-git-sbx03'})
+        table = {(row['kind'], row['target'], row['role']) for row in roles}
+        gsa = document['identity']['jupyter_gsa']['email']
+        self.assertIn(('노트북 서비스 계정', 'BigQuery pjt-c-admin.sbx_a', 'roles/bigquery.dataViewer'), table)
+        self.assertIn(('노트북 서비스 계정', 'Secret sbx-git-sbx03', 'roles/secretmanager.secretAccessor'), table)
+        self.assertIn(('Pod (KSA)', gsa, 'roles/iam.workloadIdentityUser'), table)
+        migrated = make_request()
+        migrated['project']['manage'] = migrated['data']['manage'] = False
+        self.assertEqual([row['stage'] for row in documents.granted_roles(migrated)], ['50-workload'])
+
+    def test_granted_roles_match_the_terraform_stages(self):
+        stages = ROOT / '03.sandbox_deploy/03.2.terraform/deployments'
+        project_iam = (stages / '30-project-iam/main.tf').read_text()
+        listed = re.search(r'project_roles = toset\(\[(.*?)\]\)', project_iam, re.S).group(1)
+        self.assertEqual(set(re.findall(r'"(roles/[^"]+)"', listed)), set(documents.GROUP_PROJECT_ROLES))
+        data = (stages / '40-data/main.tf').read_text()
+        def role_of(resource):
+            block = re.search(r'resource "[a-z_]+" "%s" \{(.*?)\n\}' % resource, data, re.S).group(1)
+            return re.search(r'role\s+=\s+"([^"]+)"', block).group(1)
+        self.assertEqual(role_of('jupyter_job_user'), documents.JOB_ROLE)
+        self.assertEqual(role_of('datalake_reader'), documents.DATALAKE_ROLE)
+        self.assertIn(f'role       = "{documents.DATASET_ROLE}"', data)
+        self.assertIn(f'role   = "{documents.BUCKET_ROLE}"', data)
+        workload = (stages / '50-workload/main.tf').read_text()
+        self.assertIn(f'role               = "{documents.WORKLOAD_IDENTITY_ROLE}"', workload)
+        self.assertIn(f'default = "{documents.DATA_MOUNT_PATH}"', (stages / '50-workload/variables.tf').read_text())
+        self.assertIn('"ksa_name": f"ksa-jupyter-{task[\'name\']}"',
+                      (ROOT / '03.sandbox_deploy/03.1.request/main.py').read_text())
 
     def test_vm_parity_fields_of_a_new_task(self):
         form = dict(NEW_FORM, env='DLK_SBX_IP=10.10.1.5\n# comment\nDLK_SBX_PORT = 8081',
@@ -382,6 +421,25 @@ class PortalScreenTests(unittest.TestCase):
         self.assertEqual(payload['workload']['schedule'], {'stop': '22:00'})
         self.assertEqual(payload['source'], SOURCE)
         self.assertIn('workload.cpu', self.db.requests()[0]['note'])
+
+    def test_data_section_users_permissions_access_and_spec(self):
+        self.login()
+        self.post('/sync')
+        app_module = sys.modules['app']
+        app_module._HOST_IPS.clear()
+        with mock.patch.object(app_module.socket, 'gethostbyname', return_value='172.31.96.10') as resolve:
+            page = self.client.get('/tasks/sbx03').get_data(as_text=True)
+            self.client.get('/tasks/sbx03')
+        self.assertEqual(resolve.call_count, 1)                  # cached
+        section = page[page.index('id="data"'):page.index('id="model"')]
+        for text in ('sbx.sonmap.net → 172.31.96.10', 'https://sbx.sonmap.net/general/x/', '>조회</a>',
+                     'vCPU', '구성원 2명', 'tester01', '/home/jupyter/tester01',
+                     'roles/bigquery.jobUser', 'roles/browser', 'roles/bigquery.dataEditor', 'roles/storage.objectUser',
+                     'roles/iam.workloadIdentityUser', 'ksa-jupyter-sbx03'):
+            self.assertIn(text, section)
+        page = self.client.get('/tasks/sbx03?resources=1').get_data(as_text=True)
+        self.assertIn('jupyter-7d9f-abcde → 10.20.1.23', page[page.index('id="data"'):page.index('id="model"')])
+        self.assertIn('<td>10.20.1.23</td>', page)
 
     def test_vm_parity_box_on_the_pages(self):
         self.login()

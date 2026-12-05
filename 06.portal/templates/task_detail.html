@@ -60,9 +60,9 @@
   {% if resources.compute == 'vm' %}
     <p>{{ resources.vm.name }} · {{ resources.vm.status }} · {{ resources.vm.machine_type }} · {{ resources.vm.internal_ip }} · 시작 {{ resources.vm.last_start }}</p>
   {% else %}
-    <table><tr><th>Pod</th><th>상태</th><th>시작</th><th>CPU</th><th>메모리 (GiB)</th></tr>
-    {% for pod in resources.pods %}<tr><td>{{ pod.name }}</td><td>{{ pod.phase }}</td><td>{{ pod.started }}</td><td>{{ pod.cpu }}</td><td>{{ pod.memory_gib }}</td></tr>
-    {% else %}<tr><td colspan="5" class="muted">실행 중인 Pod 가 없습니다.</td></tr>{% endfor %}</table>
+    <table><tr><th>Pod</th><th>상태</th><th>시작</th><th>CPU</th><th>메모리 (GiB)</th><th>Pod IP</th></tr>
+    {% for pod in resources.pods %}<tr><td>{{ pod.name }}</td><td>{{ pod.phase }}</td><td>{{ pod.started }}</td><td>{{ pod.cpu }}</td><td>{{ pod.memory_gib }}</td><td>{{ pod.get('pod_ip') or '-' }}</td></tr>
+    {% else %}<tr><td colspan="6" class="muted">실행 중인 Pod 가 없습니다.</td></tr>{% endfor %}</table>
     <p class="muted">합계: {{ resources.requested.cpu }} CPU / {{ resources.requested.memory_gib }} GiB</p>
   {% endif %}
 </div>
@@ -124,15 +124,54 @@
 
 <section class="section" id="data">
 <h2>데이터 관리</h2>
+{% set hub_users = workload.get('compute', 'gke') == 'gke' and workload.get('hub_config', 'MANAGED') != 'IMAGE' %}
 <table>
-  <tr><th>자원</th><th>이름</th><th>관리</th></tr>
+  <tr><th>자원</th><th>이름 · 값</th><th>관리</th></tr>
   <tr><td>프로젝트</td><td class="wrap">{{ document.project.project_id }}</td><td>{{ '플랫폼이 생성' if document.project.manage else '기존 것 사용' }}</td></tr>
-  <tr><td>그룹</td><td class="wrap">{{ document.identity.group_email }}</td><td>{{ '플랫폼이 생성' if document.identity.manage_group else '기존 것 사용' }}</td></tr>
+  <tr><td>그룹</td><td class="wrap">{{ document.identity.group_email }}
+      <br><span class="muted">이름 {{ document.task.display_name }} · 구성원 {{ users|length }}명</span></td>
+    <td>{{ '플랫폼이 생성' if document.identity.manage_group else '기존 것 사용' }}</td></tr>
   <tr><td>노트북 서비스 계정</td><td class="wrap">{{ document.identity.jupyter_gsa.email }}</td><td>{{ '플랫폼이 생성' if document.identity.jupyter_gsa.create else '기존 것 사용' }}</td></tr>
-  <tr><td>BigQuery 데이터셋</td><td class="wrap">{{ document.data.get('bigquery_dataset') or '-' }}</td><td>{{ '플랫폼이 생성' if document.data.manage else '기존 것 사용' }}</td></tr>
+  <tr><td>BigQuery 데이터셋</td><td class="wrap">{{ document.data.get('bigquery_dataset') or '-' }}
+      {% for item in document.data.get('datalake_datasets', []) %}<br><span class="muted">읽기 {{ item.project_id }}.{{ item.dataset_id }}</span>{% endfor %}</td>
+    <td>{{ '플랫폼이 생성' if document.data.manage else '기존 것 사용' }}</td></tr>
   <tr><td>GCS 버킷</td><td class="wrap">{{ document.data.get('gcs_bucket') or '-' }}</td><td>{{ '플랫폼이 생성' if document.data.manage else '기존 것 사용' }}</td></tr>
   <tr><td>GKE Namespace</td><td class="wrap">{{ workload.namespace }}</td><td>종류 {{ workload.area }}</td></tr>
+  <tr><td>접속 URL</td><td class="wrap">{% for item in access %}<a href="{{ item.url }}" target="_blank" rel="noopener">{{ item.url }}</a>{{ '<br>'|safe if not loop.last }}{% else %}-{% endfor %}</td>
+    <td>내부 ALB 경로</td></tr>
+  <tr><td>접속 IP</td><td class="wrap">{% for item in access|unique(attribute='host') %}{{ item.host }} → {{ item.ip or '조회 안 됨' }}{{ '<br>'|safe if not loop.last }}{% else %}-{% endfor %}</td>
+    <td>내부 ALB (포탈 VM 의 DNS 조회)</td></tr>
+  <tr><td>{{ 'VM IP' if workload.get('compute') == 'vm' else 'Pod IP' }}</td><td class="wrap">
+      {% if resources and resources.compute == 'vm' %}{{ resources.vm.internal_ip or '-' }}
+      {% elif resources %}{% for pod in resources.pods %}{{ pod.name }} → {{ pod.get('pod_ip') or '-' }}{{ '<br>'|safe if not loop.last }}{% else %}실행 중인 Pod 없음{% endfor %}
+      {% else %}<a href="{{ url_for('task_detail', task=task, resources=1) }}#data">조회</a>{% endif %}</td>
+    <td>다시 시작하면 바뀜 · 접속은 URL 로</td></tr>
+  <tr><td>스펙</td><td class="wrap">
+      {% if workload.get('compute') == 'vm' %}GPU VM {{ workload.vm.machine_type }} · GPU {{ workload.gpu.type }} × {{ workload.gpu.count }} · 디스크 {{ workload.storage.size_gb }} GB ({{ workload.storage.zone }})
+      {% else %}{% for pod in summary.pods %}{{ pod.name or 'jupyter' }}: {{ pod.cpu }} vCPU / {{ pod.memory_gib }} GiB · 디스크 {{ pod.disk_gb }} GB ({{ pod.zone }}){{ '<br>'|safe if not loop.last }}{% endfor %}
+        <br>GPU {% if workload.get('gpu') %}{{ workload.gpu.type }} × {{ workload.gpu.count }}{% else %}없음 (Balanced){% endif %}
+        · 노트북 pip {{ notebook_pip_choices.get(workload.get('notebook_pip', 'image'), '-') }}{% endif %}</td>
+    <td>{{ '실행 중' if workload.running else '종료' }}</td></tr>
 </table>
+
+<h3>사용자 (노트북 계정)</h3>
+<table>
+  <tr><th>이메일</th><th>노트북 계정</th><th>홈 폴더 (데이터 디스크)</th></tr>
+  {% for item in users %}<tr><td class="wrap">{{ item.email }}</td>
+    <td>{{ item.username if hub_users else '-' }}</td><td class="wrap">{{ item.home if hub_users else '-' }}</td></tr>
+  {% else %}<tr><td colspan="3" class="empty">구성원이 없습니다</td></tr>{% endfor %}
+</table>
+<p class="muted">{% if hub_users %}로그인: 그룹 구성원만 (이메일 @ 앞부분이 노트북 계정) · 계정과 홈 폴더는 처음 로그인할 때 만들어짐
+  {% elif workload.get('compute') == 'vm' %}GPU VM 은 VM 안의 설정을 따름{% else %}이미지 설정 방식: 토큰 로그인 · 과제원별 계정 구분 없음{% endif %}</p>
+
+<h3>GCP 권한 (플랫폼이 부여)</h3>
+<div class="scroll"><table>
+  <tr><th>누구</th><th>대상</th><th>역할</th><th>단계</th></tr>
+  {% for item in roles %}<tr><td class="wrap">{{ item.who }}<br><span class="muted">{{ item.kind }}</span></td>
+    <td class="wrap">{{ item.target }}</td><td class="code">{{ item.role }}</td><td>{{ item.stage }}</td></tr>{% endfor %}
+</table></div>
+<p class="muted">과제 문서 기준입니다.{% if not (document.project.manage and document.data.manage) %} 플랫폼이 관리하지 않는 프로젝트 · 데이터 권한은 기존 그대로이며 여기에 나오지 않습니다 (이전 과제는 00_precheck.py E1 로 확인).{% endif %}
+  다른 프로젝트 BigQuery 읽기는 과제 문서 <code>data.datalake_datasets</code> 로 추가합니다.</p>
 </section>
 
 <section class="section" id="model">
