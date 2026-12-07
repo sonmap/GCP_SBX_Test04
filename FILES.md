@@ -188,6 +188,7 @@ flowchart LR
 | `06.portal/portal-guide/requirements-gaps.md` | 요구사항분석 xlsx (12/01) 보완 사항: 고칠 문구 · 빠진 구현 항목 · 다뤄지지 않은 주제 |
 | `06.portal/portal-guide/requirements-matching.md` | 요구사항분석·사용자시나리오 (2026-12-01 xlsx) ↔ 시험 포탈 화면 충족 확인 (`screens/` 캡처 18장) |
 | `06.portal/portal-guide/portal-developer-start.md` | 포탈 개발 시작 안내: 포탈 · VPC · GKE 프로젝트 흐름도, 지킬 규칙, 요청 JSON, 호출 방법, Java 예제, PostgreSQL 표 (`screens/20~22` 그림) |
+| `06.portal/portal-guide/portal-screen-dev-spec.md` · `.html` | 포탈 화면별 개발 명세 (P1~P9): 화면 캡처 · 화면 항목 ↔ JSON 경로 · 읽는 API 응답 · 보내는 요청 JSON · DB SQL (`.html` 은 화면 내장 단일 파일) |
 | `06.portal/portal-guide/openapi.json` | OpenAPI 3.1 (`api_spec.py` 가 생성 · 손으로 고치지 않음) |
 | `06.portal/portal-guide/portal_client.py` | 포탈 개발자용 참조 클라이언트 |
 | `01.docs/architecture/README.md` | 전체 구성 · 요청 흐름 · 네트워크 · 과제 구조 그림 (Mermaid 4장 · 개선 이전 기준) |
