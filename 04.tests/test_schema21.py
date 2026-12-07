@@ -652,6 +652,16 @@ class ImageBuildTests(unittest.TestCase):
             subprocess.run(['bash', '-n', str(path)], check=True)
         self.assertIn('COPY image-presets', (REQUEST_DIR / 'Dockerfile').read_text())
 
+    def test_gcloud_preset_survives_a_base_without_gcloud(self):
+        # T30: dpkg-query exits 1 when no google-cloud-* package is installed; under
+        # set -euo pipefail that ended the build. The lookup must yield "" instead.
+        text = (REQUEST_DIR / 'image-presets/gcloud-sdk.sh').read_text()
+        lookup = re.search(r'^installed=.*?\)"$', text, re.M | re.S).group(0)
+        script = ('set -euo pipefail\ndpkg-query() { echo "no packages found" >&2; return 1; }\n'
+                  + lookup + '\necho "reached[$installed]"\n')
+        result = subprocess.run(['bash', '-c', script], capture_output=True, text=True)
+        self.assertEqual((result.returncode, result.stdout.strip()), (0, 'reached[]'))
+
     def test_build_never_puts_package_text_in_the_script(self):
         payload = self.payload()
         with mock.patch.object(p.cloudbuild_v1, 'Build', side_effect=lambda spec: spec), \

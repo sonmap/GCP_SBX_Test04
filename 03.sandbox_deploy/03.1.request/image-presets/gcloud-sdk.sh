@@ -46,7 +46,9 @@ else
 fi
 
 apt-get update
-installed="$(dpkg-query -W -f='${binary:Package} ${db:Status-Status}\n' 'google-cloud-*' 2>/dev/null | awk '$2 == "installed" {print $1}')"
+# dpkg-query exits 1 when nothing matches (a base without gcloud): not an error here.
+installed="$( (dpkg-query -W -f='${binary:Package} ${db:Status-Status}\n' 'google-cloud-*' 2>/dev/null || true) \
+  | awk '$2 == "installed" {print $1}')"
 if [ -n "$installed" ]; then
   echo "upgrade: $installed"
   # shellcheck disable=SC2086

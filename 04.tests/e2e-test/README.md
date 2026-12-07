@@ -1543,6 +1543,8 @@ export TEST_IMAGE_PATH="asia-northeast3-docker.pkg.dev/gcp-prod-edp-edge-509423/
 
 **① VM 호환 이미지** · 포탈 "새 이미지 만들기" → 기반 이미지 선택 → **VM 호환 작업** 3개 체크 (gcloud-sdk · gcc11 · python-build) → 만들기. CLI: `./03.sandbox_deploy/build-image.sh --name jupyter-vmcompat --tag v1 --preset gcloud-sdk --preset gcc11 --preset python-build --watch`
 
+빌드가 `FAILED` 이면 이미지가 없으므로 과제 이미지 교체로 넘어가지 않습니다 (digest 가 비면 `…@` 로 400 거절).
+
 | 확인 (새 이미지로 바꾼 task01 노트북 Terminal) | 정상 |
 |---|---|
 | `gcc --version \| head -1` · `g++ --version \| head -1` | 11 이상 |
@@ -1596,7 +1598,7 @@ kubectl exec --namespace="${TASK_NAMESPACE}" deploy/jupyter -c jupyter -- sh -c 
 | T27 과제 Git 저장소 | | |
 | T28 대기 중 변경 합치기 | | |
 | T29 이전 사전 점검 | | |
-| T30 공용 pip 폴더 · 과제 GCS 버킷 · VM 호환 이미지 | | |
+| T30 공용 pip 폴더 · 과제 GCS 버킷 · VM 호환 이미지 | ① 1차 실패 → 수정 | 2026-12-07 REQ-IMG-20261207045211 · gcloud 없는 바탕 이미지에서 gcloud-sdk 작업 중단 (dpkg-query 종료 코드 1) → 수정 · ② 미시험 |
 
 ## 이 절차에 없는 것
 
