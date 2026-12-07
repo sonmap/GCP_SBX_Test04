@@ -251,6 +251,49 @@ class QueueTests(GcsTestCase):
             self.assertEqual([blob.name.split('-', 1)[1] for blob in p.queue_blobs()],
                              ['REQ-T01-000003.json', 'REQ-T01-000004.json', 'REQ-T01-000005.json'])
 
+    def test_a_queued_start_is_applied_directly_once_the_task_is_free(self):
+        # T30: "시작" pressed while a size change of the same task deploys. It waits,
+        # and when that deployment ends it scales at once instead of running a build.
+        stopped = task_doc('task01', action='UPDATE', document_version=3)
+        stopped['workload']['running'] = False
+        put(self.store, 'tasks/task01/applied-request.json', stopped)
+        with mock.patch.dict(os.environ, {'MAX_PARALLEL_DEPLOYMENTS': '0'}):
+            self.dispatch('task01', 'REQ-T01-000001')
+            start = copy.deepcopy(stopped)
+            start['workload']['running'] = True
+            with mock.patch.object(p, 'find_build', return_value=Build('b-REQ-T01-000001', 'WORKING')):
+                waiting = self.dispatch('task01', 'REQ-T01-000002', action='UPDATE', document_version=4,
+                                        workload=start['workload'])
+            self.assertEqual(waiting['status'], 'WAITING')
+            with mock.patch.object(p, 'find_build', return_value=Build('b-REQ-T01-000001', 'SUCCESS')), \
+                    mock.patch.object(p, 'google_session'), \
+                    mock.patch.object(p, 'apply_running', return_value=[{'deployment': 'jupyter', 'replicas': 1}]) as scaled, \
+                    mock.patch.object(p, 'start_any_build') as build:
+                started = p.drain_queue()
+            build.assert_not_called()
+            scaled.assert_called_once()
+            self.assertEqual(started, [{'request_id': 'REQ-T01-000002', 'task': 'task01', 'mode': 'direct'}])
+            self.assertTrue(read(self.store, 'tasks/task01/applied-request.json')['workload']['running'])
+            body, code = p.request_status('REQ-T01-000002')
+            self.assertEqual((code, body['status'], body['mode']), (200, 'SUCCEEDED', 'direct'))
+            self.assertNotIn('locks/task-task01.json', self.store.objects)
+            self.assertEqual(p.queue_blobs(), [])
+
+    def test_a_queued_size_change_still_builds(self):
+        put(self.store, 'tasks/task01/applied-request.json', task_doc('task01', action='UPDATE', document_version=3))
+        with mock.patch.dict(os.environ, {'MAX_PARALLEL_DEPLOYMENTS': '0'}):
+            self.dispatch('task01', 'REQ-T01-000001')
+            bigger = task_doc('task01')['workload']
+            bigger['memory_gib'] = bigger.get('memory_gib', 8) * 2
+            with mock.patch.object(p, 'find_build', return_value=Build('b-REQ-T01-000001', 'WORKING')):
+                self.dispatch('task01', 'REQ-T01-000002', action='UPDATE', document_version=4, workload=bigger)
+            with mock.patch.object(p, 'find_build', return_value=Build('b-REQ-T01-000001', 'SUCCESS')), \
+                    mock.patch.object(p, 'apply_running') as scaled, \
+                    mock.patch.object(p, 'start_any_build', side_effect=lambda payload, *args: Started(f"b-{payload['request_id']}")):
+                started = p.drain_queue()
+            scaled.assert_not_called()
+            self.assertEqual([item.get('operation', '').split('/')[-1] for item in started], ['b-REQ-T01-000002'])
+
     def test_coalescing_can_be_switched_off(self):
         with mock.patch.dict(os.environ, {'MAX_PARALLEL_DEPLOYMENTS': '0', 'COALESCE_QUEUED_UPDATES': 'false'}):
             self.dispatch('task01', 'REQ-T01-000001')

@@ -1520,6 +1520,8 @@ task01 에 배포가 진행 중일 때 (예: 이미지 변경 요청 직후) 같
 
 `COALESCE_QUEUED_UPDATES: "false"` 이면 예전처럼 차례로 실행.
 
+**배포 중 시작 · 종료** · 다른 변경이 배포 중일 때 누른 시작 · 종료는 `WAITING` 으로 기다렸다가, 앞 배포가 끝나면 빌드 없이 바로 적용됨 (요청 화면 `SUCCEEDED` · `mode: direct`). 2026-12-07 T30 중 발견: 크기 변경 배포 중 누른 "시작" 이 전체 빌드로 돌면서 몇 분 동안 Pod 0개 → URL 에 `unconditional drop overload`.
+
 ## T29. 이전 사전 점검 (00_precheck.py)
 
 기존 VM 이 있는 환경 (운영 · 폐쇄망) 에서 실행. Test 환경에는 `lguplus-deeplearning` 저장소 · 노트북 VM 이 없으므로 저장소 경로를 시험 이미지로 바꿔 `image` 판정만 확인.
@@ -1598,7 +1600,7 @@ kubectl exec --namespace="${TASK_NAMESPACE}" deploy/jupyter -c jupyter -- sh -c 
 | T27 과제 Git 저장소 | | |
 | T28 대기 중 변경 합치기 | | |
 | T29 이전 사전 점검 | | |
-| T30 공용 pip 폴더 · 과제 GCS 버킷 · VM 호환 이미지 | ① 1차 실패 → 수정 | 2026-12-07 REQ-IMG-20261207045211 · gcloud 없는 바탕 이미지에서 gcloud-sdk 작업 중단 (dpkg-query 종료 코드 1) → 수정 · ② 미시험 |
+| T30 공용 pip 폴더 · 과제 GCS 버킷 · VM 호환 이미지 | ① 1차 실패 → 수정 · 배포 중 시작 지연 → 수정 | 2026-12-07 REQ-IMG-20261207045211 · gcloud 없는 바탕 이미지에서 gcloud-sdk 작업 중단 (dpkg-query 종료 코드 1) → 수정 · ② 미시험 |
 
 ## 이 절차에 없는 것
 

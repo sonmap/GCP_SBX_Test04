@@ -2207,6 +2207,34 @@ def dispatch_deploy(payload: dict, request_uri: str, bundle_prefix: str) -> dict
     return {"status": "ACCEPTED", "operation": operation, "duplicate": duplicate}
 
 
+def apply_queued_runtime_update(payload: dict, raw: bytes, prefix: str) -> bool:
+    """A queued UPDATE that, now that the task's earlier deployment has finished,
+    only changes running flags / schedule is applied directly instead of a build.
+
+    Example (T30, 2026-12-07): "시작" pressed while a size change was deploying
+    waited for the queue and then ran a whole build (minutes with no Pod and
+    "unconditional drop overload" on the URL). Now it scales at once when the
+    earlier deployment ends. Returns True when applied."""
+    if payload.get("action") != "UPDATE" or os.environ.get("DIRECT_RUNTIME_UPDATES", "true") != "true":
+        return False
+    applied = load_applied_request(task_of(payload))
+    if applied is None or lifecycle_status(applied) != "ACTIVE" or not only_runtime_changes(payload, applied):
+        return False
+    try:
+        result = apply_runtime_update(payload, raw, applied.get("source"))
+    except Exception:
+        app.logger.exception("queued request %s: direct update failed; starting a build", payload["request_id"])
+        return False
+    # The bundle prefix answers GET /requests/<id> the same way as the direct record.
+    bucket = bundle_bucket()
+    bucket.blob(f"{prefix}/result.json").upload_from_string(
+        json.dumps(result, indent=2, ensure_ascii=False).encode(), content_type="application/json")
+    bucket.blob(f"{prefix}/dispatch.json").upload_from_string(json.dumps({
+        "request_id": payload["request_id"], "status": "APPLIED", "mode": "direct", "applied_at": result["applied_at"],
+    }).encode(), content_type="application/json")
+    return True
+
+
 def drain_queue(max_starts: int = 20) -> list[dict]:
     """Start queued requests, oldest first. A task's requests keep their order."""
     started, held_tasks = [], set()
@@ -2235,7 +2263,12 @@ def drain_queue(max_starts: int = 20) -> list[dict]:
             continue
         _, prefix = parse_gs_uri(entry["bundle_prefix"])
         try:
-            payload = json.loads(bucket.blob(f"{prefix}/approved-request.json").download_as_bytes())
+            raw = bucket.blob(f"{prefix}/approved-request.json").download_as_bytes()
+            payload = json.loads(raw)
+            if apply_queued_runtime_update(payload, raw, prefix):
+                release_task_lease(task, request_id)
+                started.append({"request_id": request_id, "task": task, "mode": "direct"})
+                continue
             operation, _ = start_build_once(payload, entry["request_uri"], entry["bundle_prefix"], waiting=True)
             started.append({"request_id": request_id, "task": task, "operation": operation})
         except Exception as error:
