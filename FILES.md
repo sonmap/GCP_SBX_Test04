@@ -184,6 +184,7 @@ flowchart LR
 | `06.portal/portal-guide/README.md` | 실제 포탈 개발 가이드 (호출 순서 · JSON · 상태 값 · DB · 선택 기능) |
 | `06.portal/portal-guide/screen-catalog.md` | 시험 포탈 화면 18장 썸네일 · 화면별 정의 · 구현 내용 · 관련 요구 (`screens/thumbs/`, `screens/00-thumbnails.png`) |
 | `06.portal/portal-guide/customer-support-evidence.md` | 고객 제출용 요구사항 지원 확인서 (Q1-1~Q4-3 · S1~S25 지원 여부 + 화면 썸네일) |
+| `06.portal/portal-guide/customer-support-evidence.html` | 위 확인서의 단일 파일판 (화면 내장 · 브라우저로 바로 열림 · md 에서 생성) |
 | `06.portal/portal-guide/requirements-gaps.md` | 요구사항분석 xlsx (12/01) 보완 사항: 고칠 문구 · 빠진 구현 항목 · 다뤄지지 않은 주제 |
 | `06.portal/portal-guide/requirements-matching.md` | 요구사항분석·사용자시나리오 (2026-12-01 xlsx) ↔ 시험 포탈 화면 충족 확인 (`screens/` 캡처 18장) |
 | `06.portal/portal-guide/openapi.json` | OpenAPI 3.1 (`api_spec.py` 가 생성 · 손으로 고치지 않음) |
