@@ -183,6 +183,7 @@ flowchart LR
 | `04.tests/e2e-test/README.md` | 실환경 시험 T3 ~ T23 · 결과 기록표 (실제 업무가 아니라 시험 절차라 04.tests 아래) |
 | `06.portal/portal-guide/README.md` | 실제 포탈 개발 가이드 (호출 순서 · JSON · 상태 값 · DB · 선택 기능) |
 | `06.portal/portal-guide/screen-catalog.md` | 시험 포탈 화면 18장 썸네일 · 화면별 정의 · 구현 내용 · 관련 요구 (`screens/thumbs/`, `screens/00-thumbnails.png`) |
+| `06.portal/portal-guide/requirements-gaps.md` | 요구사항분석 xlsx (12/01) 보완 사항: 고칠 문구 · 빠진 구현 항목 · 다뤄지지 않은 주제 |
 | `06.portal/portal-guide/requirements-matching.md` | 요구사항분석·사용자시나리오 (2026-12-01 xlsx) ↔ 시험 포탈 화면 충족 확인 (`screens/` 캡처 18장) |
 | `06.portal/portal-guide/openapi.json` | OpenAPI 3.1 (`api_spec.py` 가 생성 · 손으로 고치지 않음) |
 | `06.portal/portal-guide/portal_client.py` | 포탈 개발자용 참조 클라이언트 |
