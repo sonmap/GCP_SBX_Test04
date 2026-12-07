@@ -15,6 +15,23 @@
 
 ## 0. 공통
 
+### 0-0. 전체 그림
+
+**① 구성도: 포탈 · VPC · GKE 프로젝트**
+포탈은 요청 버킷 (GCS) 업로드와 Cloud Run 호출만 함 · 그 뒤 인프라 생성은 플랫폼이 처리함 · 과제원은 내부 ALB 로 노트북에 접속함
+
+<a href="screens/20-portal-vpc-gke-flow.png"><img src="screens/20-portal-vpc-gke-flow.png" width="900"></a>
+
+**② 처리 순서: 신청 → 업로드 → 호출 → 조회**
+바로 적용 (200) · 배포 (202 후 조회) · 거절 (400) 세 경우로 나뉨
+
+<a href="screens/21-portal-request-sequence.png"><img src="screens/21-portal-request-sequence.png" width="900"></a>
+
+**③ 포탈 DB 구조 (PostgreSQL)**
+요청 이력 (`sbx_request`) 과 과제원 매핑 (`sbx_task_member`) 이 핵심임 · 과제 표는 플랫폼에서 읽어 온 사본임
+
+<a href="screens/22-portal-db-erd.png"><img src="screens/22-portal-db-erd.png" width="900"></a>
+
 ### 0-1. 모든 쓰기 요청의 처리 순서
 
 | 순서 | 처리 | DB |
