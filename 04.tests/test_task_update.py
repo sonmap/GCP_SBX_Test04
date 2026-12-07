@@ -57,6 +57,9 @@ class UpdateTaskTests(unittest.TestCase):
         for field in ('host_aliases', 'hostname'):
             self.assertNotIn(field, cleared['workload'])
         self.assertNotIn('env', cleared['workload']['containers'][0])
+        _, folders = self.update(shared_site_packages='/opt/conda/dlk/site-packages', gcs_mount='/home/jupyter/gcs')
+        self.assertEqual(folders['workload']['shared_site_packages'], '/opt/conda/dlk/site-packages')
+        self.assertEqual(folders['workload']['gcs_mount'], {'path': '/home/jupyter/gcs'})
 
     def test_stop_is_a_direct_update(self):
         current, document = self.update(running='false')

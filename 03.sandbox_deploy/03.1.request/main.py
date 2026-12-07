@@ -179,6 +179,18 @@ def git_build_env(payload: dict) -> list[str]:
     return [f"{key}={value}" for key, value in values.items()]
 
 
+DATA_MOUNT_PATH = "/home/jupyter"  # 50-workload data_mount_path
+
+
+def gcs_mount_variables(payload: dict) -> dict | None:
+    """Task bucket as a folder in the Pod (Cloud Storage FUSE CSI). None = off."""
+    mount = payload["workload"].get("gcs_mount")
+    if mount is None:
+        return None
+    return {"bucket": payload["data"]["gcs_bucket"], "path": mount.get("path", f"{DATA_MOUNT_PATH}/gcs"),
+            "read_only": mount.get("read_only", False)}
+
+
 def hub_auth_mode() -> str:
     """oauth = real login server. dummy = no login check, for tests only."""
     mode = os.environ.get("HUB_AUTH_MODE", "oauth")
@@ -336,6 +348,8 @@ def workload_variables(payload: dict) -> dict:
         "host_aliases": workload.get("host_aliases", []),
         "notebook_pip": workload.get("notebook_pip", "image"),
         "git_secret": git_secret_path(payload),
+        "shared_site_packages": workload.get("shared_site_packages", ""),
+        "gcs_mount": gcs_mount_variables(payload),
         "hub_config_managed": workload.get("hub_config", "MANAGED") == "MANAGED",
         "hub_auth_mode": hub_auth_mode(),
         "hub_oauth_base_url": os.environ.get("HUB_OAUTH_BASE_URL", ""),
@@ -552,7 +566,7 @@ def validate_workload_shape(payload: dict) -> None:
             if field not in workload:
                 raise ValueError(f"workload.{field} is required when compute=vm")
         for field in ("pods", "containers", "packages", "cpu", "memory_gib", "hostname", "host_aliases",
-                      "notebook_pip"):
+                      "notebook_pip", "shared_site_packages", "gcs_mount"):
             if field in workload:
                 raise ValueError(f"workload.{field} is not used when compute=vm")
         check_storage(workload["storage"], "workload.storage")
@@ -566,6 +580,13 @@ def validate_workload_shape(payload: dict) -> None:
         raise ValueError("workload.vm requires compute=vm")
     if "pods" in workload and "hostname" in workload:
         raise ValueError("workload.hostname is for the single Pod; use pods[].hostname")
+    if "gcs_mount" in workload and not payload["data"].get("gcs_bucket"):
+        raise ValueError("workload.gcs_mount needs data.gcs_bucket (the task bucket to mount)")
+    for field in ("shared_site_packages", "gcs_mount"):
+        value = workload.get(field)
+        target = value if isinstance(value, str) else (value or {}).get("path", f"{DATA_MOUNT_PATH}/gcs")
+        if value is not None and target.rstrip("/") in ("", DATA_MOUNT_PATH, "/etc/jupyterhub"):
+            raise ValueError(f"workload.{field}: {target} would hide the data disk or the Hub config")
     git_provider()
 
     if "pods" in workload:
@@ -1621,14 +1642,28 @@ def google_cloud_apt_package(item: str) -> bool:
     return name == "kubectl" or name.startswith("google-cloud-cli")
 
 
+# Image presets: reviewed scripts (image-presets/*.sh) for what the notebook VM
+# startup script did at every boot. A request can only pick them by name.
+IMAGE_PRESETS = {path.stem: path.read_text(encoding="utf-8")
+                 for path in sorted(Path(__file__).with_name("image-presets").glob("*.sh"))}
+# Before the apt step (repairs apt keys) / after it (needs the distribution's packages).
+PRESETS_BEFORE_APT, PRESETS_AFTER_APT = ("gcloud-sdk",), ("gcc11", "python-build")
+
+
 def image_build_files(payload: dict) -> dict[str, str]:
     """Build context of a derived image. Package names only ever reach the build
     as file contents, never as shell text."""
     image = payload["image"]
+    presets = image.get("presets", [])
+    unknown = sorted(set(presets) - set(IMAGE_PRESETS))
+    if unknown:
+        raise ValueError(f"unknown image preset: {unknown}")
     dockerfile = [
         "ARG BASE", "FROM ${BASE}", "ARG BASE_USER=root", "USER root",
-        "COPY apt.txt requirements.txt sudoers /tmp/sandbox-build/",
+        "COPY apt.txt requirements.txt sudoers " + "".join(f"preset-{name}.sh " for name in presets)
+        + "/tmp/sandbox-build/",
     ]
+    dockerfile += [f"RUN bash /tmp/sandbox-build/preset-{name}.sh" for name in PRESETS_BEFORE_APT if name in presets]
     if any(google_cloud_apt_package(item) for item in image.get("apt", [])):
         # google-cloud-cli* is not in the distribution's own repositories: add
         # Google's signed apt repository first (Debian / Ubuntu bases).
@@ -1650,6 +1685,7 @@ def image_build_files(payload: dict) -> dict[str, str]:
         "&& xargs -a /tmp/sandbox-build/apt.txt apt-get install -y --no-install-recommends "
         "&& rm -rf /var/lib/apt/lists/*; fi",
     ]
+    dockerfile += [f"RUN bash /tmp/sandbox-build/preset-{name}.sh" for name in PRESETS_AFTER_APT if name in presets]
     if image.get("sudoers"):
         # Rules the notebook VM added at boot (e.g. R for every member, F1). The
         # file is checked by visudo; a wrong line fails the build, not the Pod.
@@ -1674,6 +1710,7 @@ def image_build_files(payload: dict) -> dict[str, str]:
         "apt.txt": "".join(f"{item}\n" for item in image.get("apt", [])),
         "requirements.txt": "".join(f"{item}\n" for item in image.get("pip", [])),
         "sudoers": "".join(f"{item}\n" for item in image.get("sudoers", [])),
+        **{f"preset-{name}.sh": IMAGE_PRESETS[name] for name in presets},
     }
 
 
@@ -1681,8 +1718,8 @@ def start_image_build(payload: dict):
     image = payload["image"]
     if not any(image["base"].startswith(prefix) for prefix in env_list("IMAGE_REGISTRY_PREFIXES")):
         raise ValueError(f"image registry is not allowed: {image['base'].split('@')[0]}")
-    if not image.get("pip") and not image.get("apt") and not image.get("sudoers"):
-        raise ValueError("image.pip, image.apt or image.sudoers is required")
+    if not any(image.get(field) for field in ("pip", "apt", "sudoers", "presets")):
+        raise ValueError("image.pip, image.apt, image.sudoers or image.presets is required")
     project, region = os.environ["SBX_GKE_PROJECT"], os.environ["GCP_REGION"]
     target = image_build_target(payload)
     commands = ["set -euo pipefail", "mkdir -p /workspace/context", "cd /workspace/context"]

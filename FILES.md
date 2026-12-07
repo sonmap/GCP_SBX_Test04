@@ -1,6 +1,6 @@
 # 저장소 파일 안내 (GCP_SBX_Test04)
 
-폴더 · 파일 하나하나의 역할과 언제 쓰는지 정리함. 기준 2026-12-04 · 195개 파일.
+폴더 · 파일 하나하나의 역할과 언제 쓰는지 정리함. 기준 2026-12-07 · 198개 파일.
 
 ```mermaid
 flowchart LR
@@ -65,6 +65,7 @@ flowchart LR
 | `image-build.schema.json` | 실행 | 이미지 생성 (BUILD_IMAGE) 규격 |
 | `task-operation.schema.json` | 실행 | 선택 기능 ARCHIVE · DELETE · RETRY · UPGRADE 규격 |
 | `gpu-catalog.json` | 설정 | GKE Pod GPU 목록 (서울 제공 모델 · 존 · 허용 개수 · 참고 가격). `GET /gpus` · 포탈 가격표의 원본 · 고치면 릴리스 |
+| `image-presets/gcloud-sdk.sh` · `gcc11.sh` · `python-build.sh` | 실행 | 이미지 만들기의 VM 호환 작업 (VM 시작 스크립트가 부팅마다 하던 SDK 업그레이드 · apt 키 · gcc 11 · libstdc++ · 빌드 라이브러리를 이미지에 한 번) |
 | `Dockerfile` · `requirements.txt` | 실행 | Provisioner 이미지 |
 | `README.md` | 문서 | Provisioner 설명 |
 | `examples/v21-*.json` (16개) | 시험 | 2.1 요청 예시. `submit-request.sh` · 테스트 · API 명세가 씀 (신규 Pod 1개 `v21-task01-create` · 시작 · 종료 · 일정 · Pod 여러 개 · GPU VM · SCALE · 이미지 · 보관 · 삭제 · 재시도 · 갱신) |

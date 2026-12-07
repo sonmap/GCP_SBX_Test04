@@ -203,6 +203,26 @@ class DocumentTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, message):
                 documents.new_task_document(CONFIG, dict(form, **{field: value}), 'a@sonmap.net', SOURCE)
 
+    def test_shared_site_packages_gcs_and_presets_from_the_forms(self):
+        form = dict(NEW_FORM, vm_box='1', shared_site_packages='on', shared_site_packages_path='/opt/conda/dlk/site-packages',
+                    gcs_mount='on', gcs_mount_path='/home/jupyter/gcs')
+        document = documents.new_task_document(CONFIG, form, 'admin@sonmap.net', SOURCE)
+        self.assertEqual(schema_errors(document), [])
+        self.assertEqual(document['workload']['shared_site_packages'], '/opt/conda/dlk/site-packages')
+        self.assertEqual(document['workload']['gcs_mount'], {'path': '/home/jupyter/gcs'})
+        current = make_request()
+        size = current['workload']
+        base = {'running': 'on', 'cpu': str(size['cpu']), 'memory_gib': str(size['memory_gib']),
+                'disk_gb': str(size['storage']['size_gb']), 'notebook_pip': 'image', 'vm_box': '1',
+                'shared_site_packages_path': '/opt/conda/dlk/site-packages', 'gcs_mount_path': '/home/jupyter/gcs'}
+        self.assertEqual(documents.changed_fields(documents.apply_task_form(current, base), current), [])
+        on = documents.apply_task_form(current, {**base, 'gcs_mount': 'on', 'gcs_mount_read_only': 'on'})
+        self.assertEqual(on['workload']['gcs_mount'], {'path': '/home/jupyter/gcs', 'read_only': True})
+        image = documents.image_document({'name': 'vm-compat', 'tag': 'v1', 'base': IMAGE,
+                                          'preset_gcc11': 'on', 'preset_gcloud-sdk': 'on'}, 'user01@sonmap.net')
+        self.assertEqual(image['image']['presets'], ['gcloud-sdk', 'gcc11'])
+        self.assertEqual(schema_errors(image), [])
+
     def test_vm_parity_box_leaves_an_existing_task_alone(self):
         current = make_request()
         size = current['workload']
@@ -278,7 +298,7 @@ class DocumentTests(unittest.TestCase):
         image = documents.image_document({'name': 'jupyter-ml', 'tag': 'v1', 'base': IMAGE, 'pip': 'tensorflow==2.16.1',
                                           'apt': 'openjdk-17-jre-headless', 'description': 'ML'}, 'user01@sonmap.net')
         self.assertEqual(schema_errors(image), [])
-        with self.assertRaisesRegex(ValueError, 'sudoers 줄을 하나 이상'):
+        with self.assertRaisesRegex(ValueError, 'VM 호환 작업을 하나 이상'):
             documents.image_document({'name': 'x1', 'tag': 'v1', 'base': IMAGE}, 'user01@sonmap.net')
         sudo = documents.image_document({'name': 'jupyter-r', 'tag': 'v1', 'base': IMAGE,
                                          'sudoers': '# R for every member (VM F1)\nALL ALL=(root) NOPASSWD: /opt/conda/lib/R/bin/R, /usr/bin/apt-get'},
@@ -446,6 +466,7 @@ class PortalScreenTests(unittest.TestCase):
         self.post('/sync')
         page = self.client.get('/tasks/sbx03').get_data(as_text=True)
         for text in ('VM 이전 호환', 'name="env"', 'name="host_aliases"', 'name="hostname"', '과제 Git 저장소 만들기',
+                     'name="shared_site_packages"', 'name="gcs_mount"', 'docker commit 없음',
                      '<option value="image" selected>'):
             self.assertIn(text, page)
         page = self.client.get('/tasks/new').get_data(as_text=True)

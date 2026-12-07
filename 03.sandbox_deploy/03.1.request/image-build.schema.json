@@ -113,6 +113,19 @@
             "pattern": "^(%?[a-z_][a-z0-9_.-]{0,31}|ALL)( *, *(%?[a-z_][a-z0-9_.-]{0,31}|ALL))* +(ALL|[A-Za-z0-9_.-]+) *= *(\\((ALL|[a-z_][a-z0-9_-]{0,31})(:(ALL|[a-z_][a-z0-9_-]{0,31}))?\\) *)?(NOPASSWD: *)?(ALL|/[A-Za-z0-9_./*-]+( [A-Za-z0-9_./*=-]+)*)( *, *(ALL|/[A-Za-z0-9_./*-]+( [A-Za-z0-9_./*=-]+)*))*$"
           },
           "description": "sudoers 줄 (/etc/sudoers.d/sandbox 에 들어감 · 빌드에서 visudo 로 검사). 사용자 규칙만 허용 (Defaults · #include · 별칭 불가). 예: ALL ALL=(root) NOPASSWD: /opt/conda/lib/R/bin/R (VM 시작 스크립트가 부팅마다 넣던 R 권한)"
+        },
+        "presets": {
+          "type": "array",
+          "uniqueItems": true,
+          "maxItems": 3,
+          "items": {
+            "enum": [
+              "gcloud-sdk",
+              "gcc11",
+              "python-build"
+            ]
+          },
+          "description": "검증된 작업 묶음 (VM 시작 스크립트가 부팅마다 하던 일을 이미지에 한 번 반영). gcloud-sdk = NVIDIA · Google apt 키 교체 + gcloud SDK 업그레이드 · gcc11 = gcc · g++ 11 + conda 컴파일러 · libstdc++ 링크 · python-build = pip 소스 빌드용 라이브러리 (sqlite · bz2 · ffi · ssl 등). 내용은 03.1.request/image-presets/*.sh"
         }
       }
     }

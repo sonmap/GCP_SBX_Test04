@@ -20,6 +20,8 @@ same way the portal does. Keys:
     hostname=<name>           hostname of the Pod (Pod 1개 과제 · "hostname=" removes it)
     notebook_pip=user|task|image  where pip install in a notebook goes
     repository=true|false     task Git repository
+    shared_site_packages=<path>   shared pip folder on the data disk, e.g. /opt/conda/dlk/site-packages ("" = off)
+    gcs_mount=<path>          task GCS bucket as a folder, e.g. /home/jupyter/gcs ("" = off)
 """
 import copy
 import json
@@ -75,7 +77,7 @@ def apply_changes(document: dict, changes: dict[str, str]) -> dict:
             if value:
                 model, _, count = value.partition(":")
                 workload["gpu"] = {"type": model, "count": int(count or 1)}
-        elif key.startswith(("env.", "host.")) or key in ("hostname", "notebook_pip"):
+        elif key.startswith(("env.", "host.")) or key in ("hostname", "notebook_pip", "shared_site_packages", "gcs_mount"):
             if workload.get("compute", "gke") != "gke":
                 raise ValueError(f"{key} 는 GKE Pod 과제에서만 바꿀 수 있습니다")
             name = key.split(".", 1)[1] if "." in key else ""
@@ -97,6 +99,10 @@ def apply_changes(document: dict, changes: dict[str, str]) -> dict:
                     workload["host_aliases"] = aliases
             elif key == "hostname" and "pods" in workload:
                 raise ValueError("Pod 여러 개 과제는 포탈의 JSON 직접 수정에서 pods[].hostname 을 바꾸세요")
+            elif key == "gcs_mount":
+                workload.pop(key, None)
+                if value:
+                    workload[key] = {"path": value}
             else:
                 workload.pop(key, None)
                 if value:

@@ -17,6 +17,7 @@
 #   --apt NAME             OS 패키지 (여러 번 지정 가능)
 #   --apt-file FILE        OS 패키지 파일 (한 줄에 하나)
 #   --sudoers LINE         sudoers 줄 (여러 번 지정 가능 · 예: 'ALL ALL=(root) NOPASSWD: /opt/conda/lib/R/bin/R')
+#   --preset NAME          VM 호환 작업: gcloud-sdk · gcc11 · python-build (여러 번 지정 가능)
 #   --index-url URL        패키지 저장소 주소 (생략 = 이미지 기본값)
 #   --description TEXT     설명
 #   --requested-by EMAIL   요청자 (생략 = user01@sonmap.net)
@@ -32,7 +33,7 @@ PLACEHOLDER_BASE="${AR_REPO}/replace-me-jupyter@sha256:$(printf '0%.0s' $(seq 64
 
 IMAGE_NAME=""; IMAGE_TAG=""; BASE_IMAGE=""; INDEX_URL=""; DESCRIPTION=""
 REQUESTED_BY="${ADMIN_ACCOUNT}"; DRY_RUN="false"; WATCH=""
-PIP_PACKAGES=(); APT_PACKAGES=(); SUDOERS_LINES=()
+PIP_PACKAGES=(); APT_PACKAGES=(); SUDOERS_LINES=(); PRESETS=""
 
 read_list_file() {
   [ -f "$1" ] || { echo "파일 없음: $1" >&2; exit 1; }
@@ -49,20 +50,21 @@ while [ $# -gt 0 ]; do
     --apt) APT_PACKAGES+=("$2"); shift 2 ;;
     --apt-file) while IFS= read -r line; do APT_PACKAGES+=("$line"); done < <(read_list_file "$2"); shift 2 ;;
     --sudoers) SUDOERS_LINES+=("$2"); shift 2 ;;
+    --preset) PRESETS="${PRESETS:+${PRESETS},}$2"; shift 2 ;;
     --index-url) INDEX_URL="$2"; shift 2 ;;
     --description) DESCRIPTION="$2"; shift 2 ;;
     --requested-by) REQUESTED_BY="$2"; shift 2 ;;
     --dry-run) DRY_RUN="true"; shift ;;
     --watch) WATCH="--watch"; shift ;;
-    -h|--help) sed -n '2,26p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,27p' "$0"; exit 0 ;;
     *) echo "알 수 없는 옵션: $1 (--help 참고)" >&2; exit 1 ;;
   esac
 done
 
 [ -n "${IMAGE_NAME}" ] || { echo "--name 이 필요합니다" >&2; exit 1; }
 [ -n "${IMAGE_TAG}" ] || { echo "--tag 가 필요합니다" >&2; exit 1; }
-[ "${#PIP_PACKAGES[@]}" -gt 0 ] || [ "${#APT_PACKAGES[@]}" -gt 0 ] || [ "${#SUDOERS_LINES[@]}" -gt 0 ] \
-  || { echo "--pip · --apt · --sudoers 중 하나 이상 필요합니다" >&2; exit 1; }
+[ "${#PIP_PACKAGES[@]}" -gt 0 ] || [ "${#APT_PACKAGES[@]}" -gt 0 ] || [ "${#SUDOERS_LINES[@]}" -gt 0 ] || [ -n "${PRESETS}" ] \
+  || { echo "--pip · --apt · --sudoers · --preset 중 하나 이상 필요합니다" >&2; exit 1; }
 
 # 바탕 이미지: 생략 -> submit-request.sh 가 시험 Jupyter 이미지 digest 로 채움.
 #              <이름>:<태그> -> 저장소에서 digest 를 찾아 고정.
@@ -82,10 +84,11 @@ esac
 mkdir -p "${ROOT}/.local"
 OUT="${ROOT}/.local/build-image-request.json"
 python3 - "${OUT}" "${IMAGE_NAME}" "${IMAGE_TAG}" "${BASE_IMAGE}" "${INDEX_URL}" "${DESCRIPTION}" "${REQUESTED_BY}" \
-  "${ROOT}/03.sandbox_deploy/03.1.request/image-build.schema.json" "${#PIP_PACKAGES[@]}" "${#APT_PACKAGES[@]}" \
+  "${ROOT}/03.sandbox_deploy/03.1.request/image-build.schema.json" "${PRESETS}" "${#PIP_PACKAGES[@]}" "${#APT_PACKAGES[@]}" \
   ${PIP_PACKAGES[@]+"${PIP_PACKAGES[@]}"} ${APT_PACKAGES[@]+"${APT_PACKAGES[@]}"} ${SUDOERS_LINES[@]+"${SUDOERS_LINES[@]}"} <<'PY'
 import json, re, sys
-out, name, tag, base, index_url, description, requested_by, schema, pip_count, apt_count, *packages = sys.argv[1:]
+out, name, tag, base, index_url, description, requested_by, schema, presets, pip_count, apt_count, *packages = sys.argv[1:]
+presets = [item for item in presets.split(",") if item]
 pip_count, apt_count = int(pip_count), int(apt_count)
 pip, apt = packages[:pip_count], packages[pip_count:pip_count + apt_count]
 sudoers = packages[pip_count + apt_count:]
@@ -119,6 +122,12 @@ if apt:
     image["apt"] = apt
 if sudoers:
     image["sudoers"] = sudoers
+if presets:
+    allowed = json.load(open(schema, encoding="utf-8"))["properties"]["image"]["properties"]["presets"]["items"]["enum"]
+    wrong = [item for item in presets if item not in allowed]
+    if wrong:
+        sys.exit(f"알 수 없는 --preset {wrong} (가능: {allowed})")
+    image["presets"] = list(dict.fromkeys(presets))
 if index_url:
     image["index_url"] = index_url
 if description:

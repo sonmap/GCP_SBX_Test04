@@ -15,7 +15,7 @@
 #   ./03.sandbox_deploy/update-task.sh task01 notebook_pip=user repository=true --watch
 #
 # Keys: running cpu memory_gib disk_gb image pip upgrade_pip stop start exempt_until gpu
-#       env.<NAME> host.<IP> hostname notebook_pip repository
+#       env.<NAME> host.<IP> hostname notebook_pip repository shared_site_packages gcs_mount
 # (see task_update.py). Add --dry-run to only write the request file.
 set -euo pipefail
 

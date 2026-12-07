@@ -102,3 +102,19 @@ variable "oauth_secret_name" {
   type        = string
   description = "Name of the hub-oauth Secret, \"\" when the Hub does not use OAuth."
 }
+
+variable "shared_site_packages" {
+  type        = string
+  default     = ""
+  description = "Shared pip folder of the notebook VM image (e.g. /opt/conda/dlk/site-packages), kept on the data disk. \"\" = off."
+}
+
+variable "gcs_mount" {
+  type = object({
+    bucket    = string
+    path      = string
+    read_only = bool
+  })
+  default     = null
+  description = "Task bucket as a folder in the Pod (Cloud Storage FUSE CSI). null = off."
+}

@@ -139,6 +139,44 @@ HUB_VALUES = {
 }
 
 
+class PodFolderTests(unittest.TestCase):
+    """Shared pip folder on the data disk and the task bucket (Cloud Storage FUSE CSI)."""
+    module = (MODULE / 'modules/jupyter-pod/main.tf').read_text()
+
+    def test_off_by_default_so_existing_pods_stay(self):
+        variables = (MODULE / 'modules/jupyter-pod/variables.tf').read_text()
+        self.assertRegex(variables, r'variable "shared_site_packages" \{\s*type\s*= string\s*default\s*= ""')
+        self.assertRegex(variables, r'variable "gcs_mount" \{[^}]*\}\)\s*default\s*= null')
+        self.assertIn('var.gcs_mount == null ? {} : {', self.module)
+        self.assertIn('for_each = var.shared_site_packages != "" ? [1] : []', self.module)
+
+    def test_mounts(self):
+        self.assertIn('"gke-gcsfuse/volumes" = "true"', self.module)
+        self.assertIn('driver    = "gcsfuse.csi.storage.gke.io"', self.module)
+        self.assertIn('bucketName = var.gcs_mount.bucket', self.module)
+        self.assertIn('sub_path   = local.shared_site_packages_dir', self.module)
+        self.assertIn('spec[0].template[0].spec[0].init_container[1].security_context', self.module)
+
+    def test_seed_script_copies_once(self):
+        script = re.search(r'shared_site_packages_script = <<-EOT\n(.*?)\n\s*EOT', self.module, re.S).group(1)
+        with tempfile.TemporaryDirectory() as temp:
+            data, image = Path(temp, 'data'), Path(temp, 'image')
+            (image / 'pkg').mkdir(parents=True)
+            (image / 'pkg' / '__init__.py').write_text('x')
+            text = script.replace('${var.data_mount_path}', str(data)).replace(
+                '${local.shared_site_packages_dir}', '.sandbox/shared-site-packages').replace(
+                '${var.shared_site_packages}', str(image))
+            subprocess.run(['sh', '-c', text], check=True, capture_output=True)
+            target = data / '.sandbox/shared-site-packages'
+            self.assertTrue((target / 'pkg/__init__.py').exists())
+            (image / 'pkg' / 'new.py').write_text('y')
+            (target / 'pkg/__init__.py').write_text('changed on the disk')
+            subprocess.run(['sh', '-c', text], check=True, capture_output=True)
+            self.assertFalse((target / 'pkg/new.py').exists())           # seeded once
+            self.assertEqual((target / 'pkg/__init__.py').read_text(), 'changed on the disk')
+            self.assertEqual(oct(target.stat().st_mode & 0o777), '0o777')
+
+
 class LoginSwitchTests(unittest.TestCase):
     template = (MODULE / 'templates/jupyterhub_config.py.tftpl').read_text()
 

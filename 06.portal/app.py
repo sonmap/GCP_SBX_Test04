@@ -63,6 +63,9 @@ def create_app(config: dict | None = None, database: Database | None = None, pro
     # {{ items|selectattr('zones', 'contains', zone) }}: GPUs offered in a disk zone.
     app.jinja_env.tests["contains"] = lambda value, item: item in (value or ())
     app.jinja_env.globals["notebook_pip_choices"] = documents.NOTEBOOK_PIP
+    app.jinja_env.globals["image_presets"] = documents.IMAGE_PRESETS
+    app.jinja_env.globals["shared_site_packages_default"] = documents.SHARED_SITE_PACKAGES
+    app.jinja_env.globals["gcs_mount_default"] = documents.GCS_MOUNT_PATH
     app.secret_key = os.environ.get("PORTAL_SECRET_KEY") or secrets.token_hex(32)
     config = config or load_config()
     db = database or Database()

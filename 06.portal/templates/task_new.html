@@ -226,6 +226,8 @@
   {% set hostname_value = form.get('hostname', '') %}{% set notebook_pip_value = form.get('notebook_pip', 'user') %}
   {% set repository_value = form.get('repository') if form.get('repository_shown') else true %}
   {% set form_env = form.get('env') or form.get('host_aliases') or form.get('hostname') %}
+  {% set form_shared = form.get('shared_site_packages_path') if form.get('shared_site_packages') else '' %}
+  {% set form_gcs = {'path': form.get('gcs_mount_path')} if form.get('gcs_mount') else none %}
   {% include "_vm_parity.html" %}
 
   <h2>GPU VM 일 때</h2>

@@ -1539,6 +1539,32 @@ export TEST_IMAGE_PATH="asia-northeast3-docker.pkg.dev/gcp-prod-edp-edge-509423/
 
 운영 VM 1대: `./05.migration/00_precheck.py --project <과제 프로젝트> --vm <VM> --zone <존> --ssh --deep` → FAIL 0건이면 `migrate-task.sh --task-code <과제코드> …` 로 이전 (05.migration/README.md).
 
+## T30. VM 시작 스크립트 대체 — 공용 pip 폴더 · 과제 GCS 버킷 · VM 호환 이미지
+
+**① VM 호환 이미지** · 포탈 "새 이미지 만들기" → 기반 이미지 선택 → **VM 호환 작업** 3개 체크 (gcloud-sdk · gcc11 · python-build) → 만들기. CLI: `./03.sandbox_deploy/build-image.sh --name jupyter-vmcompat --tag v1 --preset gcloud-sdk --preset gcc11 --preset python-build --watch`
+
+| 확인 (새 이미지로 바꾼 task01 노트북 Terminal) | 정상 |
+|---|---|
+| `gcc --version \| head -1` · `g++ --version \| head -1` | 11 이상 |
+| `gcloud --version \| head -1` | 빌드 시점 최신 SDK |
+| `ls -l /opt/conda/lib/libstdc++.so.6` | `/usr/lib/x86_64-linux-gnu/libstdc++.so.6` 로 연결 (conda 가 있는 이미지) |
+
+**② 공용 pip 폴더 · 과제 버킷** · 포탈 task01 → 변경 → VM 이전 호환 칸에서 **공용 pip 폴더를 데이터 디스크로** (`/opt/conda/dlk/site-packages`) · **과제 GCS 버킷을 폴더로 연결** (`/home/jupyter/gcs`) 체크 → 변경 요청 (Pod 1회 재시작). CLI: `./03.sandbox_deploy/update-task.sh task01 shared_site_packages=/opt/conda/dlk/site-packages gcs_mount=/home/jupyter/gcs --watch`
+
+```bash
+# 실행 위치: infra-son01 · ~/GCP_SBX_Test04 | 대상: task01 Pod (읽기 전용) | 실행 계정: user01@sonmap.net | 가장: tf-manager
+export TASK_NAMESPACE="sbx-general-task01"
+kubectl get pods --namespace="${TASK_NAMESPACE}" -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.spec.initContainers[*].name}{"\n"}{end}'
+kubectl exec --namespace="${TASK_NAMESPACE}" deploy/jupyter -c jupyter -- sh -c \
+  'ls -ld /opt/conda/dlk/site-packages; mount | grep -E "site-packages|gcs" ; ls /home/jupyter/gcs | head -5'
+```
+
+| 정상 | 실패 시 |
+|---|---|
+| init 컨테이너에 `shared-site-packages` · `gke-gcsfuse-sidecar` · 폴더 권한 `drwxrwxrwx` · `/home/jupyter/gcs` 에 버킷 내용 | Pod 가 `Pending`/`Init` 에 머묾 → `kubectl describe pod` 에서 gcsfuse 오류 확인: 권한 (`storage.objects.list`) 이면 노트북 서비스 계정의 버킷 권한, 드라이버 없음이면 클러스터의 Cloud Storage FUSE CSI 사용 설정 |
+
+노트북 Terminal: `pip install --target /opt/conda/dlk/site-packages tabulate` → 포탈에서 종료 · 시작 → `ls /opt/conda/dlk/site-packages | grep tabulate` 가 남아 있으면 정상 (데이터 디스크). `echo test > ~/gcs/t30.txt` → `gcloud storage ls gs://gcp-sbx-edp-task01-data/` 에 `t30.txt`.
+
 ## 결과 기록표
 
 | 단계 | 결과 (성공 / 실패) | 요청 번호 또는 비고 |
@@ -1570,6 +1596,7 @@ export TEST_IMAGE_PATH="asia-northeast3-docker.pkg.dev/gcp-prod-edp-edge-509423/
 | T27 과제 Git 저장소 | | |
 | T28 대기 중 변경 합치기 | | |
 | T29 이전 사전 점검 | | |
+| T30 공용 pip 폴더 · 과제 GCS 버킷 · VM 호환 이미지 | | |
 
 ## 이 절차에 없는 것
 

@@ -53,10 +53,17 @@ class BuildImageCliTests(unittest.TestCase):
         self.assertEqual(image["sudoers"], ["ALL ALL=(root) NOPASSWD: /opt/conda/lib/R/bin/R"])
         self.assertNotIn("pip", image)
 
+    def test_preset_only_image(self):
+        result = self.run_script("--name", "vm-compat", "--tag", "v1", "--preset", "gcc11", "--preset", "gcloud-sdk")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        image = json.loads((self.work / ".local" / "build-image-request.json").read_text(encoding="utf-8"))["image"]
+        self.assertEqual(image["presets"], ["gcc11", "gcloud-sdk"])
+
     def test_bad_input_stops_before_upload(self):
         for args, message in (
             (["--name", "Bad", "--tag", "v1", "--pip", "six"], "이름 형식 오류"),
-            (["--name", "ok", "--tag", "v1"], "--pip · --apt · --sudoers"),
+            (["--name", "ok", "--tag", "v1"], "--pip · --apt · --sudoers · --preset"),
+            (["--name", "ok", "--tag", "v1", "--preset", "rm-rf"], "알 수 없는 --preset"),
             (["--name", "ok", "--tag", "v1", "--sudoers", "Defaults env_reset"], "sudoers 줄 형식 오류"),
             (["--name", "ok", "--tag", "v1", "--pip", "six; rm -rf /"], "pip 패키지 형식 오류"),
             (["--name", "ok", "--tag", "v1", "--apt", "Bad_Pkg"], "OS 패키지 형식 오류"),

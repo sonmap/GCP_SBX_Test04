@@ -16,6 +16,19 @@
       {% for key, label in notebook_pip_choices.items() %}<option value="{{ key }}" {{ 'selected' if key == notebook_pip_value }}>{{ label }}</option>{% endfor %}
     </select></div>
   </div>
+  <input type="hidden" name="vm_box" value="1">
+  {% set shared_value = w.get('shared_site_packages') if editing else form_shared %}
+  <label class="inline"><input type="checkbox" name="shared_site_packages" {{ 'checked' if shared_value }}>
+    공용 pip 폴더를 데이터 디스크로 <span class="muted">(VM 의 777 폴더 · 처음 한 번 이미지 내용 복사)</span></label>
+  <input type="text" name="shared_site_packages_path" value="{{ shared_value or shared_site_packages_default }}">
+  {% set gcs_value = w.get('gcs_mount') if editing else form_gcs %}
+  <label class="inline"><input type="checkbox" name="gcs_mount" {{ 'checked' if gcs_value }}>
+    과제 GCS 버킷을 폴더로 연결 <span class="muted">(gcsfuse 대신 · Pod 마다 보조 컨테이너가 붙어 비용이 조금 늘어남)</span></label>
+  <div class="grid">
+    <div><input type="text" name="gcs_mount_path" value="{{ (gcs_value or {}).get('path', gcs_mount_default) if gcs_value is mapping else gcs_mount_default }}"></div>
+    <div><label class="inline"><input type="checkbox" name="gcs_mount_read_only" {{ 'checked' if gcs_value is mapping and gcs_value.get('read_only') }}> 읽기 전용</label></div>
+  </div>
+  <p class="muted">Pod 는 컨테이너 안 변경을 저장하지 않습니다 (VM 의 docker commit 없음). 남는 것은 데이터 디스크 (/home/jupyter · 위 공용 pip 폴더) 뿐이며, apt · conda · 컴파일러 같은 설치는 "새 이미지 만들기" 로 이미지에 넣습니다.</p>
   <input type="hidden" name="repository_shown" value="1">
   <label class="inline"><input type="checkbox" name="repository" {{ 'checked' if repository_value }}> 과제 Git 저장소 만들기 <span class="muted">(플랫폼에 Git 이 설정된 경우 · 과제원 로그인 시 홈 아래에 받아짐)</span></label>
 </details>

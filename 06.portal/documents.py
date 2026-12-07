@@ -18,6 +18,13 @@ ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
 IPV4_RE = re.compile(r"^((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])$")
 HOST_RE = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$")
 HOSTNAME_RE = re.compile(r"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$")
+IMAGE_PRESETS = {
+    "gcloud-sdk": "gcloud SDK 업그레이드 · NVIDIA · Google apt 키 교체",
+    "gcc11": "gcc · g++ 11 · conda 컴파일러 · libstdc++ 링크",
+    "python-build": "pip 소스 빌드용 라이브러리 (sqlite · bz2 · ffi · ssl 등)",
+}
+SHARED_SITE_PACKAGES = "/opt/conda/dlk/site-packages"   # notebook VM image: shared pip folder (777)
+GCS_MOUNT_PATH = "/home/jupyter/gcs"
 NOTEBOOK_PIP = {"user": "과제원별 홈 (권장)", "task": "과제 공용 폴더", "image": "이미지 안 (재시작하면 사라짐)"}
 
 
@@ -407,6 +414,26 @@ def apply_vm_parity(document: dict, form) -> None:
         # Leaving an absent field absent keeps the Hub config (and the Pod) as it is.
         if choice != "image" or "notebook_pip" in workload:
             workload["notebook_pip"] = choice
+    if "vm_box" in form:
+        if form.get("shared_site_packages"):
+            folder = (form.get("shared_site_packages_path") or SHARED_SITE_PACKAGES).strip()
+            if not re.fullmatch(r"/[A-Za-z0-9._/-]{1,200}", folder):
+                raise ValueError(f"공용 pip 폴더는 절대 경로여야 합니다: {folder}")
+            workload["shared_site_packages"] = folder
+        else:
+            workload.pop("shared_site_packages", None)
+        if form.get("gcs_mount"):
+            if not document["data"].get("gcs_bucket"):
+                raise ValueError("과제 GCS 버킷이 없어 연결할 수 없습니다 (data.gcs_bucket)")
+            folder = (form.get("gcs_mount_path") or GCS_MOUNT_PATH).strip()
+            if not re.fullmatch(r"/[A-Za-z0-9._/-]{1,200}", folder):
+                raise ValueError(f"GCS 연결 폴더는 절대 경로여야 합니다: {folder}")
+            mount = {"path": folder}
+            if form.get("gcs_mount_read_only"):
+                mount["read_only"] = True
+            workload["gcs_mount"] = mount
+        else:
+            workload.pop("gcs_mount", None)
     if "repository_shown" in form:
         repository = document.get("repository", {})
         if form.get("repository"):
@@ -622,11 +649,14 @@ def image_document(form: dict, requested_by: str) -> dict:
     sudoers = [line for line in plain_lines(form.get("sudoers", "")) if not line.startswith("#")]
     if sudoers:
         image["sudoers"] = sudoers
+    presets = [name for name in IMAGE_PRESETS if form.get(f"preset_{name}")]
+    if presets:
+        image["presets"] = presets
     for field in ("index_url", "description"):
         if (form.get(field) or "").strip():
             image[field] = form[field].strip()
-    if "pip" not in image and "apt" not in image and "sudoers" not in image:
-        raise ValueError("pip · apt 패키지 또는 sudoers 줄을 하나 이상 입력하세요")
+    if not any(key in image for key in ("pip", "apt", "sudoers", "presets")):
+        raise ValueError("pip · apt 패키지, sudoers 줄 또는 VM 호환 작업을 하나 이상 고르세요")
     document["image"] = image
     return document
 

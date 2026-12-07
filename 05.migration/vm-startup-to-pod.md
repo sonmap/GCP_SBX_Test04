@@ -18,7 +18,7 @@ flowchart TB
 
   U["과제원 브라우저"]:::user
   OKTA["Okta<br/>lguplus.okta.com:443"]:::ext
-  LDAP["LDAP · SSO 서버<br/>l4tcp-prod-edge-sso"]:::ext
+  LDAP["LDAP · SSO 서버<br/>172.31.94.24 (호스트 이름 미확인)"]:::ext
   GCS[("GCS bucket-prod-edge-sbx-script<br/>c2d · deeplearning · okta · querypie 스크립트")]:::ar
   AR[("AR dlk/lguplus-deeplearning<br/>2.3 · 2.3-과제코드")]:::ar
 
@@ -114,7 +114,7 @@ VM 은 컨테이너 안에서 바뀐 모든 것을 종료 때 `docker commit` �
 | A1 🔴 | 과제별 이미지를 Pod 이미지로 사용 | `lguplus-deeplearning:2.3-과제코드` (없으면 `2.3`) | 요청 JSON `image` 에 그 과제의 `2.3-과제코드` digest 지정. 기본 `2.3` 을 쓰면 과제원이 설치한 apt · conda · R · gcloud 업그레이드가 사라짐 | 구현 (가능) · `migrate-task.sh --task-code` · `00_precheck.py image` 가 `2.3-과제코드` digest 를 찾아 고정 |
 | A2 🔴 | 마지막 상태가 AR 에 올라갔는지 확인 | 종료 때 commit 만 하고 push 는 다음 부팅 때 함 | 이전 직전에 VM 을 1번 기동해 push 완료를 확인하거나 VM 에서 직접 `docker push`. 안 하면 마지막 사용 기간의 변경이 빠짐 | 구현 (가능) · `00_precheck.py` A2 (이미지 시각 ↔ VM 기동 · 중지 시각) |
 | A3 🔴 | 층 정리 대기 이미지 | 층 100개 이상 또는 디스크 80% 이상이면 `-needs-merge` → 정리 후 `-merged` | `-needs-merge` 과제는 정리 후 이전. `-merged` 가 남아 있으면 그것이 최신 | 구현 (가능) · `00_precheck.py` (`-merged` 우선 · `-needs-merge` 만 있으면 중단) |
-| A4 🔴 | 이전 후 사용자가 직접 설치한 패키지 | `/opt/conda/dlk/site-packages` (777) 나 apt 로 설치 → commit 으로 보존 | 재시작 때 사라짐. ① pip 는 포탈 pip 칸 (PV 에 설치) ② 노트북 직접 `pip install` 결과가 남도록 `PIP_TARGET` · `PYTHONUSERBASE` 를 PV 경로로 ③ apt · conda 는 이미지 만들기로 고정 | 구현 (가능) · ① pip 칸 ② `workload.notebook_pip` (user · task → `PIP_USER` · `PYTHONUSERBASE` 가 데이터 디스크) ③ 이미지 만들기 |
+| A4 🔴 | 이전 후 사용자가 직접 설치한 패키지 | `/opt/conda/dlk/site-packages` (777) 나 apt 로 설치 → commit 으로 보존 | 재시작 때 사라짐 (결정: 데이터 디스크만 유지 · commit 없음). ① pip 는 포탈 pip 칸 (PV 에 설치) ② 노트북 직접 `pip install` 결과가 남도록 PV 경로로 ③ `/opt/conda/dlk/site-packages` 를 PV 로 연결 ④ apt · conda · 컴파일러는 이미지 만들기로 고정 | 구현 (가능) · ① pip 칸 ② `workload.notebook_pip` ③ `workload.shared_site_packages` (처음 한 번 이미지 내용 복사 · 777) ④ 이미지 만들기 (VM 호환 작업) |
 | A5 🟠 | 과제원 안내 | "설치하면 유지됨" 에 익숙함 | "홈 폴더와 pip 칸만 유지, 나머지는 이미지 만들기" 공지 | 결정 필요 (구현 가능) |
 
 ### B. 데이터 디스크 (`/home/jupyter`)
@@ -137,7 +137,7 @@ VM 은 컨테이너 안에서 바뀐 모든 것을 종료 때 `docker commit` �
 | C4 🔴 | Okta 로그인 | `DLK_SSO_IP=lguplus.okta.com` · 443 | Hub OAuth 설정 (client id · secret 은 Secret Manager) | 구현 (시험 중에는 꺼 둠) |
 | C5 🔴 | Okta 로 나가는 경로 (폐쇄망) | VM 경로로 `lguplus.okta.com:443` 에 나감 | Pod (GKE 서브넷) 에서도 Okta 에 나가는 경로 필요 (NAT · 프록시 · 허용 목록). 없으면 로그인 불가 → VPC 팀 요청 | 결정 필요 (구현 가능) |
 | C6 🟠 | 허용 사용자 동기화 | `cron_syncUser.sh` 매시 | ① 요청 JSON `identity.members` ② 로그인 때 포탈 구성원 API (`portal_members_api`) 확인 → cron 대체 | 구현 (API 주소 설정 필요) · `cron_syncUser.sh` 와 대조 필요 |
-| C7 🟠 | LDAP 호스트 이름 | `--add-host l4tcp-prod-edge-sso…:172.31.94.24` | Pod `hostAliases` 추가 또는 사내 DNS 로 해결되는지 확인 | 구현 (가능) · `workload.host_aliases` · 포탈 VM 이전 호환 칸 · `00_precheck.py` 가 시작 스크립트에서 제안 |
+| C7 🟠 | LDAP 호스트 이름 | `--add-host <호스트 이름 미확인>:172.31.94.24` (원본 확인 전까지 기본값으로 넣지 않음) | Pod `hostAliases` 추가 또는 사내 DNS 로 해결되는지 확인 | 구현 (가능) · `workload.host_aliases` · 포탈 VM 이전 호환 칸 · `00_precheck.py` 가 시작 스크립트에서 제안 |
 | C8 🟠 | 환경 변수 `DLK_*` | `docker run -e …` | 이미지 시작 스크립트가 이 값을 쓰면 Pod 에도 전달 | 구현 (가능) · `containers[].env` (MANAGED 면 노트북까지 전달 · 플랫폼 이름은 예약) |
 | C9 🟠 | 호스트 이름 의존 | 과제코드 = `hostname` 일부 (예외 IP · `mvno`) | Pod 호스트 이름은 `jupyter-…-랜덤`. 이미지 안 스크립트가 호스트 이름으로 과제코드를 구하면 깨짐 → Pod `hostname` 지정 또는 환경 변수. 예외 과제는 이름 매핑표 필요 | 구현 (가능) · `workload.hostname` · `pods[].hostname` (예외 과제 매핑표는 결정 필요) |
 
@@ -157,7 +157,7 @@ VM 은 컨테이너 안에서 바뀐 모든 것을 종료 때 `docker commit` �
 | E1 🔴 | 서비스 계정 권한 | VM 서비스 계정 (메타데이터 서버) 으로 BigQuery · GCS · AR 접근 | Workload Identity 로 과제 노트북 계정 사용. VM 계정 역할 목록과 비교해 빠진 권한 추가 | 구현 (가능) · 40-data 기본 역할 + `00_precheck.py` E1 (프로젝트 역할 · `--deep` 자원 권한 비교, 부여 명령 출력) |
 | E2 🔴 | 과제 이미지 읽기 권한 | VM 이 `gcp-prod-edp-edge/dlk` 에서 pull | GKE 노드 계정에 그 저장소 읽기 권한 필요 (사전 점검에서 확인) | 구현 (사전 점검) · 권한 부여는 1차 인프라 작업 |
 | E3 🟠 | gcloud 버전 | 부팅마다 392 미만이면 업그레이드 | 과제별 이미지에는 이미 반영. 새 과제는 이미지 만들기에서 `google-cloud-cli` | 구현 |
-| E4 🟠 | gcsfuse | 컨테이너 안에 gcsfuse 설치 | Pod 안 gcsfuse 는 FUSE 권한 문제로 Autopilot 에서 동작하지 않을 수 있음 → GKE Cloud Storage FUSE CSI 드라이버로 버킷을 볼륨으로 연결 | 미구현 (가능) · 사용 과제 조사 필요 |
+| E4 🟠 | gcsfuse | 컨테이너 안에 gcsfuse 설치 | Pod 안 gcsfuse 는 FUSE 권한 문제로 Autopilot 에서 동작하지 않음 → GKE Cloud Storage FUSE CSI 드라이버로 과제 버킷을 폴더로 연결 | 구현 (가능) · `workload.gcs_mount` (과제 버킷 · 기본 `/home/jupyter/gcs`) · 실환경 확인 T30 |
 | E5 🟠 | conda · apt 외부 저장소 | VM 에서 인터넷 (apt · NVIDIA · conda) 사용 | 폐쇄망 Pod 는 PyPI 만 AR 원격 저장소로 제공 중. conda 채널 · apt 가 필요하면 AR 원격 저장소 추가 | 일부 · PyPI 구현, conda · apt 미구현 (가능) |
 
 ### F. 운영 · 보안
@@ -228,7 +228,7 @@ sudo usermod -aG docker airflow
 | 4 | 노트북 직접 `pip install` 결과를 PV 에 남기기 | A4 | 구현 (가능) · `notebook_pip` (`PIP_USER` · `PYTHONUSERBASE`) |
 | 5 | GPU Pod `LD_LIBRARY_PATH` 자동 지정 | D2 | 구현 (가능) |
 | 6 | 이미지 만들기 sudoers 단계 | F1 | 구현 (가능) · Autopilot 동작 확인은 T26 |
-| 7 | Cloud Storage FUSE CSI | E4 | 미구현 (가능) · 사용 과제 조사 후 |
+| 7 | Cloud Storage FUSE CSI | E4 | 구현 (가능) · `workload.gcs_mount` |
 | 8 | 디스크 하위 폴더 `subPath` | B2 | 미구현 (가능) · 사전 점검에서 해당 과제가 나오면 |
 
 ## 6. 결정 · 확인이 필요한 것
@@ -278,3 +278,17 @@ flowchart TB
 | ④ 요청 JSON | image digest · existing_disk · hub_port 8081 · 사양 · GPU · 구성원 · env · host_aliases · hostname · notebook_pip | A1 · A4 · C3 · C7~C9 · D1 |
 | ⑤ 배포 | 포탈 과제 이전 화면 또는 `migrate-task.sh` | — |
 | ⑥ 검증 | Okta 로그인 · 홈 파일 · UID · 패키지 · R sudo · gcloud · GPU · BigQuery | B3 · C4 · E1 · F1 |
+
+## 7. 시작 스크립트 항목별 결정 (2026-12-07)
+
+| 시작 스크립트 항목 | 결정 | Pod 에서 |
+|---|---|---|
+| `tomcat` · `airflow` 계정 · docker 그룹 (포탈 서버의 docker 빌드 테스트) | 결정 필요 | Pod 안 docker 불가 → Cloud Build 위임 · kaniko Pod · 포탈 서버 유지 중 선택 |
+| LDAP `--add-host` | 호스트 이름 미확인 | 기본값으로 넣지 않음 · 확인되면 `host_aliases` |
+| `/opt/conda/dlk/site-packages` (777) | PV 로 연결 | `workload.shared_site_packages` |
+| gcc · g++ 11 · conda 컴파일러 · `libstdc++` 링크 | Pod 에 반영 | 이미지 만들기 VM 호환 작업 `gcc11` (+ `python-build`) |
+| gcloud SDK 업그레이드 · NVIDIA apt 키 | Pod 에 반영 | 이미지 만들기 VM 호환 작업 `gcloud-sdk` |
+| gcsfuse | 과제 GCS 버킷 연결 | `workload.gcs_mount` (Cloud Storage FUSE CSI) |
+| `docker commit` · push · `-merged` · `-needs-merge` | 데이터 디스크 (PV) 만 유지 | 없음 · 포탈 안내문 |
+| R sudo · `/etc/gshadow` input 그룹 · Ops Agent · QueryPie | 안 함 | 없음 |
+| `okta_change_setting.sh` · `cron_syncUser.sh` · `set_docker_account.sh` | 미정 | 원본 내용 확인 후 |

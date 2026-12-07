@@ -3,6 +3,7 @@ schedule), bulk start/stop (SCALE) and image builds (BUILD_IMAGE)."""
 import copy
 import importlib.util
 import json
+import subprocess
 import os
 import re
 import types
@@ -182,6 +183,32 @@ class VmParityTests(unittest.TestCase):
         request['workload']['hostname'] = 'x'
         with self.assertRaisesRegex(ValueError, 'pods\\[\\]\\.hostname'):
             p.validate_semantics(request)
+
+    def test_shared_site_packages_and_task_bucket(self):
+        request = self.request()
+        request['workload']['shared_site_packages'] = '/opt/conda/dlk/site-packages'
+        request['workload']['gcs_mount'] = {}
+        self.assertEqual(errors(request), [])
+        p.validate_semantics(request)
+        variables = p.workload_variables(request)
+        self.assertEqual(variables['shared_site_packages'], '/opt/conda/dlk/site-packages')
+        self.assertEqual(variables['gcs_mount'], {'bucket': request['data']['gcs_bucket'],
+                                                  'path': '/home/jupyter/gcs', 'read_only': False})
+        request['workload']['gcs_mount'] = {'path': '/data/gcs', 'read_only': True}
+        self.assertEqual(p.workload_variables(request)['gcs_mount']['read_only'], True)
+        self.assertEqual(p.workload_variables(make_request())['gcs_mount'], None)
+        for field, value in (('shared_site_packages', '/home/jupyter'), ('gcs_mount', {'path': '/home/jupyter/'}),
+                             ('gcs_mount', {'path': '/etc/jupyterhub'})):
+            bad = self.request()
+            bad['workload'][field] = value
+            with self.assertRaisesRegex(ValueError, 'would hide'):
+                p.validate_semantics(bad)
+        bad = self.request()
+        bad['workload']['gcs_mount'] = {}
+        del bad['data']['gcs_bucket']
+        with self.assertRaisesRegex(ValueError, 'gcs_bucket'):
+            p.validate_semantics(bad)
+        self.assertTrue(errors(dict(self.request(), workload=dict(self.request()['workload'], shared_site_packages='relative/path'))))
 
     def test_repository_only_when_asked_and_configured(self):
         request = self.request()
@@ -601,6 +628,30 @@ class ImageBuildTests(unittest.TestCase):
         del only['image']['pip'], only['image']['apt']
         self.assertEqual(errors(only), [])
 
+    def test_vm_presets(self):
+        payload = self.payload(presets=['gcc11', 'gcloud-sdk', 'python-build'])
+        self.assertEqual(errors(payload), [])
+        files = p.image_build_files(payload)
+        dockerfile = files['Dockerfile']
+        for name in ('gcloud-sdk', 'gcc11', 'python-build'):
+            self.assertEqual(files[f'preset-{name}.sh'], (REQUEST_DIR / f'image-presets/{name}.sh').read_text())
+        # Keys are repaired before apt runs; compilers come after the distribution packages.
+        order = [dockerfile.index(text) for text in ('preset-gcloud-sdk.sh\n', 'apt.txt apt-get install',
+                                                      'RUN bash /tmp/sandbox-build/preset-gcc11.sh',
+                                                      'RUN bash /tmp/sandbox-build/preset-python-build.sh',
+                                                      'requirements.txt ]; then python3')]
+        self.assertEqual(order, sorted(order))
+        self.assertNotIn('preset-', p.image_build_files(self.payload())['Dockerfile'])
+        self.assertTrue(errors(self.payload(presets=['rm-rf'])))
+        enum = json.loads((REQUEST_DIR / 'image-build.schema.json').read_text())['properties']['image']['properties']['presets']['items']['enum']
+        self.assertEqual(sorted(enum), sorted(p.IMAGE_PRESETS))
+        only = self.payload(presets=['gcc11'])
+        del only['image']['pip'], only['image']['apt']
+        self.assertEqual(errors(only), [])
+        for path in (REQUEST_DIR / 'image-presets').glob('*.sh'):
+            subprocess.run(['bash', '-n', str(path)], check=True)
+        self.assertIn('COPY image-presets', (REQUEST_DIR / 'Dockerfile').read_text())
+
     def test_build_never_puts_package_text_in_the_script(self):
         payload = self.payload()
         with mock.patch.object(p.cloudbuild_v1, 'Build', side_effect=lambda spec: spec), \
@@ -623,7 +674,7 @@ class ImageBuildTests(unittest.TestCase):
             p.start_image_build(self.payload(base=f'docker.io/library/python@{DIGEST}'))
         payload = self.payload()
         del payload['image']['pip'], payload['image']['apt']
-        with self.assertRaisesRegex(ValueError, 'image.pip, image.apt or image.sudoers'):
+        with self.assertRaisesRegex(ValueError, 'image.pip, image.apt, image.sudoers or image.presets'):
             p.start_image_build(payload)
         with mock.patch.dict(os.environ, {'IMAGE_BUILD_REPO': ''}):
             with self.assertRaisesRegex(ValueError, 'IMAGE_BUILD_REPO'):

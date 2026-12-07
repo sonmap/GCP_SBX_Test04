@@ -1,4 +1,16 @@
 locals {
+  shared_site_packages_dir = ".sandbox/shared-site-packages"
+  shared_site_packages_script = <<-EOT
+    target="${var.data_mount_path}/${local.shared_site_packages_dir}"
+    source="${var.shared_site_packages}"
+    if [ ! -e "$target/.sandbox-seeded" ]; then
+      mkdir -p "$target"
+      if [ -d "$source" ]; then cp -a "$source/." "$target/" || echo "copy from the image was partial"; fi
+      touch "$target/.sandbox-seeded"
+      echo "seeded $target from $source"
+    fi
+    chmod -R a+rwX "$target" 2>/dev/null || true
+  EOT
   suffix    = var.pod_name == "" ? "" : "-${var.pod_name}"
   pod_label = var.pod_name == "" ? {} : { "sandbox/pod" = var.pod_name }
   labels    = merge(var.labels, local.pod_label)
@@ -178,6 +190,9 @@ resource "kubernetes_deployment" "jupyter" {
           # Roll the Pod (and install again) when the package list changes.
           # Containers mode leaves it out without packages (its Pod template predates it).
           "sandbox/pip-hash" = sha256(join("\n", concat(var.pip_packages, [var.pip_index_url])))
+          }, var.gcs_mount == null ? {} : {
+          # GKE injects the Cloud Storage FUSE sidecar into Pods with this annotation.
+          "gke-gcsfuse/volumes" = "true"
         })
       }
       spec {
@@ -221,6 +236,26 @@ resource "kubernetes_deployment" "jupyter" {
               name       = "pip-requirements"
               mount_path = "/etc/sandbox/pip"
               read_only  = true
+            }
+          }
+        }
+
+        # VM: the startup script made a shared pip folder in the container (777),
+        # kept by docker commit. Here it lives on the data disk; the first start
+        # copies what the image has there.
+        dynamic "init_container" {
+          for_each = var.shared_site_packages != "" ? [1] : []
+          content {
+            name    = "shared-site-packages"
+            image   = var.containers[0].image
+            command = ["/bin/sh", "-c", local.shared_site_packages_script]
+            resources {
+              requests = { cpu = "${local.per_cpu_milli}m", memory = "${local.per_memory_mib}Mi", "ephemeral-storage" = "${local.per_ephemeral}Mi" }
+              limits   = { cpu = "${local.per_cpu_milli}m", memory = "${local.per_memory_mib}Mi", "ephemeral-storage" = "${local.per_ephemeral}Mi" }
+            }
+            volume_mount {
+              name       = "data"
+              mount_path = var.data_mount_path
             }
           }
         }
@@ -274,6 +309,22 @@ resource "kubernetes_deployment" "jupyter" {
               mount_path = var.data_mount_path
             }
             dynamic "volume_mount" {
+              for_each = var.shared_site_packages != "" ? [1] : []
+              content {
+                name       = "data"
+                mount_path = var.shared_site_packages
+                sub_path   = local.shared_site_packages_dir
+              }
+            }
+            dynamic "volume_mount" {
+              for_each = var.gcs_mount != null ? [1] : []
+              content {
+                name       = "task-bucket"
+                mount_path = var.gcs_mount.path
+                read_only  = var.gcs_mount.read_only
+              }
+            }
+            dynamic "volume_mount" {
               for_each = var.hub_config_managed ? [1] : []
               content {
                 name       = "hub-config-${container.value.name}"
@@ -311,6 +362,21 @@ resource "kubernetes_deployment" "jupyter" {
           name = "data"
           persistent_volume_claim {
             claim_name = kubernetes_persistent_volume_claim.data.metadata[0].name
+          }
+        }
+        dynamic "volume" {
+          for_each = var.gcs_mount != null ? [1] : []
+          content {
+            name = "task-bucket"
+            csi {
+              driver    = "gcsfuse.csi.storage.gke.io"
+              read_only = var.gcs_mount.read_only
+              volume_attributes = {
+                bucketName = var.gcs_mount.bucket
+                # Notebook members are different Unix users: everyone may read and write.
+                mountOptions = "implicit-dirs,file-mode=666,dir-mode=777"
+              }
+            }
           }
         }
         dynamic "volume" {
@@ -354,6 +420,7 @@ resource "kubernetes_deployment" "jupyter" {
       spec[0].template[0].spec[0].security_context,
       spec[0].template[0].spec[0].toleration,
       spec[0].template[0].spec[0].init_container[0].security_context,
+      spec[0].template[0].spec[0].init_container[1].security_context,
       spec[0].template[0].spec[0].container[0].security_context,
       spec[0].template[0].spec[0].container[1].security_context,
       spec[0].template[0].spec[0].container[2].security_context,

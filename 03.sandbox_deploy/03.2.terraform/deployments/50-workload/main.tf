@@ -220,6 +220,8 @@ module "pod" {
   host_aliases          = var.host_aliases
   notebook_pip          = var.notebook_pip
   git_secret            = var.git_secret
+  shared_site_packages  = var.shared_site_packages
+  gcs_mount             = var.gcs_mount
 
   hub_settings = {
     auth_mode          = var.hub_auth_mode

@@ -31,6 +31,8 @@
 #   --hostname NAME    Pod hostname (이미지 안 스크립트가 호스트 이름으로 과제코드를 구할 때)
 #   --notebook-pip M   노트북 pip install 위치 user (기본) · task · image
 #   --repository       과제 Git 저장소 만들기 (플랫폼에 GIT_PROVIDER 설정 시)
+#   --shared-site-packages PATH  VM 의 공용 pip 폴더를 데이터 디스크로 (기본 /opt/conda/dlk/site-packages · "" = 끔)
+#   --gcs-mount PATH   과제 GCS 버킷을 폴더로 연결 (예: /home/jupyter/gcs · VM 의 gcsfuse 대신)
 #   --check-only       점검과 JSON 만, 제출 안 함
 #   --watch            제출 후 완료까지 상태 표시
 set -euo pipefail
@@ -48,6 +50,7 @@ CHECK_NAMESPACE="default"
 TASK=""; DISK=""; IMAGE=""; PROJECT=""; GSA=""; MEMBERS=""; AREA="general"; CPU=4; MEMORY=16
 MODE="auto"; EXPIRES="$(date -d '+1 year' +%Y-%m-%d)"; CHECK_ONLY="false"; WATCH=""
 TASK_CODE=""; IMAGE_REPO=""; HOSTNAME_VALUE=""; NOTEBOOK_PIP="user"; REPOSITORY="false"; ENV_PAIRS=(); HOST_PAIRS=()
+SHARED_SITE_PACKAGES="/opt/conda/dlk/site-packages"; GCS_MOUNT=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -69,6 +72,8 @@ while [ $# -gt 0 ]; do
     --hostname) HOSTNAME_VALUE="$2"; shift 2 ;;
     --notebook-pip) NOTEBOOK_PIP="$2"; shift 2 ;;
     --repository) REPOSITORY="true"; shift ;;
+    --shared-site-packages) SHARED_SITE_PACKAGES="$2"; shift 2 ;;
+    --gcs-mount) GCS_MOUNT="$2"; shift 2 ;;
     --check-only) CHECK_ONLY="true"; shift ;;
     --watch) WATCH="--watch"; shift ;;
     -h|--help) sed -n '2,40p' "$0"; exit 0 ;;
@@ -162,11 +167,12 @@ OUT="${ROOT}/.local/migrate-${TASK}.json"
 python3 - "${OUT}" "${TASK}" "${AREA}" "${PROJECT}" "${GSA}" "${MEMBERS}" "${CPU}" "${MEMORY}" "${DISK}" \
   "${DISK_ZONE}" "${DISK_SIZE}" "${IMAGE_DIGEST_REF}" "${MODE}" "${IMAGE_UID:-1000}" "${EXPIRES}" \
   "${JUPYTER_HOST}" "${HUB_PORT}" "${DATA_MOUNT_PATH}" "${SBX_GKE_PROJECT}" "${REGION}" \
-  "${HOSTNAME_VALUE}" "${NOTEBOOK_PIP}" "${REPOSITORY}" "${#ENV_PAIRS[@]}" \
+  "${HOSTNAME_VALUE}" "${NOTEBOOK_PIP}" "${REPOSITORY}" "${SHARED_SITE_PACKAGES}" "${GCS_MOUNT}" "${#ENV_PAIRS[@]}" \
   ${ENV_PAIRS[@]+"${ENV_PAIRS[@]}"} ${HOST_PAIRS[@]+"${HOST_PAIRS[@]}"} <<'PY'
 import datetime, json, sys
 (out, task, area, project, gsa, members, cpu, memory, disk, zone, size, image, mode, uid, expires,
- host, port, mount, gke_project, region, hostname, notebook_pip, repository, env_count, *pairs) = sys.argv[1:]
+ host, port, mount, gke_project, region, hostname, notebook_pip, repository, shared_site_packages, gcs_mount,
+ env_count, *pairs) = sys.argv[1:]
 env_pairs, host_pairs = pairs[:int(env_count)], pairs[int(env_count):]
 base_path = f"/{area}/{task}/"
 container = {"name": "jupyter", "image": image, "hub_port": int(port), "host": host, "base_path": base_path}
@@ -198,6 +204,10 @@ if hostname:
     workload["hostname"] = hostname
 if notebook_pip != "image" and mode != "IMAGE":
     workload["notebook_pip"] = notebook_pip
+if shared_site_packages:
+    workload["shared_site_packages"] = shared_site_packages
+if gcs_mount:
+    workload["gcs_mount"] = {"path": gcs_mount}
 request = {
     "schema_version": "2.1",
     "request_id": f"REQ-MIG-{task.upper()}-DRAFT",

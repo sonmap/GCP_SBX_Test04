@@ -471,6 +471,27 @@
           ],
           "default": "image",
           "description": "노트북에서 pip install 한 패키지 위치 (hub_config=MANAGED). user=과제원별 홈(~/.local, 데이터 디스크) · task=과제 공용 폴더(데이터 디스크 .sandbox/notebook-packages, VM 의 공용 site-packages 대응) · image=이미지 안(재시작하면 사라짐). 생략하면 image (기존 과제의 Hub 설정이 그대로라 Pod 가 재시작되지 않음). 포털 신규 과제는 user."
+        },
+        "shared_site_packages": {
+          "type": "string",
+          "pattern": "^/[A-Za-z0-9._/-]{1,200}$",
+          "description": "VM 의 과제원 공용 pip 위치 (예: /opt/conda/dlk/site-packages) 를 데이터 디스크 .sandbox/shared-site-packages 에 연결 (권한 777). 처음 한 번 이미지 안의 기존 내용을 복사. 생략하면 연결하지 않음 (이미지 안 폴더 · 재시작하면 변경이 사라짐)."
+        },
+        "gcs_mount": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "과제 GCS 버킷 (data.gcs_bucket) 을 Pod 에 폴더로 연결 (GKE Cloud Storage FUSE CSI · 노트북 서비스 계정 권한). VM 의 컨테이너 안 gcsfuse 대신. Pod 마다 연결용 보조 컨테이너가 붙음.",
+          "properties": {
+            "path": {
+              "type": "string",
+              "pattern": "^/[A-Za-z0-9._/-]{1,200}$",
+              "default": "/home/jupyter/gcs"
+            },
+            "read_only": {
+              "type": "boolean",
+              "default": false
+            }
+          }
         }
       },
       "description": "구성 방식은 셋 중 하나: (1) containers+cpu+memory_gib+storage = Pod 1개, (2) pods = Pod 여러 개, (3) compute=vm+vm+gpu+storage = GPU VM."
