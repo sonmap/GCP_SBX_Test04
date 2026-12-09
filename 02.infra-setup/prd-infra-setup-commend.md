@@ -25,7 +25,7 @@
 | `sa-l2comn-terraform` | Cloud Build · Infrastructure Manager. 실제 자원 생성 |
 | `sa-l2comn-notebook-node` | **Cloud Run Provisioner 실행 + 새 클러스터 노드 실행** (통합) |
 
-배포 계정은 시험 명령서의 `sa-l2comn-terraform` 를 운영에서 `sa-l2comn-terraform` 로 이름만 바꿨음 (권한과 하는 일은 같음). 플랫폼은 이 이름을 `provisioner-env.yaml` 의 `TF_MANAGER_SA` 에서 읽음.
+배포 계정은 시험 명령서의 `tf-manager` 를 운영에서 `sa-l2comn-terraform` 로 이름만 바꿨음 (권한과 하는 일은 같음). 플랫폼은 이 이름을 `provisioner-env.yaml` 의 `TF_MANAGER_SA` 에서 읽음.
 
 시험 명령서의 `sbx-manager` 와 노드 계정을 `sa-l2comn-notebook-node` 하나로 합침. 이 구성에서는 노드 계정이 Provisioner 권한(클러스터 변경 · 빌드 제출 · 번들 버킷 쓰기)을 함께 가지므로, 보안 점검에서 노드 계정 과다 권한으로 지적될 수 있음. 나누려면 Provisioner 용 계정을 따로 만들고 이 문서의 `SBX_MANAGER` 값만 그 계정으로 바꾸면 됨 (노드 계정은 1-11 · 3-12 · 3-18 의 값 그대로).
 
@@ -1575,7 +1575,7 @@ gcloud run deploy run-sbxtest01-provisioner --project="${SBX_GKE_PROJECT}" --reg
 | `REQUEST_BUCKET` · `BUNDLE_BUCKET` | 3-1 · 3-3 에서 만든 버킷 이름 | 확정 |
 | `RUNNER_IMAGE_REPO` · `IMAGE_BUILD_REPO` · `IMAGE_REGISTRY_PREFIXES` | `asia-northeast3-docker.pkg.dev/gcp-prod-edp-edge/ar-dlk-sbx-images` 기준 | 확정 |
 | `PIP_REPOSITORY` | edge 의 PyPI 저장소 경로 | edge 담당 회신 (5-6) |
-| `TF_MANAGER_SA` | `sa-l2comn-terraform` (배포 계정 이름. 비우면 `sa-l2comn-terraform` 로 읽으므로 반드시 지정) | 확정 |
+| `TF_MANAGER_SA` | `sa-l2comn-terraform` (배포 계정 이름. 비우면 `tf-manager` 로 읽으므로 반드시 지정) | 확정 |
 | `GKE_NODE_SERVICE_ACCOUNT` | `sa-l2comn-notebook-node@gcp-prod-dlk-l2comn.iam.gserviceaccount.com` | 확정 |
 | `CLOUD_IDENTITY_CUSTOMER_ID` | 과제 그룹을 만들 Workspace 의 고객 ID | 1-8 확인 |
 | `GROUP_EMAIL_TEMPLATE` · `MEMBER_EMAIL_DOMAINS` | 운영 그룹 이름 규칙 · 도메인 | 결정 필요 |
