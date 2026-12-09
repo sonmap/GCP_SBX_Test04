@@ -16,14 +16,16 @@
 | 과제 프로젝트 폴더 | `FOLDER_ID=89012917025` (Sandbox/Lake-Prod) |
 | 작업 그룹 | `OPERATOR_MEMBER=group:pgrp-gcp-prod-l2comn-manager@lgupluspartners.co.kr` |
 | 실행 계정 | `ADMIN_ACCOUNT` = 작업 그룹에 속한 작업자의 현재 로그인 계정 (블록마다 자동으로 읽음) |
-| 서비스 계정 | `TF_MANAGER=tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com`, `SBX_MANAGER=sa-l2comn-notebook-node@gcp-prod-dlk-l2comn.iam.gserviceaccount.com` |
+| 서비스 계정 | `TF_MANAGER=sa-l2comn-sbx-tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com`, `SBX_MANAGER=sa-l2comn-notebook-node@gcp-prod-dlk-l2comn.iam.gserviceaccount.com` |
 
 ## 서비스 계정 구성 (2개)
 
 | 계정 | 쓰는 곳 |
 |---|---|
-| `tf-manager` | Cloud Build · Infrastructure Manager. 실제 자원 생성 |
+| `sa-l2comn-sbx-tf-manager` | Cloud Build · Infrastructure Manager. 실제 자원 생성 |
 | `sa-l2comn-notebook-node` | **Cloud Run Provisioner 실행 + 새 클러스터 노드 실행** (통합) |
+
+배포 계정은 시험 명령서의 `sa-l2comn-sbx-tf-manager` 를 운영에서 `sa-l2comn-sbx-tf-manager` 로 이름만 바꿨음 (권한과 하는 일은 같음). 플랫폼은 이 이름을 `provisioner-env.yaml` 의 `TF_MANAGER_SA` 에서 읽음.
 
 시험 명령서의 `sbx-manager` 와 노드 계정을 `sa-l2comn-notebook-node` 하나로 합침. 이 구성에서는 노드 계정이 Provisioner 권한(클러스터 변경 · 빌드 제출 · 번들 버킷 쓰기)을 함께 가지므로, 보안 점검에서 노드 계정 과다 권한으로 지적될 수 있음. 나누려면 Provisioner 용 계정을 따로 만들고 이 문서의 `SBX_MANAGER` 값만 그 계정으로 바꾸면 됨 (노드 계정은 1-11 · 3-12 · 3-18 의 값 그대로).
 
@@ -35,7 +37,7 @@
 |---|---|
 | 0-0 | 작업 그룹 역할 부여 → 확인만 (그룹이 이미 역할을 가짐) |
 | 1-1 · 1-2 | API · 서비스 에이전트가 이미 있음. 확인만 |
-| 1-3 | 계정 2개 생성 (`tf-manager`, `sa-l2comn-notebook-node`) |
+| 1-3 | 계정 2개 생성 (`sa-l2comn-sbx-tf-manager`, `sa-l2comn-notebook-node`) |
 | 1-11 | 프로젝트 기본 계정 대신 `sa-l2comn-notebook-node` 에 노드 권한 |
 | 1-12 | 결제 담당 요청으로 대체 |
 | 2장 | 서브넷 · 방화벽 · IAM 은 VPC 담당 요청. 프록시 · VIP 서브넷 · Pool 대역은 재사용. 나가는 방화벽 규칙 추가 |
@@ -76,11 +78,11 @@
 | 4 | 1-4 ~ 1-8 · 1-11 | 서비스 계정 권한, 가장 권한 | 작업자 | 1-4-2 는 Workspace 관리자 |
 | 5 | 1-9 · 1-12 | 폴더 권한, 결제 | 폴더 관리자 · 결제 담당 | 요청 |
 | 6 | 2장 | 서브넷 · 서브넷 IAM | VPC 담당 | 요청. 방화벽은 9번 뒤 |
-| 7 | 3-1 ~ 3-9 | 버킷 3개 | 작업자 → `tf-manager` 가장 | |
+| 7 | 3-1 ~ 3-9 | 버킷 3개 | 작업자 → `sa-l2comn-sbx-tf-manager` 가장 | |
 | 8 | 3-10 ~ 3-16 | 저장소 · Okta Secret | edge 담당 · 작업자 · Okta 담당 | |
-| 9 | 3-17 · 3-18 | Pool 확인, 클러스터 생성 | 작업자 → `tf-manager` 가장 | 생성 후 노드 태그로 방화벽 요청 |
-| 10 | 3-19 ~ 3-26 | 이미지 빌드, Provisioner | 작업자 → `tf-manager` 가장 | |
-| 11 | 3-27 ~ 3-34 | VIP · ALB · 인증서 | 작업자 → `tf-manager` 가장 | DNS · 사내 방화벽 요청 |
+| 9 | 3-17 · 3-18 | Pool 확인, 클러스터 생성 | 작업자 → `sa-l2comn-sbx-tf-manager` 가장 | 생성 후 노드 태그로 방화벽 요청 |
+| 10 | 3-19 ~ 3-26 | 이미지 빌드, Provisioner | 작업자 → `sa-l2comn-sbx-tf-manager` 가장 | |
+| 11 | 3-27 ~ 3-34 | VIP · ALB · 인증서 | 작업자 → `sa-l2comn-sbx-tf-manager` 가장 | DNS · 사내 방화벽 요청 |
 | 12 | 4장 · 5장 | 실행 조건, StorageClass, 기능 준비 | 작업자 · QueryPie | |
 
 모든 명령 블록은 혼자서 실행됨. 첫 줄에 `# 실행 위치 | 대상 | 실행 계정 | 가장` 이 있고, 그 아래에 블록이 쓰는 변수를 `export` 로 선언함. `가장` 은 `--impersonate-service-account` 로 API 를 호출하는 계정임.
@@ -90,7 +92,7 @@
 | 오류 | 원인 | 조치 |
 |---|---|---|
 | `does not have permission to access projects instance [...]` | 대상 프로젝트에 작업 그룹 역할이 없음 (호스트 · edge · 폴더는 권한 없음이 정상) | 해당 담당에게 요청 |
-| `iam.serviceAccounts.getAccessToken denied` | 작업자가 아직 `tf-manager` 를 가장할 수 없음 (1-8 전) | 1-8 까지 진행한 뒤 실행 |
+| `iam.serviceAccounts.getAccessToken denied` | 작업자가 아직 `sa-l2comn-sbx-tf-manager` 를 가장할 수 없음 (1-8 전) | 1-8 까지 진행한 뒤 실행 |
 | 만든 직후 `does not exist` · `getAccessToken denied` | IAM 반영 지연 | 1 ~ 2분 뒤 다시 실행 |
 | `describe` 의 `NOT_FOUND` | 아직 없는 자원 조회 | 정상. 바로 다음 `create` 를 실행 |
 | `create` 의 `already exists` · `conflict` | 이미 만든 자원을 다시 만듦 | 정상. 무시하고 다음으로 |
@@ -170,7 +172,7 @@ export MAIN_SUBNET=subnet-prod-l2comn-notebook
 export MAIN_POD_RANGE=subnet-prod-l2comn-notebook-pod-1
 export ENDPOINT_SUBNET=subnet-prod-l2comn-notebook-svc-1
 export BILLING_ACCOUNT=""
-export TF_MANAGER="tf-manager@${SBX_GKE_PROJECT}.iam.gserviceaccount.com"
+export TF_MANAGER="sa-l2comn-sbx-tf-manager@${SBX_GKE_PROJECT}.iam.gserviceaccount.com"
 export SBX_MANAGER="sa-l2comn-notebook-node@${SBX_GKE_PROJECT}.iam.gserviceaccount.com"
 # 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원)
 export SBX_GKE_PROJECT_NUMBER="625002041939"   # gcp-prod-dlk-l2comn 프로젝트 번호 (바뀌지 않음. 확인: gcloud projects describe gcp-prod-dlk-l2comn --format='value(projectNumber)')
@@ -190,7 +192,7 @@ gcloud projects describe "${SBX_GKE_PROJECT}" --account="${ADMIN_ACCOUNT}" \
   --format='table(projectId,projectNumber)'
 ```
 
-프로젝트 번호가 숫자가 아니거나 조회가 실패하면 1단계로 진행하지 않습니다. 서비스 계정 표시 이름은 sbx_manager/tf_manager, 실제 ID는 sa-l2comn-notebook-node/tf-manager입니다. 관리자는 여러 프로젝트와 Folder/Billing 범위에 필요한 기존 권한을 보유해야 합니다. Google 서비스 에이전트·노드 기본 SA와 Kubernetes KSA는 두 사용자 관리 계정과 별개입니다.
+프로젝트 번호가 숫자가 아니거나 조회가 실패하면 1단계로 진행하지 않습니다. 서비스 계정 표시 이름은 sbx_manager/sa_l2comn_sbx_tf_manager, 실제 ID는 sa-l2comn-notebook-node/sa-l2comn-sbx-tf-manager입니다. 관리자는 여러 프로젝트와 Folder/Billing 범위에 필요한 기존 권한을 보유해야 합니다. Google 서비스 에이전트·노드 기본 SA와 Kubernetes KSA는 두 사용자 관리 계정과 별개입니다.
 
 실행 순서: [1 관리자](#1-api와-관리자-권한) → [2 네트워크](#2-shared-vpc와-네트워크) → [2-2 서브넷별 IAM](#2-2-서브넷별-iam) → [3 공통 기반](#3-공통-기반).
 
@@ -211,7 +213,7 @@ API 활성화 후 서비스 에이전트와 사용자 관리 서비스 계정을
 flowchart TD
     A["대상 프로젝트와 관리자 계정 확인"] --> B["필요한 API 활성화"]
     B --> C["Google 서비스 에이전트 준비"]
-    B --> D["tf-manager와 sa-l2comn-notebook-node 준비"]
+    B --> D["sa-l2comn-sbx-tf-manager와 sa-l2comn-notebook-node 준비"]
     C --> E["작업 범위별 IAM 적용"]
     D --> E
     E --> F{"신규 과제에 Billing 연결이 필요한가?"}
@@ -235,7 +237,7 @@ export AR_REPOSITORY="ar-dlk-sbx-images"
 export VPC_HOST_PROJECT="lguplus-edp-hub-prod-vpchost"
 export FOLDER_ID=89012917025
 export BILLING_ACCOUNT=""
-export TF_MANAGER="tf-manager@${SBX_GKE_PROJECT}.iam.gserviceaccount.com"
+export TF_MANAGER="sa-l2comn-sbx-tf-manager@${SBX_GKE_PROJECT}.iam.gserviceaccount.com"
 export SBX_MANAGER="sa-l2comn-notebook-node@${SBX_GKE_PROJECT}.iam.gserviceaccount.com"
 # 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원)
 export SBX_GKE_PROJECT_NUMBER="625002041939"   # gcp-prod-dlk-l2comn 프로젝트 번호 (바뀌지 않음. 확인: gcloud projects describe gcp-prod-dlk-l2comn --format='value(projectNumber)')
@@ -295,7 +297,7 @@ gcloud services enable container.googleapis.com compute.googleapis.com iam.googl
 | `625002041939@cloudservices` | Google API | 노드 생성. 새 서브넷 사용 권한 필요 (2-2) |
 | `gcp-sa-gkenode` | GKE 노드 | 노드 동작 |
 | `gcp-sa-config` | Infrastructure Manager | Terraform 배포 |
-| `gcp-sa-cloudbuild` | Cloud Build | `tf-manager` 로 빌드 실행 (1-8) |
+| `gcp-sa-cloudbuild` | Cloud Build | `sa-l2comn-sbx-tf-manager` 로 빌드 실행 (1-8) |
 | `serverless-robot-prod` | Cloud Run | Provisioner 이미지 받기 (3-12) |
 | `gcp-sa-vpcaccess` | VPC 커넥터 | 기존 커넥터 사용 (3-20) |
 | `service-networking` | 서비스 네트워킹 | Cloud Build Pool 연결 |
@@ -315,16 +317,16 @@ gcloud projects get-iam-policy "${SBX_GKE_PROJECT}" --account="${ADMIN_ACCOUNT}"
 
 <a name="3-사용자-관리-서비스-계정--sa-l2comn-notebook-node--tf-manager"></a>
 
-### 1-3. 사용자 관리 서비스 계정 — sa-l2comn-notebook-node · tf-manager
+### 1-3. 사용자 관리 서비스 계정 — sa-l2comn-notebook-node · sa-l2comn-sbx-tf-manager
 
 자동화가 쓰는 계정 두 개를 만듭니다. 권한은 1-4 절부터 줍니다. 운영에서는 Provisioner 실행 계정과 클러스터 노드 계정을 `sa-l2comn-notebook-node` 하나로 합쳤습니다 (문서 앞의 "서비스 계정 구성" 참고).
 
 | 계정 | 쓰는 곳 | 하는 일 |
 |---|---|---|
 | `sa-l2comn-notebook-node` | Cloud Run (Provisioner) · GKE 노드 | 요청 검증, 번들 생성, 배포 빌드 시작, 결과 조회. 자원을 직접 만들지 않음 |
-| `tf-manager` | Infrastructure Manager · Cloud Build | 실제 자원 생성 (그룹 · 프로젝트 · 데이터 · GKE 워크로드 · ALB 연결). 명령서의 `--impersonate-service-account` 대상 |
+| `sa-l2comn-sbx-tf-manager` | Infrastructure Manager · Cloud Build | 실제 자원 생성 (그룹 · 프로젝트 · 데이터 · GKE 워크로드 · ALB 연결). 명령서의 `--impersonate-service-account` 대상 |
 
-요청을 받는 쪽(`sa-l2comn-notebook-node`)과 자원을 바꾸는 쪽(`tf-manager`)을 나눠, 요청 처리 쪽이 뚫려도 자원을 직접 바꿀 수 없게 합니다.
+요청을 받는 쪽(`sa-l2comn-notebook-node`)과 자원을 바꾸는 쪽(`sa-l2comn-sbx-tf-manager`)을 나눠, 요청 처리 쪽이 뚫려도 자원을 직접 바꿀 수 없게 합니다.
 
 ```bash
 
@@ -332,7 +334,7 @@ gcloud projects get-iam-policy "${SBX_GKE_PROJECT}" --account="${ADMIN_ACCOUNT}"
 export SBX_GKE_PROJECT="gcp-prod-dlk-l2comn"
 export ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
 # 있으면 "exists" 만 출력하고, 없을 때만 만듭니다. 블록 전체를 몇 번 붙여 넣어도 됩니다.
-for sa in sa-l2comn-notebook-node tf-manager; do
+for sa in sa-l2comn-notebook-node sa-l2comn-sbx-tf-manager; do
   email="${sa}@${SBX_GKE_PROJECT}.iam.gserviceaccount.com"
   if gcloud iam service-accounts describe "$email" --project="${SBX_GKE_PROJECT}" \
        --account="${ADMIN_ACCOUNT}" --format='value(email)' 2>/dev/null; then
@@ -353,7 +355,7 @@ done
 
 <a name="4-tf-manager-권한--cicd-기반-구축--build--infrastructure-manager"></a>
 
-### 1-4. tf-manager 권한 — CI/CD 기반 구축 · Build · Infrastructure Manager
+### 1-4. sa-l2comn-sbx-tf-manager 권한 — CI/CD 기반 구축 · Build · Infrastructure Manager
 
 #### 1-4-1. GCP 프로젝트 IAM 역할 부여
 
@@ -361,7 +363,7 @@ done
 # 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원)
 export SBX_GKE_PROJECT="gcp-prod-dlk-l2comn"
 export ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
-export TF_MANAGER="tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
+export TF_MANAGER="sa-l2comn-sbx-tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
 gcloud projects add-iam-policy-binding "${SBX_GKE_PROJECT}" --member="serviceAccount:${TF_MANAGER}" \
   --role=roles/serviceusage.serviceUsageAdmin --condition=None --account="${ADMIN_ACCOUNT}"
 gcloud projects add-iam-policy-binding "${SBX_GKE_PROJECT}" --member="serviceAccount:${TF_MANAGER}" \
@@ -402,7 +404,7 @@ gcloud projects add-iam-policy-binding "${SBX_GKE_PROJECT}" --member="serviceAcc
 
 #### 1-4-2. Google Workspace 그룹스 관리자 역할 부여
 
-기존 과제별 자동 배포에서 `tf-manager`가 Workspace 그룹을 생성해야 할 때 1회 수행합니다. 1-4-1절은 **GCP 프로젝트 IAM**, 이 절은 **Google Workspace 디렉터리 관리자 역할**을 설정합니다.
+기존 과제별 자동 배포에서 `sa-l2comn-sbx-tf-manager`가 Workspace 그룹을 생성해야 할 때 1회 수행합니다. 1-4-1절은 **GCP 프로젝트 IAM**, 이 절은 **Google Workspace 디렉터리 관리자 역할**을 설정합니다.
 
 Workspace 최고 관리자로 [admin.google.com/ac/roles](https://admin.google.com/ac/roles)에 접속합니다.
 
@@ -411,12 +413,12 @@ Workspace 최고 관리자로 [admin.google.com/ac/roles](https://admin.google.c
 | 1 | **계정 → 관리자 역할** |
 | 2 | **그룹스 관리자**(Groups Administrator) 선택 — `그룹스 리더`·`그룹스 편집자`는 생성 권한이 없습니다 |
 | 3 | **Admins** 카드 → **서비스 계정** 탭 → **서비스 계정 할당** → **서비스 계정 추가** 화면 |
-| 4 | `tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com` 입력 후 **추가** |
+| 4 | `sa-l2comn-sbx-tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com` 입력 후 **추가** |
 | 5 | 조직 단위 `모든 조직 단위`, 만료 `사용 안함` 확인 후 **역할 지정** |
 
 입력란은 **이메일 주소**를 받습니다. 서비스 계정의 uniqueId(숫자)를 넣으면 `올바른 이메일 주소를 입력하세요`로 거부됩니다. 목록에 계정이 표시되면 우측 하단 **역할 지정**을 눌러 저장합니다.
 
-**부여 확인은 1-8 끝에서 합니다.** 확인 명령은 작업자 이 `tf-manager` 를 가장해서 실행하는데, 그 가장 권한이 1-8 에서 생기기 때문입니다. 지금 실행하면 `iam.serviceAccounts.getAccessToken denied` 가 납니다.
+**부여 확인은 1-8 끝에서 합니다.** 확인 명령은 작업자 이 `sa-l2comn-sbx-tf-manager` 를 가장해서 실행하는데, 그 가장 권한이 1-8 에서 생기기 때문입니다. 지금 실행하면 `iam.serviceAccounts.getAccessToken denied` 가 납니다.
 
 <a name="-5-sa-l2comn-notebook-node-권한--요청-처리--build-제출--결과-조회"></a>
 
@@ -452,13 +454,13 @@ gcloud projects add-iam-policy-binding "${SBX_GKE_PROJECT}" --member="serviceAcc
 
 <a name="7-tf-manager-권한--gke--공통-로드밸런서"></a>
 
-### 1-7. tf-manager 권한 — GKE · 공통 로드밸런서
+### 1-7. sa-l2comn-sbx-tf-manager 권한 — GKE · 공통 로드밸런서
 
 ```bash
 # 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원)
 export SBX_GKE_PROJECT="gcp-prod-dlk-l2comn"
 export ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
-export TF_MANAGER="tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
+export TF_MANAGER="sa-l2comn-sbx-tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
 gcloud projects add-iam-policy-binding "${SBX_GKE_PROJECT}" --member="serviceAccount:${TF_MANAGER}" \
   --role=roles/compute.loadBalancerAdmin --condition=None --account="${ADMIN_ACCOUNT}"
 
@@ -481,14 +483,14 @@ gcloud projects add-iam-policy-binding "${SBX_GKE_PROJECT}" --member="serviceAcc
 
 | # | 받는 쪽 → 대상 | 역할 | 쓰이는 곳 |
 |---|---|---|---|
-| ① | 작업 그룹 → `tf-manager` | Token Creator | 명령서의 `tf-manager` 가장 전부 |
+| ① | 작업 그룹 → `sa-l2comn-sbx-tf-manager` | Token Creator | 명령서의 `sa-l2comn-sbx-tf-manager` 가장 전부 |
 | ② | 작업 그룹 → `sa-l2comn-notebook-node` | Token Creator | `sa-l2comn-notebook-node` 로 동작 확인 |
-| ③ | 작업 그룹 → `tf-manager` | Service Account User | `tf-manager` 로 실행되는 빌드 · 배포 제출 |
-| ④ | `tf-manager` → `sa-l2comn-notebook-node` | Service Account User | Cloud Run 을 `sa-l2comn-notebook-node` 로 배포 (3-20) |
-| ⑤ | `sa-l2comn-notebook-node` → `tf-manager` | Service Account User | Cloud Run 이 과제 배포 빌드를 `tf-manager` 로 시작 |
-| ⑥⑦ | `tf-manager` → 자기 자신 | User · Token Creator | 빌드 안에서 Infrastructure Manager 를 `tf-manager` 로 실행 |
-| ⑧ | Infrastructure Manager 에이전트 → `tf-manager` | Service Account User | Terraform(05 ~ 50) 실행 |
-| ⑨ | Cloud Build 에이전트 → `tf-manager` | Token Creator | Private Pool 빌드 실행 |
+| ③ | 작업 그룹 → `sa-l2comn-sbx-tf-manager` | Service Account User | `sa-l2comn-sbx-tf-manager` 로 실행되는 빌드 · 배포 제출 |
+| ④ | `sa-l2comn-sbx-tf-manager` → `sa-l2comn-notebook-node` | Service Account User | Cloud Run 을 `sa-l2comn-notebook-node` 로 배포 (3-20) |
+| ⑤ | `sa-l2comn-notebook-node` → `sa-l2comn-sbx-tf-manager` | Service Account User | Cloud Run 이 과제 배포 빌드를 `sa-l2comn-sbx-tf-manager` 로 시작 |
+| ⑥⑦ | `sa-l2comn-sbx-tf-manager` → 자기 자신 | User · Token Creator | 빌드 안에서 Infrastructure Manager 를 `sa-l2comn-sbx-tf-manager` 로 실행 |
+| ⑧ | Infrastructure Manager 에이전트 → `sa-l2comn-sbx-tf-manager` | Service Account User | Terraform(05 ~ 50) 실행 |
+| ⑨ | Cloud Build 에이전트 → `sa-l2comn-sbx-tf-manager` | Token Creator | Private Pool 빌드 실행 |
 
 ⑧⑨ 의 서비스 에이전트는 1-2 에서 만든 계정입니다. 1-2 를 건너뛰었다면 이 두 줄이 `does not exist` 로 실패합니다.
 
@@ -497,7 +499,7 @@ gcloud projects add-iam-policy-binding "${SBX_GKE_PROJECT}" --member="serviceAcc
 export SBX_GKE_PROJECT="gcp-prod-dlk-l2comn"
 export ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
 export OPERATOR_MEMBER="group:pgrp-gcp-prod-l2comn-manager@lgupluspartners.co.kr"
-export TF_MANAGER="tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
+export TF_MANAGER="sa-l2comn-sbx-tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
 export SBX_MANAGER="sa-l2comn-notebook-node@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
 export SBX_GKE_PROJECT_NUMBER="625002041939"   # gcp-prod-dlk-l2comn 프로젝트 번호 (바뀌지 않음. 확인: gcloud projects describe gcp-prod-dlk-l2comn --format='value(projectNumber)')
 gcloud iam service-accounts add-iam-policy-binding "${TF_MANAGER}" --project="${SBX_GKE_PROJECT}" \
@@ -530,24 +532,24 @@ gcloud iam service-accounts add-iam-policy-binding "${TF_MANAGER}" --project="${
 
 ```
 
-**확인** · 여기까지 끝나면 작업자 이 `tf-manager` 를 가장할 수 있어야 합니다. 이후 `--impersonate-service-account="${TF_MANAGER}"` 가 붙은 명령은 모두 이것이 전제입니다.
+**확인** · 여기까지 끝나면 작업자 이 `sa-l2comn-sbx-tf-manager` 를 가장할 수 있어야 합니다. 이후 `--impersonate-service-account="${TF_MANAGER}"` 가 붙은 명령은 모두 이것이 전제입니다.
 
 ```bash
-# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: tf-manager
+# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-sbx-tf-manager
 export ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
-export TF_MANAGER="tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
+export TF_MANAGER="sa-l2comn-sbx-tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
 gcloud auth print-access-token --impersonate-service-account="${TF_MANAGER}" \
   --account="${ADMIN_ACCOUNT}" >/dev/null && echo "impersonation OK"
 ```
 
 `Permission 'iam.serviceAccounts.getAccessToken' denied` 가 나오면 권한 반영 대기입니다. 1 ~ 2분 뒤 다시 실행합니다.
 
-**Workspace 그룹 권한 확인 (1-4-2 를 했을 때)** · `tf-manager` 가 Workspace 그룹을 조회할 수 있는지 봄. 과제 그룹을 만들 Workspace(`lguplus.co.kr` · `lgupluspartners.co.kr`)가 정해진 뒤 실행함. 조직 정책이 허용하는 고객 ID 는 `C0147pk0i`, `C03v0xti6` 두 개임.
+**Workspace 그룹 권한 확인 (1-4-2 를 했을 때)** · `sa-l2comn-sbx-tf-manager` 가 Workspace 그룹을 조회할 수 있는지 봄. 과제 그룹을 만들 Workspace(`lguplus.co.kr` · `lgupluspartners.co.kr`)가 정해진 뒤 실행함. 조직 정책이 허용하는 고객 ID 는 `C0147pk0i`, `C03v0xti6` 두 개임.
 
 ```bash
-# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: 조직 lguplus.co.kr · Workspace 그룹 (조회) | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: tf-manager
+# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: 조직 lguplus.co.kr · Workspace 그룹 (조회) | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-sbx-tf-manager
 export ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
-export TF_MANAGER="tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
+export TF_MANAGER="sa-l2comn-sbx-tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
 export CUSTOMER_ID="$(gcloud organizations list --account="${ADMIN_ACCOUNT}" \
   --filter='displayName=lguplus.co.kr' --format='value(owner.directoryCustomerId)')"
 echo "customer id: ${CUSTOMER_ID}"
@@ -572,12 +574,12 @@ fi
 
 <a name="9-tf-manager-권한--지정-folder의-프로젝트-생성--iam"></a>
 
-### 1-9. tf-manager 권한 — 지정 Folder의 프로젝트 생성 · IAM
+### 1-9. sa-l2comn-sbx-tf-manager 권한 — 지정 Folder의 프로젝트 생성 · IAM
 
 ```bash
 # 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: 폴더 89012917025 | 실행 계정: 해당 담당 관리자의 로그인 계정
 export VPC_ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
-export TF_MANAGER="tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
+export TF_MANAGER="sa-l2comn-sbx-tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
 export FOLDER_ID="89012917025"
 gcloud resource-manager folders add-iam-policy-binding "${FOLDER_ID}" \
   --member="serviceAccount:${TF_MANAGER}" --role=roles/resourcemanager.projectCreator --condition=None \
@@ -600,13 +602,13 @@ gcloud resource-manager folders add-iam-policy-binding "${FOLDER_ID}" \
 
 <a name="11-gke-노드-기본-계정-권한--노드-실행--tf-manager의-계정-사용"></a>
 
-### 1-11. GKE 노드 계정 권한 — 노드 실행 · tf-manager의 계정 사용
+### 1-11. GKE 노드 계정 권한 — 노드 실행 · sa-l2comn-sbx-tf-manager의 계정 사용
 
 ```bash
 # 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원)
 export SBX_GKE_PROJECT="gcp-prod-dlk-l2comn"
 export ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
-export TF_MANAGER="tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
+export TF_MANAGER="sa-l2comn-sbx-tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
 export SBX_GKE_PROJECT_NUMBER="625002041939"   # gcp-prod-dlk-l2comn 프로젝트 번호 (바뀌지 않음. 확인: gcloud projects describe gcp-prod-dlk-l2comn --format='value(projectNumber)')
 gcloud projects add-iam-policy-binding "${SBX_GKE_PROJECT}" \
   --member="serviceAccount:sa-l2comn-notebook-node@gcp-prod-dlk-l2comn.iam.gserviceaccount.com" \
@@ -625,7 +627,7 @@ gcloud iam service-accounts add-iam-policy-binding \
 | 요청 항목 | 내용 |
 |---|---|
 | 대상 | 운영 결제 계정 |
-| 권한을 받을 계정 | `tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com` |
+| 권한을 받을 계정 | `sa-l2comn-sbx-tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com` |
 | 역할 | `roles/billing.user` |
 | 용도 | 플랫폼이 만든 신규 과제 프로젝트에 결제 계정 연결 |
 
@@ -647,12 +649,12 @@ gcloud iam service-accounts add-iam-policy-binding \
 sequenceDiagram
     participant S as Sandbox 프로젝트 관리자
     participant V as Shared VPC 운영팀
-    participant T as tf-manager
+    participant T as sa-l2comn-sbx-tf-manager
     S->>S: 2-4절에서 프로젝트 번호와 연결 호스트 조회
     S->>V: 서브넷 요청 양식과 2-2절 IAM 목록 전달
     V->>V: 2-3절에서 서브넷·방화벽·IAM 확인 및 적용
     V-->>S: 실제 서브넷·CIDR과 적용 결과 회신
-    S->>T: 2-4절에서 tf-manager로 가장
+    S->>T: 2-4절에서 sa-l2comn-sbx-tf-manager로 가장
     T-->>S: 사용 가능한 서브넷과 Pod 보조 범위 확인
 ```
 
@@ -689,13 +691,13 @@ sequenceDiagram
 |---|---|---|---|
 | 노드 서브넷 `subnet-prod-l2comn-notebook` | `service-625002041939@container-engine-robot.iam.gserviceaccount.com` | `roles/compute.networkUser` | 기존 계정. 별도 서브넷이라 다시 등록 |
 | 노드 서브넷 `subnet-prod-l2comn-notebook` | `625002041939@cloudservices.gserviceaccount.com` | `roles/compute.networkUser` | 기존 계정. 다시 등록 |
-| 노드 서브넷 `subnet-prod-l2comn-notebook` | `tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com` | `roles/compute.networkUser` | 신규 계정 |
+| 노드 서브넷 `subnet-prod-l2comn-notebook` | `sa-l2comn-sbx-tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com` | `roles/compute.networkUser` | 신규 계정 |
 | 엔드포인트 서브넷 `subnet-prod-l2comn-notebook-svc-1` | 위 세 계정 | `roles/compute.networkUser` | |
-| VIP 서브넷 `subnet-prod-hub-int-lake` | `tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com` | `roles/compute.networkUser` | 신규 계정 |
+| VIP 서브넷 `subnet-prod-hub-int-lake` | `sa-l2comn-sbx-tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com` | `roles/compute.networkUser` | 신규 계정 |
 | 호스트 프로젝트 | `service-625002041939@container-engine-robot.iam.gserviceaccount.com` | `roles/container.hostServiceAgentUser` | 배치 클러스터 구성 때 이미 받음. 추가 없음 |
-| 호스트 프로젝트 | `tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com` | `roles/compute.networkViewer`, `roles/serviceusage.serviceUsageConsumer` | 신규 계정 |
+| 호스트 프로젝트 | `sa-l2comn-sbx-tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com` | `roles/compute.networkViewer`, `roles/serviceusage.serviceUsageConsumer` | 신규 계정 |
 
-Pod 보조 대역은 노드 서브넷의 권한을 따름. 프록시 전용 서브넷에는 사용 권한 등록이 필요 없음. `tf-manager` 는 1-3 에서 먼저 만든 뒤 요청함.
+Pod 보조 대역은 노드 서브넷의 권한을 따름. 프록시 전용 서브넷에는 사용 권한 등록이 필요 없음. `sa-l2comn-sbx-tf-manager` 는 1-3 에서 먼저 만든 뒤 요청함.
 
 
 <a name="2-3-shared-vpc-운영팀-실행-명령"></a>
@@ -742,7 +744,7 @@ Pod 보조 대역은 노드 서브넷의 권한을 따름. 프록시 전용 서�
 
 #### 2-3-3. 서브넷 · 호스트 IAM
 
-2-2절 표를 그대로 요청함. `tf-manager` 는 1-3 에서 먼저 만든 뒤 요청해야 주소가 있음.
+2-2절 표를 그대로 요청함. `sa-l2comn-sbx-tf-manager` 는 1-3 에서 먼저 만든 뒤 요청해야 주소가 있음.
 
 #### 2-3-4. VPC 밖 요청
 
@@ -752,7 +754,7 @@ Pod 보조 대역은 노드 서브넷의 권한을 따름. 프록시 전용 서�
 | DNS | 접속 이름 → VIP (A 레코드), 인증서 확인용 CNAME | 3-32 |
 | edge | 저장소 `ar-dlk-sbx-images` 생성과 권한 | 3-10 ~ 3-12 |
 | 폴더 관리자 | 폴더 89012917025 의 프로젝트 생성 · IAM 권한 | 1-9 |
-| Workspace 관리자 | `tf-manager` 의 그룹 관리자 역할 | 1-4-2 |
+| Workspace 관리자 | `sa-l2comn-sbx-tf-manager` 의 그룹 관리자 역할 | 1-4-2 |
 | 결제 | 결제 계정 연결 권한 | 1-12 |
 
 사용자 대역은 `172.28.107.0/24`, `172.28.108.0/22`, `172.28.112.0/20`, `172.28.160.0/20`, `172.28.176.0/22`, `172.28.180.0/23`, `172.28.184.0/22`, `172.28.188.0/24` (기존 방화벽 규칙의 출발지 기준).
@@ -770,13 +772,13 @@ Pod 보조 대역은 노드 서브넷의 권한을 따름. 프록시 전용 서�
 
 ### 2-4. Sandbox 프로젝트 관리자 실행 명령
 
-앞부분에서 운영팀에 전달할 서비스 프로젝트 정보를 수집합니다. 뒷부분에서는 실제 배포 계정인 `tf-manager`로 조회해 운영팀의 회신과 대조합니다.
+앞부분에서 운영팀에 전달할 서비스 프로젝트 정보를 수집합니다. 뒷부분에서는 실제 배포 계정인 `sa-l2comn-sbx-tf-manager`로 조회해 운영팀의 회신과 대조합니다.
 
 ```mermaid
 flowchart TD
-    A["프로젝트 번호·호스트·tf-manager 조회"] --> B["운영팀에 요청 전달"]
+    A["프로젝트 번호·호스트·sa-l2comn-sbx-tf-manager 조회"] --> B["운영팀에 요청 전달"]
     B --> C["공유 결과 회신 받기"]
-    C --> D["tf-manager로 사용 가능한 서브넷 조회"]
+    C --> D["sa-l2comn-sbx-tf-manager로 사용 가능한 서브넷 조회"]
     D --> E{"GKE·ALB 서브넷과 Pod 보조 범위가 일치하는가?"}
     E -->|일치| F["3절 공통 기반 구축"]
     E -->|불일치| B
@@ -788,7 +790,7 @@ flowchart TD
 # 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원)
 export ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
 export SBX_GKE_PROJECT="gcp-prod-dlk-l2comn"
-export TF_MANAGER="tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
+export TF_MANAGER="sa-l2comn-sbx-tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
 
 gcloud projects describe "$SBX_GKE_PROJECT" \
   --account="$ADMIN_ACCOUNT" --format='value(projectNumber)'
@@ -800,14 +802,14 @@ gcloud iam service-accounts describe "$TF_MANAGER" \
   --project="$SBX_GKE_PROJECT" --account="$ADMIN_ACCOUNT" --format='yaml(email,uniqueId)'
 ```
 
-운영팀 회신 후 아래 명령을 배포 주체인 `tf-manager`로 실행해 서비스 프로젝트에 사용 가능한 서브넷을 확인합니다. 실행 계정에는 1절에 따라 `tf-manager` 가장 권한이 필요합니다.
+운영팀 회신 후 아래 명령을 배포 주체인 `sa-l2comn-sbx-tf-manager`로 실행해 서비스 프로젝트에 사용 가능한 서브넷을 확인합니다. 실행 계정에는 1절에 따라 `sa-l2comn-sbx-tf-manager` 가장 권한이 필요합니다.
 
 ```bash
 # 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: lguplus-edp-hub-prod-vpchost | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원)
 export SBX_GKE_PROJECT="gcp-prod-dlk-l2comn"
 export ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
-export TF_MANAGER="tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
-# 수행 계정(가장): TF_MANAGER (tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com)
+export TF_MANAGER="sa-l2comn-sbx-tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
+# 수행 계정(가장): TF_MANAGER (sa-l2comn-sbx-tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com)
 # 조회 대상: lguplus-edp-hub-prod-vpchost | 서비스 프로젝트: gcp-prod-dlk-l2comn
 gcloud compute networks subnets list-usable --project=lguplus-edp-hub-prod-vpchost \
   --service-project="$SBX_GKE_PROJECT" \
@@ -824,7 +826,7 @@ gcloud compute networks subnets list-usable --project=lguplus-edp-hub-prod-vpcho
 |---|---|---|
 | `HTTPError 400: Project gcp-prod-dlk-l2comn does not exist or ... is not associated with lguplus-edp-hub-prod-vpchost in Shared VPC` | 서비스 프로젝트가 호스트에 연결되지 않음 (또는 프로젝트 ID 오타) | [2-3-0](#2-3-0-서비스-프로젝트-shared-vpc-연결) |
 | `[]` (빈 목록) | 연결은 됐지만 서브넷 IAM 이 없거나 반영 전 | 2-2 의 권한을 VPC 담당이 적용한 뒤 1 ~ 2분 뒤 재조회 |
-| `getAccessToken denied` | 작업자 의 `tf-manager` 가장 권한 없음 | 1-8 |
+| `getAccessToken denied` | 작업자 의 `sa-l2comn-sbx-tf-manager` 가장 권한 없음 | 1-8 |
 
 이 400 오류는 "프로젝트 없음" 과 "연결 안 됨" 을 구분하지 않습니다. 호스트에는 `gcp-sbx-edp-gke01` (예전) 과 `gcp-prod-dlk-l2comn` (지금) 처럼 한 토막만 다른 ID 가 함께 붙어 있을 수 있으니 ID 부터 확인합니다.
 
@@ -893,7 +895,7 @@ export MAIN_CLUSTER=gkea-prod-l2comn-notebook-1
 export MAIN_SUBNET=subnet-prod-l2comn-notebook
 export MAIN_POD_RANGE=subnet-prod-l2comn-notebook-pod-1
 export ENDPOINT_SUBNET=subnet-prod-l2comn-notebook-svc-1
-export TF_MANAGER="tf-manager@${SBX_GKE_PROJECT}.iam.gserviceaccount.com"
+export TF_MANAGER="sa-l2comn-sbx-tf-manager@${SBX_GKE_PROJECT}.iam.gserviceaccount.com"
 export SBX_MANAGER="sa-l2comn-notebook-node@${SBX_GKE_PROJECT}.iam.gserviceaccount.com"
 # 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원)
 export SBX_GKE_PROJECT_NUMBER="625002041939"   # gcp-prod-dlk-l2comn 프로젝트 번호 (바뀌지 않음. 확인: gcloud projects describe gcp-prod-dlk-l2comn --format='value(projectNumber)')
@@ -913,11 +915,11 @@ export SBX_GKE_PROJECT_NUMBER="625002041939"   # gcp-prod-dlk-l2comn 프로젝�
 
 ```bash
 # 기존 자원 확인
-# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: tf-manager
+# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-sbx-tf-manager
 export SBX_GKE_PROJECT="gcp-prod-dlk-l2comn"
 export REGION="asia-northeast3"
 export ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
-export TF_MANAGER="tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
+export TF_MANAGER="sa-l2comn-sbx-tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
 gcloud storage buckets describe "gs://${SBX_GKE_PROJECT}-sbxtest01-requests" --format=json \
   --account="${ADMIN_ACCOUNT}" --impersonate-service-account="${TF_MANAGER}"
 # 조회 결과가 명시적 Not Found일 때만 아래 생성 명령을 실행합니다.
@@ -935,10 +937,10 @@ gcloud storage buckets create "gs://${SBX_GKE_PROJECT}-sbxtest01-requests" \
 ### 3-2. storage buckets update gs://gcp-prod-dlk-l2comn-sbxtest01-requests
 
 ```bash
-# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: tf-manager
+# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-sbx-tf-manager
 export SBX_GKE_PROJECT="gcp-prod-dlk-l2comn"
 export ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
-export TF_MANAGER="tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
+export TF_MANAGER="sa-l2comn-sbx-tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
 gcloud storage buckets update "gs://${SBX_GKE_PROJECT}-sbxtest01-requests" --versioning \
   --public-access-prevention --account="${ADMIN_ACCOUNT}" \
   --impersonate-service-account="${TF_MANAGER}"
@@ -953,11 +955,11 @@ gcloud storage buckets update "gs://${SBX_GKE_PROJECT}-sbxtest01-requests" --ver
 
 ```bash
 # 기존 자원 확인
-# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: tf-manager
+# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-sbx-tf-manager
 export SBX_GKE_PROJECT="gcp-prod-dlk-l2comn"
 export REGION="asia-northeast3"
 export ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
-export TF_MANAGER="tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
+export TF_MANAGER="sa-l2comn-sbx-tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
 gcloud storage buckets describe "gs://${SBX_GKE_PROJECT}-sbxtest01-bundles" --format=json \
   --account="${ADMIN_ACCOUNT}" --impersonate-service-account="${TF_MANAGER}"
 # 조회 결과가 명시적 Not Found일 때만 아래 생성 명령을 실행합니다.
@@ -975,10 +977,10 @@ gcloud storage buckets create "gs://${SBX_GKE_PROJECT}-sbxtest01-bundles" \
 ### 3-4. storage buckets update gs://gcp-prod-dlk-l2comn-sbxtest01-bundles
 
 ```bash
-# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: tf-manager
+# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-sbx-tf-manager
 export SBX_GKE_PROJECT="gcp-prod-dlk-l2comn"
 export ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
-export TF_MANAGER="tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
+export TF_MANAGER="sa-l2comn-sbx-tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
 gcloud storage buckets update "gs://${SBX_GKE_PROJECT}-sbxtest01-bundles" --versioning \
   --public-access-prevention --account="${ADMIN_ACCOUNT}" \
   --impersonate-service-account="${TF_MANAGER}"
@@ -993,11 +995,11 @@ gcloud storage buckets update "gs://${SBX_GKE_PROJECT}-sbxtest01-bundles" --vers
 
 ```bash
 # 기존 자원 확인
-# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: tf-manager
+# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-sbx-tf-manager
 export SBX_GKE_PROJECT="gcp-prod-dlk-l2comn"
 export REGION="asia-northeast3"
 export ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
-export TF_MANAGER="tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
+export TF_MANAGER="sa-l2comn-sbx-tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
 gcloud storage buckets describe "gs://${SBX_GKE_PROJECT}-sbxtest01-build-source" --format=json \
   --account="${ADMIN_ACCOUNT}" --impersonate-service-account="${TF_MANAGER}"
 # 조회 결과가 명시적 Not Found일 때만 아래 생성 명령을 실행합니다.
@@ -1015,10 +1017,10 @@ gcloud storage buckets create "gs://${SBX_GKE_PROJECT}-sbxtest01-build-source" \
 ### 3-6. storage buckets update gs://gcp-prod-dlk-l2comn-sbxtest01-build-source
 
 ```bash
-# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: tf-manager
+# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-sbx-tf-manager
 export SBX_GKE_PROJECT="gcp-prod-dlk-l2comn"
 export ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
-export TF_MANAGER="tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
+export TF_MANAGER="sa-l2comn-sbx-tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
 gcloud storage buckets update "gs://${SBX_GKE_PROJECT}-sbxtest01-build-source" --versioning \
   --public-access-prevention --account="${ADMIN_ACCOUNT}" \
   --impersonate-service-account="${TF_MANAGER}"
@@ -1032,10 +1034,10 @@ gcloud storage buckets update "gs://${SBX_GKE_PROJECT}-sbxtest01-build-source" -
 ### 3-7. storage buckets add-iam-policy-binding gs://gcp-prod-dlk-l2comn-sbxtest01-requests · roles/storage.objectAdmin
 
 ```bash
-# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: tf-manager
+# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-sbx-tf-manager
 export SBX_GKE_PROJECT="gcp-prod-dlk-l2comn"
 export ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
-export TF_MANAGER="tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
+export TF_MANAGER="sa-l2comn-sbx-tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
 export SBX_MANAGER="sa-l2comn-notebook-node@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
 gcloud storage buckets add-iam-policy-binding "gs://${SBX_GKE_PROJECT}-sbxtest01-requests" \
   --member="serviceAccount:${SBX_MANAGER}" --role=roles/storage.objectAdmin \
@@ -1050,10 +1052,10 @@ gcloud storage buckets add-iam-policy-binding "gs://${SBX_GKE_PROJECT}-sbxtest01
 ### 3-8. storage buckets add-iam-policy-binding gs://gcp-prod-dlk-l2comn-sbxtest01-bundles · roles/storage.objectAdmin
 
 ```bash
-# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: tf-manager
+# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-sbx-tf-manager
 export SBX_GKE_PROJECT="gcp-prod-dlk-l2comn"
 export ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
-export TF_MANAGER="tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
+export TF_MANAGER="sa-l2comn-sbx-tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
 export SBX_MANAGER="sa-l2comn-notebook-node@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
 gcloud storage buckets add-iam-policy-binding "gs://${SBX_GKE_PROJECT}-sbxtest01-bundles" \
   --member="serviceAccount:${SBX_MANAGER}" --role=roles/storage.objectAdmin \
@@ -1068,10 +1070,10 @@ gcloud storage buckets add-iam-policy-binding "gs://${SBX_GKE_PROJECT}-sbxtest01
 ### 3-9. storage buckets add-iam-policy-binding gs://gcp-prod-dlk-l2comn-sbxtest01-bundles · roles/storage.objectViewer
 
 ```bash
-# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: tf-manager
+# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-sbx-tf-manager
 export SBX_GKE_PROJECT="gcp-prod-dlk-l2comn"
 export ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
-export TF_MANAGER="tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
+export TF_MANAGER="sa-l2comn-sbx-tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
 export SBX_GKE_PROJECT_NUMBER="625002041939"   # gcp-prod-dlk-l2comn 프로젝트 번호 (바뀌지 않음. 확인: gcloud projects describe gcp-prod-dlk-l2comn --format='value(projectNumber)')
 gcloud storage buckets add-iam-policy-binding "gs://${SBX_GKE_PROJECT}-sbxtest01-bundles" \
   --member="serviceAccount:service-${SBX_GKE_PROJECT_NUMBER}@gcp-sa-config.iam.gserviceaccount.com" \
@@ -1153,15 +1155,15 @@ gcloud artifacts repositories describe "${AR_REPOSITORY}" --project="${AR_PROJEC
 
 `PERMISSION_DENIED` 면 담당 관리자 계정 에 edge 프로젝트의 `roles/artifactregistry.admin` 이 없는 것이므로 edge 프로젝트 관리자에게 생성을 요청합니다.
 
-### 3-11. 이미지 올리기 권한 — tf-manager
+### 3-11. 이미지 올리기 권한 — sa-l2comn-sbx-tf-manager
 
-Cloud Build(`tf-manager` 로 실행)가 Runner · Provisioner 이미지를 올립니다.
+Cloud Build(`sa-l2comn-sbx-tf-manager` 로 실행)가 Runner · Provisioner 이미지를 올립니다.
 
 ```bash
 # 실행 위치: 해당 담당의 터미널 | 대상: gcp-prod-edp-edge | 실행 계정: 해당 담당 관리자의 로그인 계정 (edge 프로젝트 AR 관리자)
 export REGION="asia-northeast3"
 export AR_ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
-export TF_MANAGER="tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
+export TF_MANAGER="sa-l2comn-sbx-tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
 export AR_PROJECT="gcp-prod-edp-edge"
 export AR_REPOSITORY="ar-dlk-sbx-images"
 gcloud artifacts repositories add-iam-policy-binding "${AR_REPOSITORY}" \
@@ -1178,7 +1180,7 @@ gcloud artifacts repositories add-iam-policy-binding "${AR_REPOSITORY}" \
 |---|---|
 | GKE 노드 계정 `sa-l2comn-notebook-node@gcp-prod-dlk-l2comn.iam.gserviceaccount.com` | 과제 Jupyter 이미지 |
 | Cloud Run 서비스 에이전트 `service-${SBX_GKE_PROJECT_NUMBER}@serverless-robot-prod.iam.gserviceaccount.com` | Provisioner 이미지 |
-| `tf-manager` (Cloud Build 실행 계정) | Runner 이미지 (3-11 writer 에 포함) |
+| `sa-l2comn-sbx-tf-manager` (Cloud Build 실행 계정) | Runner 이미지 (3-11 writer 에 포함) |
 
 ```bash
 # 실행 위치: 해당 담당의 터미널 | 대상: gcp-prod-edp-edge | 실행 계정: 해당 담당 관리자의 로그인 계정 (edge 프로젝트 AR 관리자)
@@ -1214,11 +1216,11 @@ VPC Service Controls 경계가 있으면 두 프로젝트가 같은 경계 안�
 
 ```bash
 # 기존 자원 확인
-# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: tf-manager
+# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-sbx-tf-manager
 export SBX_GKE_PROJECT="gcp-prod-dlk-l2comn"
 export REGION="asia-northeast3"
 export ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
-export TF_MANAGER="tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
+export TF_MANAGER="sa-l2comn-sbx-tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
 gcloud secrets describe jupyter-oauth-client-id --project="${SBX_GKE_PROJECT}" --format=json \
   --account="${ADMIN_ACCOUNT}" --impersonate-service-account="${TF_MANAGER}"
 # 조회 결과가 명시적 Not Found일 때만 아래 생성 명령을 실행합니다.
@@ -1235,10 +1237,10 @@ gcloud secrets create jupyter-oauth-client-id --project="${SBX_GKE_PROJECT}" \
 ### 3-14. secrets add-iam-policy-binding jupyter-oauth-client-id · roles/secretmanager.secretAccessor
 
 ```bash
-# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: tf-manager
+# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-sbx-tf-manager
 export SBX_GKE_PROJECT="gcp-prod-dlk-l2comn"
 export ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
-export TF_MANAGER="tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
+export TF_MANAGER="sa-l2comn-sbx-tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
 gcloud secrets add-iam-policy-binding jupyter-oauth-client-id --project="${SBX_GKE_PROJECT}" \
   --member="serviceAccount:${TF_MANAGER}" --role=roles/secretmanager.secretAccessor \
   --account="${ADMIN_ACCOUNT}" --impersonate-service-account="${TF_MANAGER}"
@@ -1253,11 +1255,11 @@ gcloud secrets add-iam-policy-binding jupyter-oauth-client-id --project="${SBX_G
 
 ```bash
 # 기존 자원 확인
-# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: tf-manager
+# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-sbx-tf-manager
 export SBX_GKE_PROJECT="gcp-prod-dlk-l2comn"
 export REGION="asia-northeast3"
 export ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
-export TF_MANAGER="tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
+export TF_MANAGER="sa-l2comn-sbx-tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
 gcloud secrets describe jupyter-oauth-client-secret --project="${SBX_GKE_PROJECT}" --format=json \
   --account="${ADMIN_ACCOUNT}" --impersonate-service-account="${TF_MANAGER}"
 # 조회 결과가 명시적 Not Found일 때만 아래 생성 명령을 실행합니다.
@@ -1274,10 +1276,10 @@ gcloud secrets create jupyter-oauth-client-secret --project="${SBX_GKE_PROJECT}"
 ### 3-16. secrets add-iam-policy-binding jupyter-oauth-client-secret · roles/secretmanager.secretAccessor
 
 ```bash
-# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: tf-manager
+# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-sbx-tf-manager
 export SBX_GKE_PROJECT="gcp-prod-dlk-l2comn"
 export ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
-export TF_MANAGER="tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
+export TF_MANAGER="sa-l2comn-sbx-tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
 gcloud secrets add-iam-policy-binding jupyter-oauth-client-secret --project="${SBX_GKE_PROJECT}" \
   --member="serviceAccount:${TF_MANAGER}" --role=roles/secretmanager.secretAccessor \
   --account="${ADMIN_ACCOUNT}" --impersonate-service-account="${TF_MANAGER}"
@@ -1330,13 +1332,13 @@ gcloud builds worker-pools describe pool-prod-dlk-l2comn-2 \
 서브넷이 아직 없거나 클러스터가 이미 있으면 만들지 않고 멈춤.
 
 ```bash
-# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: tf-manager | Shared VPC lguplus-edp-hub-prod-vpchost
+# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-sbx-tf-manager | Shared VPC lguplus-edp-hub-prod-vpchost
 export SBX_GKE_PROJECT="gcp-prod-dlk-l2comn"
 export REGION="asia-northeast3"
 export VPC_HOST_PROJECT="lguplus-edp-hub-prod-vpchost"
 export NETWORK="edp-hub-shared-prod-01"
 export ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
-export TF_MANAGER="tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
+export TF_MANAGER="sa-l2comn-sbx-tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
 export NODE_SERVICE_ACCOUNT="sa-l2comn-notebook-node@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
 export MAIN_CLUSTER="gkea-prod-l2comn-notebook-1"
 export MAIN_SUBNET="subnet-prod-l2comn-notebook"
@@ -1345,7 +1347,7 @@ export ENDPOINT_SUBNET="subnet-prod-l2comn-notebook-svc-1"
 if ! gcloud compute networks subnets describe "${MAIN_SUBNET}" --project="${VPC_HOST_PROJECT}" --region="${REGION}" \
      --account="${ADMIN_ACCOUNT}" --impersonate-service-account="${TF_MANAGER}" \
      --format="value(secondaryIpRanges[].rangeName)" | grep -q "${MAIN_POD_RANGE}"; then
-  echo "중단: ${MAIN_SUBNET} 또는 Pod 대역 ${MAIN_POD_RANGE} 를 볼 수 없음 (VPC 담당 작업 전이거나 tf-manager 의 서브넷 권한 없음)"
+  echo "중단: ${MAIN_SUBNET} 또는 Pod 대역 ${MAIN_POD_RANGE} 를 볼 수 없음 (VPC 담당 작업 전이거나 sa-l2comn-sbx-tf-manager 의 서브넷 권한 없음)"
 elif gcloud container clusters describe "${MAIN_CLUSTER}" --project="${SBX_GKE_PROJECT}" --region="${REGION}" \
      --account="${ADMIN_ACCOUNT}" --impersonate-service-account="${TF_MANAGER}" --format="value(name)" 2>/dev/null | grep -q .; then
   echo "중단: ${MAIN_CLUSTER} 가 이미 있음"
@@ -1390,7 +1392,7 @@ echo "노드 태그 (방화벽 대상): gke-${MAIN_CLUSTER}-$(gcloud container c
 | | 3-19-1 수동 | 3-19-2 자동 |
 |---|---|---|
 | 빌드 위치 | `vm-dev-dlk-bizmodel-1` 의 Docker | Cloud Build 기본 풀 (Google 관리, 인터넷 가능) |
-| 필요한 것 | VM 의 Docker, VM 에서 apt · pip 다운로드 가능 | 빌드 소스 버킷(3-1 ~ 3-9), `tf-manager` 의 AR 쓰기 권한(3-11) |
+| 필요한 것 | VM 의 Docker, VM 에서 apt · pip 다운로드 가능 | 빌드 소스 버킷(3-1 ~ 3-9), `sa-l2comn-sbx-tf-manager` 의 AR 쓰기 권한(3-11) |
 | 언제 | VM 에서 빌드가 되면 | VM 에 Docker 가 없거나, VM 에서 패키지 다운로드가 막혀 3-19-1 빌드가 실패하면 |
 
 이미지 2개는 다음과 같습니다.
@@ -1408,16 +1410,16 @@ echo "노드 태그 (방화벽 대상): gke-${MAIN_CLUSTER}-$(gcloud container c
 
 **1. 준비물** · Helm 차트는 쓰지 않습니다. Runner 이미지는 gcloud · kubectl · Python 만 담습니다. Terraform 은 Infrastructure Manager 가 실행합니다(4-1절).
 
-**2. AR 로그인 및 이미지 빌드** · `vm-dev-dlk-bizmodel-1`의 Test04 저장소 루트에서 실행합니다. Docker 가 설치되어 있어야 합니다. edge 저장소 쓰기 권한은 `tf-manager` 에만 있으므로(3-11) 작업자 이 `tf-manager` 를 가장해 로그인합니다. 로그인 토큰은 1시간 유효하므로, 빌드가 길어 업로드가 `unauthorized` 로 실패하면 로그인 블록을 다시 실행합니다.
+**2. AR 로그인 및 이미지 빌드** · `vm-dev-dlk-bizmodel-1`의 Test04 저장소 루트에서 실행합니다. Docker 가 설치되어 있어야 합니다. edge 저장소 쓰기 권한은 `sa-l2comn-sbx-tf-manager` 에만 있으므로(3-11) 작업자 이 `sa-l2comn-sbx-tf-manager` 를 가장해 로그인합니다. 로그인 토큰은 1시간 유효하므로, 빌드가 길어 업로드가 `unauthorized` 로 실패하면 로그인 블록을 다시 실행합니다.
 
 ```bash
-# 실행 위치: vm-dev-dlk-bizmodel-1, Test04 저장소 루트 | 대상: gcp-prod-edp-edge (AR) | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: tf-manager
+# 실행 위치: vm-dev-dlk-bizmodel-1, Test04 저장소 루트 | 대상: gcp-prod-edp-edge (AR) | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-sbx-tf-manager
 cd ~/GCP_SBX_Test04   # 저장소 루트에서 실행 (상대 경로 사용)
 export AR_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
-export TF_MANAGER="tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
+export TF_MANAGER="sa-l2comn-sbx-tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
 export AR_HOST="asia-northeast3-docker.pkg.dev"
 
-# edge 저장소의 쓰기 권한은 tf-manager 에만 있으므로(3-11) tf-manager 토큰으로 로그인합니다.
+# edge 저장소의 쓰기 권한은 sa-l2comn-sbx-tf-manager 에만 있으므로(3-11) sa-l2comn-sbx-tf-manager 토큰으로 로그인합니다.
 gcloud auth print-access-token --account="$AR_ACCOUNT" --impersonate-service-account="$TF_MANAGER" |
   docker login "$AR_HOST" --username oauth2accesstoken --password-stdin
 ```
@@ -1435,14 +1437,14 @@ docker build -t "${AR_REPO}/run-sbxtest01-provisioner:bootstrap" \
   03.sandbox_deploy/03.1.request
 ```
 
-**3. 이미지 업로드 및 확인** · 두 빌드가 성공하면 같은 터미널에서 실행합니다. 업로드와 조회 모두 `tf-manager` 권한으로 합니다. 작업자 은 edge 저장소에 권한이 없습니다.
+**3. 이미지 업로드 및 확인** · 두 빌드가 성공하면 같은 터미널에서 실행합니다. 업로드와 조회 모두 `sa-l2comn-sbx-tf-manager` 권한으로 합니다. 작업자 은 edge 저장소에 권한이 없습니다.
 
-VM 에 `gcloud auth configure-docker` 가 설정돼 있으면(`~/.docker/config.json` 의 `credHelpers`) Docker 는 위 `docker login` 대신 **gcloud 의 현재 계정(작업자)** 으로 인증합니다. 그래서 `CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT` 를 붙여 그 경우에도 `tf-manager` 로 올라가게 합니다.
+VM 에 `gcloud auth configure-docker` 가 설정돼 있으면(`~/.docker/config.json` 의 `credHelpers`) Docker 는 위 `docker login` 대신 **gcloud 의 현재 계정(작업자)** 으로 인증합니다. 그래서 `CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT` 를 붙여 그 경우에도 `sa-l2comn-sbx-tf-manager` 로 올라가게 합니다.
 
 ```bash
-# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-edp-edge (AR) | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: tf-manager
+# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-edp-edge (AR) | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-sbx-tf-manager
 export AR_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
-export TF_MANAGER="tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
+export TF_MANAGER="sa-l2comn-sbx-tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
 export AR_REPO="asia-northeast3-docker.pkg.dev/gcp-prod-edp-edge/ar-dlk-sbx-images"
 
 CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT="$TF_MANAGER" CLOUDSDK_CORE_ACCOUNT="$AR_ACCOUNT" \
@@ -1462,7 +1464,7 @@ export AR_ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
 # ① 저장소가 있는지 → 경로와 DOCKER 가 나와야 함. NOT_FOUND 면 3-10 의 생성 블록
 gcloud artifacts repositories describe ar-dlk-sbx-images --project=gcp-prod-edp-edge \
   --location=asia-northeast3 --account="$AR_ADMIN_ACCOUNT" --format='value(name,format)'
-# ② 저장소 권한 → tf-manager 가 roles/artifactregistry.writer 로 보여야 함. 없으면 3-11
+# ② 저장소 권한 → sa-l2comn-sbx-tf-manager 가 roles/artifactregistry.writer 로 보여야 함. 없으면 3-11
 gcloud artifacts repositories get-iam-policy ar-dlk-sbx-images --project=gcp-prod-edp-edge \
   --location=asia-northeast3 --account="$AR_ADMIN_ACCOUNT" \
   --flatten='bindings[].members' --format='table(bindings.role,bindings.members)'
@@ -1483,12 +1485,12 @@ cat ~/.docker/config.json
 `vm-dev-dlk-bizmodel-1`의 Test04 저장소 루트에서 기존 Cloud Build 명령을 실행합니다. 이 명령은 bootstrap 이미지 2개를 게시합니다. 빌드가 `SUCCESS`이고 두 이미지의 `bootstrap` 태그가 확인되면 3-20절으로 진행합니다.
 
 ```bash
-# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: tf-manager | 워크로드 실행: tf-manager
+# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-sbx-tf-manager | 워크로드 실행: sa-l2comn-sbx-tf-manager
 cd ~/GCP_SBX_Test04   # 저장소 루트에서 실행 (상대 경로 사용)
 export SBX_GKE_PROJECT="gcp-prod-dlk-l2comn"
 export REGION="asia-northeast3"
 export ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
-export TF_MANAGER="tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
+export TF_MANAGER="sa-l2comn-sbx-tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
 gcloud builds submit . --project="${SBX_GKE_PROJECT}" --region="${REGION}" \
   --service-account="projects/${SBX_GKE_PROJECT}/serviceAccounts/${TF_MANAGER}" \
   --gcs-source-staging-dir="gs://${SBX_GKE_PROJECT}-sbxtest01-build-source/source" \
@@ -1511,7 +1513,7 @@ flowchart LR
     U -->|"② POST /provision (3-21 권한)"| CR["Cloud Run<br/>run-sbxtest01-provisioner<br/>(3-20) · sa-l2comn-notebook-node"]
     CR -->|"③ 요청 읽기 · 검증"| RQ
     CR -->|"④ 단계별 Terraform ZIP"| BU[("버킷 bundles")]
-    CR -->|"⑤ 빌드 시작"| CB["Cloud Build (Private Pool)<br/>tf-manager<br/>→ Infrastructure Manager · ALB"]
+    CR -->|"⑤ 빌드 시작"| CB["Cloud Build (Private Pool)<br/>sa-l2comn-sbx-tf-manager<br/>→ Infrastructure Manager · ALB"]
     U -->|"⑥ GET /requests/요청번호 (결과 조회)"| CR
 ```
 
@@ -1525,7 +1527,7 @@ flowchart LR
 |---|---|
 | 검증 | 요청 형식(schema 2.0), 환경 규칙(영역 · 이름 · 이미지 저장소 · 도메인), 이전 적용분과 비교 |
 | 번들 생성 | 요청이 관리하는 단계(05 ~ 50)의 Terraform ZIP 과 변수를 `bundles` 버킷에 저장 |
-| 빌드 시작 | Private Pool 에서 Infrastructure Manager 적용 → ALB 연결 빌드를 `tf-manager` 로 시작 |
+| 빌드 시작 | Private Pool 에서 Infrastructure Manager 적용 → ALB 연결 빌드를 `sa-l2comn-sbx-tf-manager` 로 시작 |
 | 결과 조회 | 빌드 상태 · 단계별 배포 상태 · 접속 주소를 모아 응답 |
 
 | 옵션 | 뜻 |
@@ -1537,12 +1539,12 @@ flowchart LR
 | `--max-instances=2` | 요청 처리용이라 인스턴스는 적게 |
 
 ```bash
-# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: tf-manager | 워크로드 실행: sa-l2comn-notebook-node
+# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-sbx-tf-manager | 워크로드 실행: sa-l2comn-notebook-node
 cd ~/GCP_SBX_Test04   # 저장소 루트에서 실행 (상대 경로 사용)
 export SBX_GKE_PROJECT="gcp-prod-dlk-l2comn"
 export REGION="asia-northeast3"
 export ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
-export TF_MANAGER="tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
+export TF_MANAGER="sa-l2comn-sbx-tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
 export SBX_MANAGER="sa-l2comn-notebook-node@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
 export AR_PROJECT="gcp-prod-edp-edge"
 export AR_REPOSITORY="ar-dlk-sbx-images"
@@ -1573,6 +1575,7 @@ gcloud run deploy run-sbxtest01-provisioner --project="${SBX_GKE_PROJECT}" --reg
 | `REQUEST_BUCKET` · `BUNDLE_BUCKET` | 3-1 · 3-3 에서 만든 버킷 이름 | 확정 |
 | `RUNNER_IMAGE_REPO` · `IMAGE_BUILD_REPO` · `IMAGE_REGISTRY_PREFIXES` | `asia-northeast3-docker.pkg.dev/gcp-prod-edp-edge/ar-dlk-sbx-images` 기준 | 확정 |
 | `PIP_REPOSITORY` | edge 의 PyPI 저장소 경로 | edge 담당 회신 (5-6) |
+| `TF_MANAGER_SA` | `sa-l2comn-sbx-tf-manager` (배포 계정 이름. 비우면 `sa-l2comn-sbx-tf-manager` 로 읽으므로 반드시 지정) | 확정 |
 | `GKE_NODE_SERVICE_ACCOUNT` | `sa-l2comn-notebook-node@gcp-prod-dlk-l2comn.iam.gserviceaccount.com` | 확정 |
 | `CLOUD_IDENTITY_CUSTOMER_ID` | 과제 그룹을 만들 Workspace 의 고객 ID | 1-8 확인 |
 | `GROUP_EMAIL_TEMPLATE` · `MEMBER_EMAIL_DOMAINS` | 운영 그룹 이름 규칙 · 도메인 | 결정 필요 |
@@ -1598,11 +1601,11 @@ Cloud Run 은 `roles/run.invoker` 가 있는 계정의 ID 토큰만 받습니다
 | 포탈 전용 서비스 계정 | 운영 | `roles/run.invoker` + 요청 버킷 `roles/storage.objectCreator` |
 
 ```bash
-# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: tf-manager
+# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-sbx-tf-manager
 export SBX_GKE_PROJECT="gcp-prod-dlk-l2comn"
 export REGION="asia-northeast3"
 export ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
-export TF_MANAGER="tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
+export TF_MANAGER="sa-l2comn-sbx-tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
 export SBX_MANAGER="sa-l2comn-notebook-node@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
 gcloud run services add-iam-policy-binding run-sbxtest01-provisioner --project="${SBX_GKE_PROJECT}" \
   --region="${REGION}" --member="serviceAccount:${SBX_MANAGER}" --role=roles/run.invoker \
@@ -1619,11 +1622,11 @@ gcloud run services add-iam-policy-binding run-sbxtest01-provisioner --project="
 Cloud Run 주소를 확인하고, 포탈 역할 계정의 ID 토큰으로 `/health` 를 호출합니다. (`/healthz` 는 Cloud Run 이 예약한 경로라 Google 의 404 가 나옴)
 
 ```bash
-# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: tf-manager · sa-l2comn-notebook-node
+# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-sbx-tf-manager · sa-l2comn-notebook-node
 export SBX_GKE_PROJECT="gcp-prod-dlk-l2comn"
 export REGION="asia-northeast3"
 export ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
-export TF_MANAGER="tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
+export TF_MANAGER="sa-l2comn-sbx-tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
 export SBX_MANAGER="sa-l2comn-notebook-node@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
 export PROVISIONER_URL="$(gcloud run services describe run-sbxtest01-provisioner --project="${SBX_GKE_PROJECT}" --region="${REGION}" --account="${ADMIN_ACCOUNT}" --impersonate-service-account="${TF_MANAGER}" --format='value(status.url)')"
 echo "PROVISIONER_URL=${PROVISIONER_URL}"
@@ -1650,11 +1653,11 @@ curl -sS "${PROVISIONER_URL}/health" -H "Authorization: Bearer ${ID_TOKEN}" -w '
 ### 3-25. 요청 버킷 권한 — `requests`
 
 ```bash
-# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: tf-manager
+# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-sbx-tf-manager
 export SBX_GKE_PROJECT="gcp-prod-dlk-l2comn"
 export ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
 export OPERATOR_MEMBER="group:pgrp-gcp-prod-l2comn-manager@lgupluspartners.co.kr"
-export TF_MANAGER="tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
+export TF_MANAGER="sa-l2comn-sbx-tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
 gcloud storage buckets add-iam-policy-binding "gs://${SBX_GKE_PROJECT}-sbxtest01-requests" \
   --member="${OPERATOR_MEMBER}" --role=roles/storage.objectAdmin --account="${ADMIN_ACCOUNT}" \
   --impersonate-service-account="${TF_MANAGER}"
@@ -1668,20 +1671,20 @@ gcloud storage buckets add-iam-policy-binding "gs://${SBX_GKE_PROJECT}-sbxtest01
 ### 3-26. 번들 버킷 권한 — `bundles`
 
 ```bash
-# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: tf-manager
+# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-sbx-tf-manager
 export SBX_GKE_PROJECT="gcp-prod-dlk-l2comn"
 export REGION="asia-northeast3"
 export VPC_HOST_PROJECT="lguplus-edp-hub-prod-vpchost"
 export ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
 export OPERATOR_MEMBER="group:pgrp-gcp-prod-l2comn-manager@lgupluspartners.co.kr"
-export TF_MANAGER="tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
+export TF_MANAGER="sa-l2comn-sbx-tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
 export ILB_VIP_SUBNET="subnet-prod-hub-int-lake"
 gcloud storage buckets add-iam-policy-binding "gs://${SBX_GKE_PROJECT}-sbxtest01-bundles" \
   --member="${OPERATOR_MEMBER}" --role=roles/storage.objectViewer --account="${ADMIN_ACCOUNT}" \
   --impersonate-service-account="${TF_MANAGER}"
 
-# ── ALB 사전 확인: tf-manager로 VIP Subnet 조회 ──
-# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: lguplus-edp-hub-prod-vpchost | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: tf-manager
+# ── ALB 사전 확인: sa-l2comn-sbx-tf-manager로 VIP Subnet 조회 ──
+# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: lguplus-edp-hub-prod-vpchost | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-sbx-tf-manager
 gcloud compute networks subnets describe "${ILB_VIP_SUBNET}" --project="${VPC_HOST_PROJECT}" \
   --region="${REGION}" --format=json --account="${ADMIN_ACCOUNT}" \
   --impersonate-service-account="${TF_MANAGER}"
@@ -1699,25 +1702,25 @@ gcloud compute networks subnets describe "${ILB_VIP_SUBNET}" --project="${VPC_HO
 ```bash
 # 서브넷·프록시 전용 Subnet·방화벽 준비가 완료된 뒤 실행합니다.
 # 기존 Global 외부 ALB를 제자리 변환하지 않습니다. Regional 자원을 별도로 생성합니다.
-# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: tf-manager
+# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-sbx-tf-manager
 export SBX_GKE_PROJECT="gcp-prod-dlk-l2comn"
 export REGION="asia-northeast3"
 export VPC_HOST_PROJECT="lguplus-edp-hub-prod-vpchost"
 export ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
-export TF_MANAGER="tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
+export TF_MANAGER="sa-l2comn-sbx-tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
 export ILB_VIP_SUBNET="subnet-prod-hub-int-lake"
 gcloud compute addresses describe ip-alb-sbxtest01-shared --project="${SBX_GKE_PROJECT}" \
   --region="${REGION}" --format=json --account="${ADMIN_ACCOUNT}" \
   --impersonate-service-account="${TF_MANAGER}"
 # 명시적 Not Found일 때만 생성합니다.
-# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: tf-manager | Shared VPC lguplus-edp-hub-prod-vpchost
+# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-sbx-tf-manager | Shared VPC lguplus-edp-hub-prod-vpchost
 gcloud compute addresses create ip-alb-sbxtest01-shared --project="${SBX_GKE_PROJECT}" \
   --region="${REGION}" \
   --subnet="projects/${VPC_HOST_PROJECT}/regions/${REGION}/subnetworks/${ILB_VIP_SUBNET}" \
   --purpose=SHARED_LOADBALANCER_VIP --account="${ADMIN_ACCOUNT}" \
   --impersonate-service-account="${TF_MANAGER}"
 # 자동 예약된 실제 VIP를 이후 프런트엔드 구성에 사용합니다.
-# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: tf-manager
+# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-sbx-tf-manager
 export ILB_VIP_ADDRESS="$(gcloud compute addresses describe ip-alb-sbxtest01-shared --project="${SBX_GKE_PROJECT}" --region="${REGION}" --account="${ADMIN_ACCOUNT}" --impersonate-service-account="${TF_MANAGER}" --format='value(address)')"
 
 ```
@@ -1729,11 +1732,11 @@ export ILB_VIP_ADDRESS="$(gcloud compute addresses describe ip-alb-sbxtest01-sha
 ### 3-28. 기본 Regional Health Check·Backend
 
 ```bash
-# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: tf-manager
+# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-sbx-tf-manager
 export SBX_GKE_PROJECT="gcp-prod-dlk-l2comn"
 export REGION="asia-northeast3"
 export ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
-export TF_MANAGER="tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
+export TF_MANAGER="sa-l2comn-sbx-tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
 gcloud compute health-checks describe hc-alb-sbxtest01-shared-default --project="${SBX_GKE_PROJECT}" \
   --region="${REGION}" --format=json --account="${ADMIN_ACCOUNT}" \
   --impersonate-service-account="${TF_MANAGER}"
@@ -1759,11 +1762,11 @@ gcloud compute backend-services create bes-alb-sbxtest01-shared-default --projec
 ### 3-29. Regional URL Map
 
 ```bash
-# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: tf-manager
+# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-sbx-tf-manager
 export SBX_GKE_PROJECT="gcp-prod-dlk-l2comn"
 export REGION="asia-northeast3"
 export ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
-export TF_MANAGER="tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
+export TF_MANAGER="sa-l2comn-sbx-tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
 gcloud compute url-maps describe urlmap-alb-sbxtest01-shared --project="${SBX_GKE_PROJECT}" \
   --region="${REGION}" --format=json --account="${ADMIN_ACCOUNT}" \
   --impersonate-service-account="${TF_MANAGER}"
@@ -1782,11 +1785,11 @@ gcloud compute url-maps create urlmap-alb-sbxtest01-shared --project="${SBX_GKE_
 ### 3-30. Regional HTTP Proxy
 
 ```bash
-# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: tf-manager
+# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-sbx-tf-manager
 export SBX_GKE_PROJECT="gcp-prod-dlk-l2comn"
 export REGION="asia-northeast3"
 export ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
-export TF_MANAGER="tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
+export TF_MANAGER="sa-l2comn-sbx-tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
 gcloud compute target-http-proxies describe http-proxy-alb-sbxtest01-shared \
   --project="${SBX_GKE_PROJECT}" --region="${REGION}" --format=json --account="${ADMIN_ACCOUNT}" \
   --impersonate-service-account="${TF_MANAGER}"
@@ -1805,19 +1808,19 @@ gcloud compute target-http-proxies create http-proxy-alb-sbxtest01-shared \
 ### 3-31. 내부 HTTP Forwarding Rule
 
 ```bash
-# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: tf-manager
+# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-sbx-tf-manager
 export SBX_GKE_PROJECT="gcp-prod-dlk-l2comn"
 export REGION="asia-northeast3"
 export VPC_HOST_PROJECT="lguplus-edp-hub-prod-vpchost"
 export NETWORK="edp-hub-shared-prod-01"
 export ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
-export TF_MANAGER="tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
+export TF_MANAGER="sa-l2comn-sbx-tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
 export ILB_VIP_SUBNET="subnet-prod-hub-int-lake"
 gcloud compute forwarding-rules describe fr-alb-sbxtest01-shared-http --project="${SBX_GKE_PROJECT}" \
   --region="${REGION}" --format=json --account="${ADMIN_ACCOUNT}" \
   --impersonate-service-account="${TF_MANAGER}"
 # 명시적 Not Found일 때만 생성합니다. global-access는 사설 연결의 리전 제한만 해제합니다.
-# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: tf-manager | Shared VPC lguplus-edp-hub-prod-vpchost
+# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-sbx-tf-manager | Shared VPC lguplus-edp-hub-prod-vpchost
 gcloud compute forwarding-rules create fr-alb-sbxtest01-shared-http --project="${SBX_GKE_PROJECT}" \
   --region="${REGION}" --load-balancing-scheme=INTERNAL_MANAGED \
   --network="projects/${VPC_HOST_PROJECT}/global/networks/${NETWORK}" \
@@ -1842,16 +1845,16 @@ gcloud compute forwarding-rules create fr-alb-sbxtest01-shared-http --project="$
 
 #### 3-32-1. 대상 및 권한 확인
 
-**실행 위치** `vm-dev-dlk-bizmodel-1` · **로그인 계정** 작업자 계정 · **가장 계정** `tf-manager`
+**실행 위치** `vm-dev-dlk-bizmodel-1` · **로그인 계정** 작업자 계정 · **가장 계정** `sa-l2comn-sbx-tf-manager`
 
-1-4절에서 `tf-manager`에 Certificate Manager 권한을 적용했는지 확인합니다. `lguplus.co.kr` 공개 DNS에 검증 레코드를 추가할 권한이 있는 담당자와 협의합니다.
+1-4절에서 `sa-l2comn-sbx-tf-manager`에 Certificate Manager 권한을 적용했는지 확인합니다. `lguplus.co.kr` 공개 DNS에 검증 레코드를 추가할 권한이 있는 담당자와 협의합니다.
 
 ```bash
 # 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원)
 export SBX_GKE_PROJECT="gcp-prod-dlk-l2comn"
 export REGION="asia-northeast3"
 export ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
-export TF_MANAGER="tf-manager@${SBX_GKE_PROJECT}.iam.gserviceaccount.com"
+export TF_MANAGER="sa-l2comn-sbx-tf-manager@${SBX_GKE_PROJECT}.iam.gserviceaccount.com"
 export DOMAIN="sbx.dlk.lguplus.co.kr"
 export DNS_AUTH="dns-auth-sbx"
 export MANAGED_CERT="cert-sbx-managed"
@@ -1865,11 +1868,11 @@ gcloud services enable certificatemanager.googleapis.com \
 DNS 승인 리소스가 이미 있으면 조회 명령만 실행합니다. 출력된 `dnsResourceRecord.name`과 `dnsResourceRecord.data`를 공개 CNAME에 그대로 사용합니다.
 
 ```bash
-# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: tf-manager
+# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-sbx-tf-manager
 export SBX_GKE_PROJECT="gcp-prod-dlk-l2comn"
 export REGION="asia-northeast3"
 export ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
-export TF_MANAGER="tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
+export TF_MANAGER="sa-l2comn-sbx-tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
 export DOMAIN="sbx.dlk.lguplus.co.kr"
 export DNS_AUTH="dns-auth-sbx"
 gcloud certificate-manager dns-authorizations create "${DNS_AUTH}" \
@@ -1945,11 +1948,11 @@ GCP Sandbox JupyterHub 전환으로 내부도메인 등록이 필요합니다.
 인증서 리소스가 이미 있으면 조회 명령만 실행합니다.
 
 ```bash
-# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: tf-manager
+# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-sbx-tf-manager
 export SBX_GKE_PROJECT="gcp-prod-dlk-l2comn"
 export REGION="asia-northeast3"
 export ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
-export TF_MANAGER="tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
+export TF_MANAGER="sa-l2comn-sbx-tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
 export DOMAIN="sbx.dlk.lguplus.co.kr"
 export DNS_AUTH="dns-auth-sbx"
 export MANAGED_CERT="cert-sbx-managed"
@@ -2008,16 +2011,16 @@ flowchart TD
 
 ### 3-33. Regional HTTPS Proxy
 
-**실행 위치** `vm-dev-dlk-bizmodel-1` · **로그인 계정** 작업자 계정 · **가장 계정** `tf-manager`
+**실행 위치** `vm-dev-dlk-bizmodel-1` · **로그인 계정** 작업자 계정 · **가장 계정** `sa-l2comn-sbx-tf-manager`
 
 공유 프록시와 URL Map을 조회해 호스트와 인증서 연결 상태를 확인합니다.
 
 ```bash
-# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: tf-manager
+# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-sbx-tf-manager
 export SBX_GKE_PROJECT="gcp-prod-dlk-l2comn"
 export REGION="asia-northeast3"
 export ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
-export TF_MANAGER="tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
+export TF_MANAGER="sa-l2comn-sbx-tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
 gcloud compute target-https-proxies describe https-proxy-alb-sbxtest01-shared \
   --project="${SBX_GKE_PROJECT}" --region="${REGION}" \
   --account="${ADMIN_ACCOUNT}" --impersonate-service-account="${TF_MANAGER}" \
@@ -2054,11 +2057,11 @@ export CERT_REFS="${MANAGED_CERT}"   # 이름만. 전체 경로를 넣으면 gcl
 프록시 조회에서 `NOT_FOUND`가 확인되면 실행합니다. `Created [...]` 와 함께 `SSL_CERTIFICATES` 에 `cert-sbx-managed` 가 보이면 성공이며, **3-33-2 는 건너뛰고 3-34 로 갑니다.**
 
 ```bash
-# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: tf-manager
+# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-sbx-tf-manager
 export SBX_GKE_PROJECT="gcp-prod-dlk-l2comn"
 export REGION="asia-northeast3"
 export ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
-export TF_MANAGER="tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
+export TF_MANAGER="sa-l2comn-sbx-tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
 export CERT_REFS="cert-sbx-managed"   # 이름만. gcloud 가 --project · --region 으로 전체 경로를 만듭니다
 gcloud compute target-https-proxies create https-proxy-alb-sbxtest01-shared \
   --project="${SBX_GKE_PROJECT}" --region="${REGION}" \
@@ -2076,11 +2079,11 @@ gcloud compute target-https-proxies create https-proxy-alb-sbxtest01-shared \
 프록시가 이미 있으면 준비된 인증서 전체 목록으로 갱신합니다.
 
 ```bash
-# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: tf-manager
+# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-sbx-tf-manager
 export SBX_GKE_PROJECT="gcp-prod-dlk-l2comn"
 export REGION="asia-northeast3"
 export ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
-export TF_MANAGER="tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
+export TF_MANAGER="sa-l2comn-sbx-tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
 export CERT_REFS="cert-sbx-managed"   # 이름만. gcloud 가 --project · --region 으로 전체 경로를 만듭니다
 gcloud compute target-https-proxies update https-proxy-alb-sbxtest01-shared \
   --project="${SBX_GKE_PROJECT}" --region="${REGION}" \
@@ -2097,19 +2100,19 @@ gcloud compute target-https-proxies update https-proxy-alb-sbxtest01-shared \
 ### 3-34. 내부 HTTPS Forwarding Rule
 
 ```bash
-# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: tf-manager
+# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-sbx-tf-manager
 export SBX_GKE_PROJECT="gcp-prod-dlk-l2comn"
 export REGION="asia-northeast3"
 export VPC_HOST_PROJECT="lguplus-edp-hub-prod-vpchost"
 export NETWORK="edp-hub-shared-prod-01"
 export ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
-export TF_MANAGER="tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
+export TF_MANAGER="sa-l2comn-sbx-tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
 export ILB_VIP_SUBNET="subnet-prod-hub-int-lake"
 gcloud compute forwarding-rules describe fr-alb-sbxtest01-shared-https --project="${SBX_GKE_PROJECT}" \
   --region="${REGION}" --format=json --account="${ADMIN_ACCOUNT}" \
   --impersonate-service-account="${TF_MANAGER}"
 # 명시적 Not Found일 때만 생성합니다.
-# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: tf-manager | Shared VPC lguplus-edp-hub-prod-vpchost
+# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-sbx-tf-manager | Shared VPC lguplus-edp-hub-prod-vpchost
 gcloud compute forwarding-rules create fr-alb-sbxtest01-shared-https --project="${SBX_GKE_PROJECT}" \
   --region="${REGION}" --load-balancing-scheme=INTERNAL_MANAGED \
   --network="projects/${VPC_HOST_PROJECT}/global/networks/${NETWORK}" \
@@ -2159,7 +2162,7 @@ GitHub 트리거는 쓰지 않음. 저장소는 Secure Source Manager 로 옮김
 |---|---|---|
 | Private Pool → `registry.terraform.io` · `releases.hashicorp.com` HTTPS | Kubernetes provider 는 Google 관리 provider 가 아니라 실행할 때 내려받습니다 | 아래 점검 빌드 |
 | GKE DNS 엔드포인트 활성화 | Private Pool 의 Terraform · `kubectl` 이 접근 토큰으로 클러스터에 접속합니다 (`GKE_ENDPOINT_MODE: dns`) | 4-1-4 |
-| `tf-manager` 의 `roles/container.admin` | Namespace · Pod · PV 생성 | 1-7절 |
+| `sa-l2comn-sbx-tf-manager` 의 `roles/container.admin` | Namespace · Pod · PV 생성 | 1-7절 |
 | Private Pool → `cloudidentity.googleapis.com` (신규 과제만) | `05-group` 이 그룹을 만듭니다. 이 API 는 Restricted VIP 에서 지원되지 않으므로, Pool 이 Google API 를 Restricted VIP 로만 내보내면 실패합니다 | 첫 신규 과제 배포에서 확인. 실패하면 그룹은 수동 생성하고 `manage_group: false` 로 요청 |
 
 #### 4-1-1. Pool 인터넷 송신 확인
@@ -2188,7 +2191,7 @@ gcloud builds worker-pools describe pool-prod-dlk-l2comn-2 \
 export SBX_GKE_PROJECT="gcp-prod-dlk-l2comn"
 export REGION="asia-northeast3"
 export ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
-export TF_MANAGER="tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
+export TF_MANAGER="sa-l2comn-sbx-tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
 # Private Pool 에서 Terraform 레지스트리에 닿는지 확인합니다.
 cat > /tmp/check-registry.yaml <<YAML
 steps:
@@ -2277,12 +2280,12 @@ DNS 엔드포인트는 IP 로 열리는 문이 아니며, 주소를 알아도 IA
 
 ```bash
 # 승인된 경우에만 실행
-# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gkea-prod-l2comn-notebook-1 | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: tf-manager
+# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gkea-prod-l2comn-notebook-1 | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-sbx-tf-manager
 export SBX_GKE_PROJECT="gcp-prod-dlk-l2comn"
 export REGION="asia-northeast3"
 export MAIN_CLUSTER="gkea-prod-l2comn-notebook-1"
 export ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
-export TF_MANAGER="tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
+export TF_MANAGER="sa-l2comn-sbx-tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
 gcloud container clusters update "${MAIN_CLUSTER}" --project="${SBX_GKE_PROJECT}" --region="${REGION}" \
   --enable-dns-access --account="${ADMIN_ACCOUNT}" --impersonate-service-account="${TF_MANAGER}"
 gcloud container clusters describe "${MAIN_CLUSTER}" --project="${SBX_GKE_PROJECT}" --region="${REGION}" \
@@ -2327,12 +2330,12 @@ QueryPie 는 한 줄 명령만 받아 이 내용을 그대로 붙여 넣을 수 
 | B. Cloud Build 로 한 번 적용 | 아래 블록. Pool 에서 사설 IP 로 클러스터에 접속해 적용 (운영에서 아직 실행해 보지 않은 명령) |
 
 ```bash
-# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: 클러스터 gkea-prod-l2comn-notebook-1 | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: tf-manager | 워크로드 실행: tf-manager
+# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: 클러스터 gkea-prod-l2comn-notebook-1 | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-sbx-tf-manager | 워크로드 실행: sa-l2comn-sbx-tf-manager
 export SBX_GKE_PROJECT="gcp-prod-dlk-l2comn"
 export REGION="asia-northeast3"
 export MAIN_CLUSTER="gkea-prod-l2comn-notebook-1"
 export ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
-export TF_MANAGER="tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
+export TF_MANAGER="sa-l2comn-sbx-tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
 export WORKER_POOL="projects/${SBX_GKE_PROJECT}/locations/${REGION}/workerPools/pool-prod-dlk-l2comn-2"
 export BUILD_CONFIG="$(mktemp --suffix=.yaml)"
 cat > "${BUILD_CONFIG}" <<YAML
@@ -2370,11 +2373,11 @@ kubectl get storageclass sbx-static-pd standard-rwo
 과제마다 Hub 포트가 다를 수 있어 `--use-serving-port` 로 하나를 같이 씁니다.
 
 ```bash
-# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: tf-manager
+# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-sbx-tf-manager
 export SBX_GKE_PROJECT="gcp-prod-dlk-l2comn"
 export REGION="asia-northeast3"
 export ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
-export TF_MANAGER="tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
+export TF_MANAGER="sa-l2comn-sbx-tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
 gcloud compute health-checks create tcp hc-sbxtest01-jupyter-tcp \
   --project="${SBX_GKE_PROJECT}" --region="${REGION}" --use-serving-port \
   --check-interval=10s --timeout=5s \
@@ -2405,13 +2408,13 @@ Test04 에서 추가된 기능에 필요한 권한입니다. 3장·4장까지 �
 | 5-1 | `sa-l2comn-notebook-node` | GKE 프로젝트 `roles/container.developer` | 시작·종료를 Cloud Build 없이 GKE 에 바로 적용, 자원 현황 조회 |
 | 5-2 | `sa-l2comn-notebook-node` | 번들 버킷 `roles/storage.objectUser` | 과제 문서(`tasks/<과제>/applied-request.json`) 갱신, 직접 적용 결과 저장 |
 | 5-3 | `sa-l2comn-notebook-node` | Artifact Registry `roles/artifactregistry.reader` | 이미지 목록 조회(`GET /images`) |
-| 5-4 | `sa-l2comn-notebook-node` · `tf-manager` | Compute 권한, 서브넷 사용 권한 | GPU VM 생성·시작·종료 |
-| 5-6 | `tf-manager` | PyPI 원격 저장소 `roles/artifactregistry.admin` | 과제 Pod 의 pip 패키지 설치 (인터넷 없이) |
+| 5-4 | `sa-l2comn-notebook-node` · `sa-l2comn-sbx-tf-manager` | Compute 권한, 서브넷 사용 권한 | GPU VM 생성·시작·종료 |
+| 5-6 | `sa-l2comn-sbx-tf-manager` | PyPI 원격 저장소 `roles/artifactregistry.admin` | 과제 Pod 의 pip 패키지 설치 (인터넷 없이) |
 | 5-7 | `sa-l2comn-notebook-node` · GKE 노드 계정 | 이미지 프로젝트 `roles/artifactregistry.reader` | 포탈의 저장소 선택 (`GET /image-repositories`), 빌드 저장소 밖 이미지(예: 이전 과제 이미지) 받기 |
 | 5-8 | `sa-l2comn-notebook-node` | GKE 프로젝트 `roles/compute.viewer` | ALB 경로 대조(`GET /alb/check`), 사전 점검의 이전 디스크 확인 |
 | 5-9 | — | — | 완료 알림. 운영 1차에서는 쓰지 않음 |
 | 5-10 | — (설정) | Private Pool vCPU 할당량 · Pool 주소 범위 | 동시 배포 수 (`MAX_PARALLEL_DEPLOYMENTS`) |
-| 5-11 | `tf-manager` | GKE 프로젝트 `roles/compute.storageAdmin` | 종료·보관 · 삭제 전 데이터 디스크 스냅샷 |
+| 5-11 | `sa-l2comn-sbx-tf-manager` | GKE 프로젝트 `roles/compute.storageAdmin` | 종료·보관 · 삭제 전 데이터 디스크 스냅샷 |
 | 5-12 | — (설정) | 저장소 `ar-dlk-sbx-images` 정리 정책 | 릴리스마다 쌓이는 플랫폼 이미지 정리 (Pod 이미지는 건드리지 않음) |
 | 5-13 | — (할당량) | GPU 모델별 리전 할당량 · `GKE_GPU_TYPES` | GKE Pod GPU (`workload.gpu`) 선택 · 장착 · 교체 · 제거 |
 | 5-14 | — | Secure Source Manager | 과제 Git 저장소. 플랫폼 연동은 미구현 (가능) |
@@ -2421,10 +2424,10 @@ Test04 에서 추가된 기능에 필요한 권한입니다. 3장·4장까지 �
 `sa-l2comn-notebook-node` 가 GKE DNS 엔드포인트로 Deployment 의 replicas 를 바꿉니다. 이 권한이 없으면 시작·종료 요청은 실패하지 않고 예전처럼 Cloud Build 로 처리됩니다(느림). 일괄 시작·종료(`action=SCALE`)는 이 권한이 있어야만 동작합니다.
 
 ```bash
-# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: tf-manager
+# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-sbx-tf-manager
 export SBX_GKE_PROJECT="gcp-prod-dlk-l2comn"
 export ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
-export TF_MANAGER="tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
+export TF_MANAGER="sa-l2comn-sbx-tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
 export SBX_MANAGER="sa-l2comn-notebook-node@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
 gcloud projects add-iam-policy-binding "${SBX_GKE_PROJECT}" --member="serviceAccount:${SBX_MANAGER}" \
   --role=roles/container.developer --condition=None --account="${ADMIN_ACCOUNT}" \
@@ -2434,10 +2437,10 @@ gcloud projects add-iam-policy-binding "${SBX_GKE_PROJECT}" --member="serviceAcc
 ### 5-2. Provisioner 의 번들 버킷 쓰기 권한
 
 ```bash
-# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: tf-manager
+# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-sbx-tf-manager
 export SBX_GKE_PROJECT="gcp-prod-dlk-l2comn"
 export ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
-export TF_MANAGER="tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
+export TF_MANAGER="sa-l2comn-sbx-tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
 export SBX_MANAGER="sa-l2comn-notebook-node@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
 gcloud storage buckets add-iam-policy-binding "gs://${SBX_GKE_PROJECT}-sbxtest01-bundles" \
   --member="serviceAccount:${SBX_MANAGER}" --role=roles/storage.objectUser --account="${ADMIN_ACCOUNT}" \
@@ -2459,7 +2462,7 @@ gcloud artifacts repositories add-iam-policy-binding ar-dlk-sbx-images --project
   --account="${VPC_ADMIN_ACCOUNT}"
 ```
 
-이미지 빌드(`action=BUILD_IMAGE`)는 `tf-manager` 가 Private Pool `pool-prod-dlk-l2comn-2` 에서 실행하고 같은 저장소에 올립니다. 릴리스 게시가 이미 같은 계정으로 이 저장소에 올리고 있으므로 추가 권한은 없습니다.
+이미지 빌드(`action=BUILD_IMAGE`)는 `sa-l2comn-sbx-tf-manager` 가 Private Pool `pool-prod-dlk-l2comn-2` 에서 실행하고 같은 저장소에 올립니다. 릴리스 게시가 이미 같은 계정으로 이 저장소에 올리고 있으므로 추가 권한은 없습니다.
 
 ### 5-7. 다른 이미지 저장소 보기 · 받기 (이전 과제 이미지 등)
 
@@ -2498,12 +2501,12 @@ done
 3. 아래 권한을 부여합니다.
 
 ```bash
-# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: tf-manager
+# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-sbx-tf-manager
 export SBX_GKE_PROJECT="gcp-prod-dlk-l2comn"
 export ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
-export TF_MANAGER="tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
+export TF_MANAGER="sa-l2comn-sbx-tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
 export SBX_MANAGER="sa-l2comn-notebook-node@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
-# tf-manager: VM · 디스크 생성 (60-gpu-vm 단계)
+# sa-l2comn-sbx-tf-manager: VM · 디스크 생성 (60-gpu-vm 단계)
 gcloud projects add-iam-policy-binding "${SBX_GKE_PROJECT}" --member="serviceAccount:${TF_MANAGER}" \
   --role=roles/compute.instanceAdmin.v1 --condition=None --account="${ADMIN_ACCOUNT}" \
   --impersonate-service-account="${TF_MANAGER}"
@@ -2518,15 +2521,15 @@ gcloud projects add-iam-policy-binding "${SBX_GKE_PROJECT}" --member="serviceAcc
 export VPC_HOST_PROJECT="lguplus-edp-hub-prod-vpchost"
 export REGION="asia-northeast3"
 export VPC_ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
-export TF_MANAGER="tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
+export TF_MANAGER="sa-l2comn-sbx-tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
 export GPU_VM_SUBNET="subnet-prod-edp-admin-an3"
-# tf-manager 가 이 서브넷에 VM 을 붙일 수 있게 한다. 서브넷 이름은 환경에 맞게 바꾼다.
+# sa-l2comn-sbx-tf-manager 가 이 서브넷에 VM 을 붙일 수 있게 한다. 서브넷 이름은 환경에 맞게 바꾼다.
 gcloud compute networks subnets add-iam-policy-binding "${GPU_VM_SUBNET}" --project="${VPC_HOST_PROJECT}" \
   --region="${REGION}" --member="serviceAccount:${TF_MANAGER}" --role=roles/compute.networkUser \
   --account="${VPC_ADMIN_ACCOUNT}"
 ```
 
-VM 은 과제 서비스 계정(`identity.jupyter_gsa.email`)으로 실행됩니다. 이 계정은 과제 프로젝트에 있고 VM 은 GKE 프로젝트에 만들어지므로, `tf-manager` 에게 그 계정의 `roles/iam.serviceAccountUser` 가 있어야 하고 조직 정책이 프로젝트 간 서비스 계정 사용을 막지 않아야 합니다.
+VM 은 과제 서비스 계정(`identity.jupyter_gsa.email`)으로 실행됩니다. 이 계정은 과제 프로젝트에 있고 VM 은 GKE 프로젝트에 만들어지므로, `sa-l2comn-sbx-tf-manager` 에게 그 계정의 `roles/iam.serviceAccountUser` 가 있어야 하고 조직 정책이 프로젝트 간 서비스 계정 사용을 막지 않아야 합니다.
 
 ### 5-6. pip 패키지 저장소 (Artifact Registry PyPI 원격 저장소)
 
@@ -2545,12 +2548,12 @@ GKE 의 과제 Pod 는 인터넷(pypi.org)에 나가지 못함. 대신 Google �
 export AR_PROJECT="gcp-prod-edp-edge"
 export REGION="asia-northeast3"
 export VPC_ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
-export TF_MANAGER="tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
+export TF_MANAGER="sa-l2comn-sbx-tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
 export PIP_REPO="ar-sbxtest01-pypi"
 gcloud artifacts repositories create "${PIP_REPO}" --project="${AR_PROJECT}" --location="${REGION}" \
   --repository-format=python --mode=remote-repository --remote-python-repo=PYPI \
   --description="PyPI proxy for Sandbox task Pods" --account="${VPC_ADMIN_ACCOUNT}"
-# tf-manager 가 과제마다 읽기 권한을 붙일 수 있게 함 (이 저장소에만)
+# sa-l2comn-sbx-tf-manager 가 과제마다 읽기 권한을 붙일 수 있게 함 (이 저장소에만)
 gcloud artifacts repositories add-iam-policy-binding "${PIP_REPO}" --project="${AR_PROJECT}" --location="${REGION}" \
   --member="serviceAccount:${TF_MANAGER}" --role=roles/artifactregistry.admin --account="${VPC_ADMIN_ACCOUNT}" \
   --format="value(etag)"
@@ -2579,10 +2582,10 @@ gcloud artifacts repositories describe "${PIP_REPO}" --project="${AR_PROJECT}" -
 `GET /alb/check` 는 공유 URL 맵 · 백엔드 서비스 · NEG 상태를 읽고, 사전 점검은 이전 과제 디스크가 VM 에 붙어 있는지 읽음. 둘 다 읽기만 함.
 
 ```bash
-# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: tf-manager
+# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-sbx-tf-manager
 export SBX_GKE_PROJECT="gcp-prod-dlk-l2comn"
 export ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
-export TF_MANAGER="tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
+export TF_MANAGER="sa-l2comn-sbx-tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
 export SBX_MANAGER="sa-l2comn-notebook-node@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
 gcloud projects add-iam-policy-binding "${SBX_GKE_PROJECT}" --member="serviceAccount:${SBX_MANAGER}" \
   --role=roles/compute.viewer --condition=None --account="${ADMIN_ACCOUNT}" \
@@ -2626,15 +2629,15 @@ gcloud builds list --project="${SBX_GKE_PROJECT}" --region="${REGION}" --account
 값을 올릴 때는 `03.sandbox_deploy/03.1.request/provisioner-env.yaml` 의 `MAX_PARALLEL_DEPLOYMENTS` 만 바꿔 릴리스함.
 
 
-### 5-11. tf-manager 의 스냅샷 권한 — 종료·보관 · 삭제
+### 5-11. sa-l2comn-sbx-tf-manager 의 스냅샷 권한 — 종료·보관 · 삭제
 
-`ARCHIVE` · `DELETE` 빌드(tf-manager)가 데이터 디스크 스냅샷을 만듦. URL 맵 · 백엔드 변경(1-7 `roles/compute.loadBalancerAdmin`), Deployment 삭제(1-7 `roles/container.admin`), Infrastructure Manager 배포 해제(기존 배포 권한)는 이미 있음.
+`ARCHIVE` · `DELETE` 빌드(sa-l2comn-sbx-tf-manager)가 데이터 디스크 스냅샷을 만듦. URL 맵 · 백엔드 변경(1-7 `roles/compute.loadBalancerAdmin`), Deployment 삭제(1-7 `roles/container.admin`), Infrastructure Manager 배포 해제(기존 배포 권한)는 이미 있음.
 
 ```bash
 # 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원)
 export SBX_GKE_PROJECT="gcp-prod-dlk-l2comn"
 export ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
-export TF_MANAGER="tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
+export TF_MANAGER="sa-l2comn-sbx-tf-manager@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
 gcloud projects add-iam-policy-binding "${SBX_GKE_PROJECT}" --member="serviceAccount:${TF_MANAGER}" \
   --role=roles/compute.storageAdmin --condition=None --account="${ADMIN_ACCOUNT}" --format="value(etag)"
 # 확인: 스냅샷 목록 (보관 후)
