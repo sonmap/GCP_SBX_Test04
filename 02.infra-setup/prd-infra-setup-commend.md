@@ -106,7 +106,7 @@
 | 3-10 ~ 3-12 | 요청 전 | — | edge 담당: `ar-dlk-sbx-images` 생성과 권한 |
 | 3-13 ~ 3-16 | 진행 | 2026-12-10 | 기존 Secret 6개와 이름 충돌 없음 확인. `jupyter-oauth-client-id` · `-secret` 생성 · 권한. 값은 Okta 담당 입력 대기 |
 | 3-17-1 | **확인 끝** | 2026-12-10 | `pool-prod-dlk-l2comn-2` RUNNING. 3-17-2 운영 해당 없음, 3-17-3 은 3-18 뒤 |
-| 3-27 | 진행 가능 | 2026-12-10 | VIP 서브넷 `subnet-prod-hub-int-lake` 의 `sa-l2comn-terraform` Network User 를 콘솔에서 확인 (GKE list-usable 에는 안 나옴) |
+| 3-27 | 진행 가능 | 2026-12-10 | `subnet-prod-hub-int-lake` 에 대한 `sa-l2comn-terraform` 의 `compute.subnetworks.use` · `get` 확인 (`testIamPermissions`). list-usable 목록에는 나오지 않음 |
 | 3-18 이후 | 대기 | — | 2장 VPC 회신 후 |
 
 두 계정의 권한 상태는 아래 조회로 다시 확인할 수 있음 (운영 변경 없음).
@@ -1879,12 +1879,14 @@ gcloud storage buckets add-iam-policy-binding "gs://${SBX_GKE_PROJECT}-sbxtest01
   --member="${OPERATOR_MEMBER}" --role=roles/storage.objectViewer --account="${ADMIN_ACCOUNT}" \
   --impersonate-service-account="${TF_MANAGER}"
 
-# ── ALB 사전 확인: sa-l2comn-terraform 이 VIP 서브넷을 쓸 수 있는지 (l2comn 의 GKE API 로 조회) ──
-export VPC_HOST_PROJECT="lguplus-edp-hub-prod-vpchost"
-gcloud container subnets list-usable --project="${SBX_GKE_PROJECT}" --network-project="${VPC_HOST_PROJECT}" \
-  --format="value(subnetwork.basename(),ipCidrRange)" \
-  --account="${ADMIN_ACCOUNT}" --impersonate-service-account="${TF_MANAGER}" | grep -E "^${ILB_VIP_SUBNET}[[:space:]]"
-# 참고: subnet-prod-hub-int-lake 는 권한이 있어도 이 목록에 나오지 않음 (2026-12-10 확인). 권한은 VPC 콘솔 Subnet permissions 에서 확인하고, 3-27 예약 결과로 최종 판단함
+# ── ALB 사전 확인: sa-l2comn-terraform 이 VIP 서브넷을 쓸 수 있는지 (서브넷에 권한만 물음 · 변경 없음) ──
+# 예외: 호스트 자원에 권한만 질의함. VIP 서브넷은 list-usable 목록에 나오지 않으므로 이 방식으로 확인 (2026-12-10 확인: use · get 모두 있음)
+curl -s -X POST \
+  -H "Authorization: Bearer $(gcloud auth print-access-token --account="${ADMIN_ACCOUNT}" --impersonate-service-account="${TF_MANAGER}" 2>/dev/null)" \
+  -H "Content-Type: application/json" \
+  -d '{"permissions":["compute.subnetworks.use","compute.subnetworks.get"]}' \
+  "https://compute.googleapis.com/compute/v1/projects/lguplus-edp-hub-prod-vpchost/regions/${REGION}/subnetworks/${ILB_VIP_SUBNET}/testIamPermissions"
+# "compute.subnetworks.use" 가 나오면 사용 가능. {} 이면 VPC 담당에게 2-2 의 VIP 서브넷 권한 적용을 요청하고 ALB 생성을 중단함
 ```
 
 <a name="-27-regional-internal-alb-사설-vip-예약"></a>
@@ -1905,7 +1907,7 @@ export ILB_VIP_SUBNET="subnet-prod-hub-int-lake"
 export ILB_VIP_NAME="ip-alb-sbxtest01-shared"
 export ILB_VIP_FIXED=""   # VPC 담당이 지정한 IP 가 있으면 넣음 (예: 172.31.94.x). 비워 두면 자동 할당
 
-# VIP 서브넷은 GKE 의 list-usable 목록에 나오지 않음 (콘솔에서 Network User 확인됨, 2026-12-10). 사전 확인 없이 예약을 시도하며, 권한이 없으면 권한 오류로 끝나고 아무것도 만들어지지 않음
+# VIP 서브넷은 list-usable 목록에 나오지 않음. 권한은 3-26 의 testIamPermissions 로 확인 (2026-12-10: use · get 있음). 사전 확인 없이 예약을 시도하며, 권한이 없으면 권한 오류로 끝나고 아무것도 만들어지지 않음
 if gcloud compute addresses describe "${ILB_VIP_NAME}" --project="${SBX_GKE_PROJECT}" --region="${REGION}" \
      --account="${ADMIN_ACCOUNT}" --impersonate-service-account="${TF_MANAGER}" --format="value(name)" >/dev/null 2>&1; then
   echo "[있음] ${ILB_VIP_NAME} — 생성 건너뜀"
