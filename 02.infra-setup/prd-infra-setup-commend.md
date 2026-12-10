@@ -109,7 +109,7 @@
 | 3-27 | **완료** | 2026-12-10 | `ip-alb-sbxtest01-shared` 예약 (`subnet-prod-hub-int-lake`, 자동 할당). 같은 서브넷 기존 l2comn 전달 규칙: 172.31.94.144:443 · 172.31.94.151:22 |
 | 3-32-2 | **DNS 승인 생성 · CNAME 등록 요청 전** | 2026-12-10 | `dns-auth-sbx` (`sbx.dlk.lguplus.co.kr`, PER_PROJECT_RECORD). 공개 DNS CNAME `_acme-challenge_5pmnubpt2yfuzslr.sbx.dlk.lguplus.co.kr.` → `bcfc566a-1d32-420e-8a8e-dab70de96fb6.4.asia-northeast3.authorize.certificatemanager.goog.` 기존 `gitssm.dlk.lguplus.co.kr` 인증서(`cert-prod-l2comn-01`)와 같은 방식 |
 | 3-32-3 | **인증서 생성 · 발급 대기** | 2026-12-10 | `cert-sbx-managed` (`sbx.dlk.lguplus.co.kr`) `PROVISIONING` · `AUTHORIZING`. 외부 DNS CNAME 등록 후 자동 `ACTIVE` |
-| 3-18 | 준비 끝 | 2026-12-10 | Pod 보조 대역 `subnet-prod-l2comn-notebook-pod-1` 100.64.160.0/19 UNUSED. 기존 `gkea-prod-l2comn-batch` 1.36.4 · REGULAR · 사설 엔드포인트와 같은 기준 |
+| 3-18 | **완료 (설정 1건 보정 필요)** | 2026-12-10 | `gkea-prod-l2comn-notebook-1` RUNNING · 1.36.4-gke.2377003 · 엔드포인트 10.133.141.3 · 노드 계정 `sa-l2comn-notebook-node` · DNS 외부 허용 false. 노드 태그 `gke-gkea-prod-l2comn-notebook-1-b3f51528-node`. `privateEndpointEnforcementEnabled: true` 로 생성됨 (배치 클러스터는 false) → 3-18-1 로 false 로 맞춤 |
 
 두 계정의 권한 상태는 아래 조회로 다시 확인할 수 있음 (운영 변경 없음).
 
@@ -1551,12 +1551,33 @@ else
     --cluster-secondary-range-name="${MAIN_POD_RANGE}" \
     --enable-private-nodes --enable-private-endpoint \
     --private-endpoint-subnetwork="projects/${VPC_HOST_PROJECT}/regions/${REGION}/subnetworks/${ENDPOINT_SUBNET}" \
-    --enable-master-authorized-networks \
+    --enable-master-authorized-networks --no-enable-authorized-networks-on-private-endpoint \
     --service-account="${NODE_SERVICE_ACCOUNT}" \
     --release-channel=regular \
     --account="${ADMIN_ACCOUNT}" --impersonate-service-account="${TF_MANAGER}"
 fi
 ```
+
+#### 3-18-1. 사설 엔드포인트 허용 대역 검사 끄기 (배치 클러스터와 같게)
+
+`--enable-master-authorized-networks` 만 주면 1.36 에서는 사설 엔드포인트에도 허용 대역 검사가 켜짐 (`privateEndpointEnforcementEnabled: true`, 2026-12-10 확인). 등록 대역이 없으므로 Pool · QueryPie · Provisioner 커넥터 · 관리 VM 의 kubectl 이 막힘. 배치 클러스터(`false`)와 같게 끔. 위 생성 명령에는 `--no-enable-authorized-networks-on-private-endpoint` 를 추가해 둠.
+
+```bash
+# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn · 클러스터 gkea-prod-l2comn-notebook-1 (운영 변경 · 새 클러스터만) | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-terraform
+export SBX_GKE_PROJECT="gcp-prod-dlk-l2comn"
+export REGION="asia-northeast3"
+export MAIN_CLUSTER="gkea-prod-l2comn-notebook-1"
+export ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
+export TF_MANAGER="sa-l2comn-terraform@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
+gcloud container clusters update "${MAIN_CLUSTER}" --project="${SBX_GKE_PROJECT}" --region="${REGION}" \
+  --no-enable-authorized-networks-on-private-endpoint \
+  --account="${ADMIN_ACCOUNT}" --impersonate-service-account="${TF_MANAGER}"
+gcloud container clusters describe "${MAIN_CLUSTER}" --project="${SBX_GKE_PROJECT}" --region="${REGION}" \
+  --account="${ADMIN_ACCOUNT}" --impersonate-service-account="${TF_MANAGER}" \
+  --format="yaml(controlPlaneEndpointsConfig.ipEndpointsConfig.authorizedNetworksConfig)"
+```
+
+`privateEndpointEnforcementEnabled: false` (또는 항목 없음) 이면 완료.
 
 생성 후 노드 태그를 확인해 VPC 담당에게 방화벽(2-3-2)을 요청함.
 
