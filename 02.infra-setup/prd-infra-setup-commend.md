@@ -108,6 +108,7 @@
 | 3-17-1 | **확인 끝** | 2026-12-10 | `pool-prod-dlk-l2comn-2` RUNNING. 3-17-2 운영 해당 없음, 3-17-3 은 3-18 뒤 |
 | 3-27 | **완료** | 2026-12-10 | `ip-alb-sbxtest01-shared` 예약 (`subnet-prod-hub-int-lake`, 자동 할당). 같은 서브넷 기존 l2comn 전달 규칙: 172.31.94.144:443 · 172.31.94.151:22 |
 | 3-32-2 | **DNS 승인 생성 · CNAME 등록 요청 전** | 2026-12-10 | `dns-auth-sbx` (`sbx.dlk.lguplus.co.kr`, PER_PROJECT_RECORD). 공개 DNS CNAME `_acme-challenge_5pmnubpt2yfuzslr.sbx.dlk.lguplus.co.kr.` → `bcfc566a-1d32-420e-8a8e-dab70de96fb6.4.asia-northeast3.authorize.certificatemanager.goog.` 기존 `gitssm.dlk.lguplus.co.kr` 인증서(`cert-prod-l2comn-01`)와 같은 방식 |
+| 3-32-3 | **인증서 생성 · 발급 대기** | 2026-12-10 | `cert-sbx-managed` (`sbx.dlk.lguplus.co.kr`) `PROVISIONING` · `AUTHORIZING`. 외부 DNS CNAME 등록 후 자동 `ACTIVE` |
 | 3-18 이후 | 대기 | — | 2장 VPC 회신 후 |
 
 두 계정의 권한 상태는 아래 조회로 다시 확인할 수 있음 (운영 변경 없음).
