@@ -749,18 +749,27 @@ steps:
       echo "[실패] 서명: $$(tail -1 /tmp/err.txt)  → 1-13-1 의 2번 권한 확인"; exit 0
     fi
     echo "[OK] 서명"
-    DWD_ACCESS_TOKEN="$$(curl -s -X POST https://oauth2.googleapis.com/token \
+    # python3 은 이미지에 없음 → grep · sed 로 처리. 토큰 값은 변수에만 둠
+    curl -s -X POST https://oauth2.googleapis.com/token \
       --data-urlencode "grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer" \
-      --data-urlencode "assertion=$$(cat /tmp/signed.jwt)" \
-      | python3 -c 'import sys,json; d=json.load(sys.stdin); print(d.get("access_token","")) if d.get("access_token") else print("ERR "+d.get("error","")+" "+d.get("error_description",""), file=sys.stderr)')"
+      --data-urlencode "assertion=$$(cat /tmp/signed.jwt)" > /tmp/token.json
     rm -f /tmp/signed.jwt
+    DWD_ACCESS_TOKEN="$$(grep -o '"access_token" *: *"[^"]*"' /tmp/token.json | sed 's/.*: *"\(.*\)"/\1/')"
     if [ -z "$${DWD_ACCESS_TOKEN}" ]; then
-      echo "[실패] 토큰 교환 (위 ERR 참고)  → unauthorized_client 면 1-13-1 의 3번 위임 범위 확인"; exit 0
+      echo "[실패] 토큰 교환: $$(grep -oE '"error(_description)?" *: *"[^"]*"' /tmp/token.json | tr '\n' ' ')$$( [ -s /tmp/token.json ] || echo '응답 없음 (연결 실패)')"
+      echo "       → unauthorized_client 면 위임 범위(DWD_SCOPE) 불일치"
+      rm -f /tmp/token.json; exit 0
     fi
+    rm -f /tmp/token.json
     echo "[OK] 위임 토큰 (값은 출력하지 않음)"
     curl -s -H "Authorization: Bearer $${DWD_ACCESS_TOKEN}" \
-      "https://admin.googleapis.com/admin/directory/v1/groups?customer=my_customer&maxResults=5" \
-      | python3 -c 'import sys,json; d=json.load(sys.stdin); print("[OK] 그룹 조회:", [g["email"] for g in d.get("groups",[])]) if "groups" in d else print("[실패] 그룹 조회:", d.get("error",{}).get("message",d))'
+      "https://admin.googleapis.com/admin/directory/v1/groups?customer=my_customer&maxResults=5" > /tmp/groups.json
+    if grep -q '"groups"' /tmp/groups.json; then
+      echo "[OK] 그룹 조회: $$(grep -oE '"email" *: *"[^"]*"' /tmp/groups.json | sed 's/.*: *"//; s/"$$//' | tr '\n' ' ')"
+    else
+      echo "[실패] 그룹 조회: $$(grep -oE '"message" *: *"[^"]*"' /tmp/groups.json | head -1)$$( [ -s /tmp/groups.json ] || echo '응답 없음 (연결 실패)')"
+    fi
+    rm -f /tmp/groups.json
     unset DWD_ACCESS_TOKEN
 options:
   logging: CLOUD_LOGGING_ONLY
