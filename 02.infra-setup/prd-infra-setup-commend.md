@@ -101,7 +101,7 @@
 | 1-6 | 운영 해당 없음 | — | 기존 Pool 재사용 |
 | 1-5 · 1-7 · 1-8 | 건너뜀 | 2026-12-10 | 1-4 행 확인으로 완료 판정 |
 | 1-10 · 2장 | 요청 중 | — | 노드 · 컨트롤 플레인 서브넷 확정. Pod 보조 대역 회신 대기, 컨트롤 플레인 대역 겹침 재확인, 서브넷 사용 권한 · 방화벽 요청 전 |
-| 1-13 | **요청 전** | 2026-12-10 | 1-13-2 조회: `sa-prod-portal-user` 계정 권한은 조회 불가 (PERMISSION_DENIED). portal 프로젝트 정책에는 사람 관리자가 없고 `roles/iam.serviceAccountAdmin` 만 `844812383010@cloudservices` · `sa-prod-portal-user` 에 있음 → 승인 주체는 상위 폴더 · 조직 권한자. 결제 · Workspace 회신을 준 담당(위임 로그 제공)에게 요청 |
+| 1-13 | **요청 중** | 2026-12-10 | portal 담당에 `sa-l2comn-terraform` → `sa-prod-portal-user` `roles/iam.serviceAccountTokenCreator` 1건 요청 (Workspace 설정 · `gcpdlk@lguplus.co.kr` 변경 없음). 기존 포탈 위임 범위 문자열 회신 요청. 보안 승인 진행 |
 | 3-1 ~ 3-9 | 대기 | — | 환경 이름(현재 `sbxtest01`) 확정 후 버킷 생성 |
 | 3-10 ~ 3-12 | 요청 전 | — | edge 담당: `ar-dlk-sbx-images` 생성과 권한 |
 | 3-13 이후 | 대기 | — | 위 항목 완료 후 |
