@@ -106,6 +106,7 @@
 | 3-10 ~ 3-12 | 요청 전 | — | edge 담당: `ar-dlk-sbx-images` 생성과 권한 |
 | 3-13 ~ 3-16 | 진행 | 2026-12-10 | 기존 Secret 6개와 이름 충돌 없음 확인. `jupyter-oauth-client-id` · `-secret` 생성 · 권한. 값은 Okta 담당 입력 대기 |
 | 3-17-1 | **확인 끝** | 2026-12-10 | `pool-prod-dlk-l2comn-2` RUNNING. 3-17-2 운영 해당 없음, 3-17-3 은 3-18 뒤 |
+| 3-27 | 대기 | 2026-12-10 | 실행 → `중단` (VIP 서브넷 권한 반영 전). VPC 회신 후 다시 실행 |
 | 3-18 이후 | 대기 | — | 2장 VPC 회신 후 |
 
 두 계정의 권한 상태는 아래 조회로 다시 확인할 수 있음 (운영 변경 없음).
@@ -1866,29 +1867,34 @@ gcloud container subnets list-usable --project="${SBX_GKE_PROJECT}" --network-pr
 ### 3-27. Regional Internal ALB: 사설 VIP 예약
 
 ```bash
-# 서브넷·프록시 전용 Subnet·방화벽 준비가 완료된 뒤 실행합니다.
-# 기존 Global 외부 ALB를 제자리 변환하지 않습니다. Regional 자원을 별도로 생성합니다.
-# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-terraform | 다른 프로젝트 자원: 호스트 서브넷 subnet-prod-hub-int-lake 사용 (선행: 2-2 · VPC 담당이 sa-l2comn-terraform 에 compute.networkUser 부여)
+# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn · 내부 주소 ip-alb-sbxtest01-shared (운영 변경) | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-terraform | 다른 프로젝트 자원: 호스트 서브넷 subnet-prod-hub-int-lake 사용 (선행: 2-2)
+# 권한이 없으면 아무것도 만들지 않고 멈춤. 방화벽 · 프록시 전용 서브넷은 VIP 예약에는 필요 없음
 export SBX_GKE_PROJECT="gcp-prod-dlk-l2comn"
 export REGION="asia-northeast3"
 export VPC_HOST_PROJECT="lguplus-edp-hub-prod-vpchost"
 export ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
 export TF_MANAGER="sa-l2comn-terraform@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
 export ILB_VIP_SUBNET="subnet-prod-hub-int-lake"
-gcloud compute addresses describe ip-alb-sbxtest01-shared --project="${SBX_GKE_PROJECT}" \
-  --region="${REGION}" --format=json --account="${ADMIN_ACCOUNT}" \
-  --impersonate-service-account="${TF_MANAGER}"
-# 명시적 Not Found일 때만 생성합니다.
-# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-terraform | Shared VPC lguplus-edp-hub-prod-vpchost | 다른 프로젝트 자원: 호스트 서브넷 subnet-prod-hub-int-lake 사용 (선행: 2-2 · VPC 담당이 sa-l2comn-terraform 에 compute.networkUser 부여)
-gcloud compute addresses create ip-alb-sbxtest01-shared --project="${SBX_GKE_PROJECT}" \
-  --region="${REGION}" \
-  --subnet="projects/${VPC_HOST_PROJECT}/regions/${REGION}/subnetworks/${ILB_VIP_SUBNET}" \
-  --purpose=SHARED_LOADBALANCER_VIP --account="${ADMIN_ACCOUNT}" \
-  --impersonate-service-account="${TF_MANAGER}"
-# 자동 예약된 실제 VIP를 이후 프런트엔드 구성에 사용합니다.
-# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-terraform | 다른 프로젝트 자원: 호스트 서브넷 subnet-prod-hub-int-lake 사용 (선행: 2-2 · VPC 담당이 sa-l2comn-terraform 에 compute.networkUser 부여)
-export ILB_VIP_ADDRESS="$(gcloud compute addresses describe ip-alb-sbxtest01-shared --project="${SBX_GKE_PROJECT}" --region="${REGION}" --account="${ADMIN_ACCOUNT}" --impersonate-service-account="${TF_MANAGER}" --format='value(address)')"
+export ILB_VIP_NAME="ip-alb-sbxtest01-shared"
+export ILB_VIP_FIXED=""   # VPC 담당이 지정한 IP 가 있으면 넣음 (예: 172.31.94.x). 비워 두면 자동 할당
 
+if ! gcloud container subnets list-usable --project="${SBX_GKE_PROJECT}" --network-project="${VPC_HOST_PROJECT}" \
+     --format="value(subnetwork.basename())" \
+     --account="${ADMIN_ACCOUNT}" --impersonate-service-account="${TF_MANAGER}" | grep -qx "${ILB_VIP_SUBNET}"; then
+  echo "중단: sa-l2comn-terraform 이 ${ILB_VIP_SUBNET} 를 쓸 권한 없음 (2-2 VPC 회신 대기). 아무것도 만들지 않음"
+elif gcloud compute addresses describe "${ILB_VIP_NAME}" --project="${SBX_GKE_PROJECT}" --region="${REGION}" \
+     --account="${ADMIN_ACCOUNT}" --impersonate-service-account="${TF_MANAGER}" --format="value(name)" >/dev/null 2>&1; then
+  echo "[있음] ${ILB_VIP_NAME} — 생성 건너뜀"
+else
+  gcloud compute addresses create "${ILB_VIP_NAME}" --project="${SBX_GKE_PROJECT}" --region="${REGION}" \
+    --subnet="projects/${VPC_HOST_PROJECT}/regions/${REGION}/subnetworks/${ILB_VIP_SUBNET}" \
+    --purpose=SHARED_LOADBALANCER_VIP ${ILB_VIP_FIXED:+--addresses="${ILB_VIP_FIXED}"} \
+    --account="${ADMIN_ACCOUNT}" --impersonate-service-account="${TF_MANAGER}" && echo "[생성] ${ILB_VIP_NAME}"
+fi
+gcloud compute addresses describe "${ILB_VIP_NAME}" --project="${SBX_GKE_PROJECT}" --region="${REGION}" \
+  --account="${ADMIN_ACCOUNT}" --impersonate-service-account="${TF_MANAGER}" \
+  --format="table(name,address,purpose,status)" 2>/dev/null
+export ILB_VIP_ADDRESS="$(gcloud compute addresses describe "${ILB_VIP_NAME}" --project="${SBX_GKE_PROJECT}" --region="${REGION}" --account="${ADMIN_ACCOUNT}" --impersonate-service-account="${TF_MANAGER}" --format='value(address)' 2>/dev/null)"
 ```
 
 <a name="-28-기본-regional-health-checkbackend"></a>
