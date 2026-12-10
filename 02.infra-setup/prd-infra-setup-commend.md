@@ -104,7 +104,9 @@
 | 1-13 | **요청 중** | 2026-12-10 | portal 담당에 `sa-l2comn-terraform` → `sa-prod-portal-user` `roles/iam.serviceAccountTokenCreator` 1건 요청 (Workspace 설정 · `gcpdlk@lguplus.co.kr` 변경 없음). 기존 포탈 위임 범위 문자열 회신 요청. 보안 승인 진행 |
 | 3-1 ~ 3-9 | **완료** | 2026-12-10 | 버킷 3개 (`requests` · `bundles` · `build-source`) 생성 · 권한. 환경 이름 `sbxtest01` 그대로 사용 |
 | 3-10 ~ 3-12 | 요청 전 | — | edge 담당: `ar-dlk-sbx-images` 생성과 권한 |
-| 3-13 이후 | 대기 | — | 위 항목 완료 후 |
+| 3-13 ~ 3-16 | 진행 | 2026-12-10 | 기존 Secret 6개와 이름 충돌 없음 확인. `jupyter-oauth-client-id` · `-secret` 생성 · 권한. 값은 Okta 담당 입력 대기 |
+| 3-17-1 | **확인 끝** | 2026-12-10 | `pool-prod-dlk-l2comn-2` RUNNING. 3-17-2 운영 해당 없음, 3-17-3 은 3-18 뒤 |
+| 3-18 이후 | 대기 | — | 2장 VPC 회신 후 |
 
 두 계정의 권한 상태는 아래 조회로 다시 확인할 수 있음 (운영 변경 없음).
 
@@ -1458,7 +1460,7 @@ gcloud secrets add-iam-policy-binding jupyter-oauth-client-secret --project="${S
 #### 3-17-1. 기존 Pool 조회
 
 ```bash
-# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 해당 담당 관리자의 로그인 계정
+# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn · Pool pool-prod-dlk-l2comn-2 (조회만) | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원)
 gcloud builds worker-pools describe pool-prod-dlk-l2comn-2 \
   --project=gcp-prod-dlk-l2comn --region=asia-northeast3 \
   --account="$(gcloud config get-value account 2>/dev/null)" --format='value(state)'
@@ -1475,7 +1477,7 @@ gcloud builds worker-pools describe pool-prod-dlk-l2comn-2 \
 
 #### 3-17-3. 상태 및 GKE 접속 확인
 
-3-17-1을 다시 실행해 `RUNNING`을 확인합니다. 이어서 `vm-dev-dlk-bizmodel-1`에서 [Private Pool의 GKE 접속 점검](reference/cloudbuild-private-gke-vpn-design.md)을 수행합니다. 점검 빌드가 성공하면 [2차 Sandbox의 Workflow 실행 전 확인](../03.sandbox_deploy/README.md#5-배포-전-확인)으로 진행합니다.
+**3-18 클러스터 생성 후에 함** (접속할 클러스터가 있어야 함). 3-17-1을 다시 실행해 `RUNNING`을 확인합니다. 이어서 `vm-dev-dlk-bizmodel-1`에서 [Private Pool의 GKE 접속 점검](reference/cloudbuild-private-gke-vpn-design.md)을 수행합니다. 점검 빌드가 성공하면 [2차 Sandbox의 Workflow 실행 전 확인](../03.sandbox_deploy/README.md#5-배포-전-확인)으로 진행합니다.
 
 ### 3-18. container clusters create-auto gkea-prod-l2comn-notebook-1
 
