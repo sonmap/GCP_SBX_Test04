@@ -964,8 +964,10 @@ export ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
 export TF_MANAGER="sa-l2comn-terraform@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
 gcloud container subnets list-usable --project="$SBX_GKE_PROJECT" --network-project="$VPC_HOST_PROJECT" \
   --account="$ADMIN_ACCOUNT" --impersonate-service-account="$TF_MANAGER" \
-  --filter="subnetwork~(subnet-prod-l2comn-int-sbx-gke-1|subnet-prod-l2comn-int-sbx-controlplane-1|subnet-prod-hub-int-lake)" \
-  --format="yaml(subnetwork,ipCidrRange,secondaryIpRanges)"
+  --format="value(subnetwork.basename(),ipCidrRange,secondaryIpRanges[].rangeName.list(),secondaryIpRanges[].ipCidrRange.list(),secondaryIpRanges[].status.list())" \
+  | grep -E "subnet-prod-l2comn-int-sbx-gke-1|subnet-prod-l2comn-int-sbx-controlplane-1|subnet-prod-hub-int-lake" \
+  || echo "대상 서브넷 없음 (VPC 담당 작업 · 권한 반영 전)"
+# --filter 는 쓰지 않음: list-usable 은 서버 필터로 networkProjectId 만 받아 400 invalid_argument 가 남
 ```
 
 응답에서 운영팀이 회신한 GKE·ALB VIP 서브넷과 GKE Pod 보조 범위를 확인합니다. 서브넷 사용 목록과 운영팀 IAM 적용 결과가 확인되면 3절의 서비스 프로젝트 구축 명령을 실행합니다.
@@ -1503,8 +1505,9 @@ export MAIN_POD_RANGE="subnet-prod-l2comn-notebook-pod-1"
 export ENDPOINT_SUBNET="subnet-prod-l2comn-int-sbx-controlplane-1"
 # 사전 확인은 호스트 프로젝트를 직접 부르지 않고 l2comn 의 GKE API 로 함 (2-4 와 같은 방식)
 if ! gcloud container subnets list-usable --project="${SBX_GKE_PROJECT}" --network-project="${VPC_HOST_PROJECT}" \
-     --filter="subnetwork~${MAIN_SUBNET}" --format="value(secondaryIpRanges[].rangeName)" \
-     --account="${ADMIN_ACCOUNT}" --impersonate-service-account="${TF_MANAGER}" | grep -q "${MAIN_POD_RANGE}"; then
+     --format="value(subnetwork.basename(),secondaryIpRanges[].rangeName.list())" \
+     --account="${ADMIN_ACCOUNT}" --impersonate-service-account="${TF_MANAGER}" \
+     | grep -E "^${MAIN_SUBNET}[[:space:]]" | grep -q "${MAIN_POD_RANGE}"; then
   echo "중단: ${MAIN_SUBNET} 또는 Pod 대역 ${MAIN_POD_RANGE} 를 볼 수 없음 (VPC 담당 작업 전이거나 sa-l2comn-terraform 의 서브넷 권한 없음)"
 elif gcloud container clusters describe "${MAIN_CLUSTER}" --project="${SBX_GKE_PROJECT}" --region="${REGION}" \
      --account="${ADMIN_ACCOUNT}" --impersonate-service-account="${TF_MANAGER}" --format="value(name)" 2>/dev/null | grep -q .; then
@@ -1849,8 +1852,8 @@ gcloud storage buckets add-iam-policy-binding "gs://${SBX_GKE_PROJECT}-sbxtest01
 # ── ALB 사전 확인: sa-l2comn-terraform 이 VIP 서브넷을 쓸 수 있는지 (l2comn 의 GKE API 로 조회) ──
 export VPC_HOST_PROJECT="lguplus-edp-hub-prod-vpchost"
 gcloud container subnets list-usable --project="${SBX_GKE_PROJECT}" --network-project="${VPC_HOST_PROJECT}" \
-  --filter="subnetwork~${ILB_VIP_SUBNET}" --format="value(subnetwork,ipCidrRange)" \
-  --account="${ADMIN_ACCOUNT}" --impersonate-service-account="${TF_MANAGER}"
+  --format="value(subnetwork.basename(),ipCidrRange)" \
+  --account="${ADMIN_ACCOUNT}" --impersonate-service-account="${TF_MANAGER}" | grep -E "^${ILB_VIP_SUBNET}[[:space:]]"
 # 한 줄이 나오면 사용 가능. 빈 결과면 VPC 담당에게 2-2 의 VIP 서브넷 권한 적용을 요청하고 ALB 생성을 중단함
 ```
 
