@@ -72,6 +72,18 @@
 | 환경 이름 | `sbxtest01` (버킷 · Cloud Run · ALB 자원 이름에 들어감) | 운영 이름을 정하면 문서와 `provisioner-env.yaml` 을 함께 바꿈 |
 | Okta 주소 · 클라이언트 | 미정 | Okta 담당 |
 
+## 명령 머리말 표기
+
+모든 명령 블록 첫 줄은 `# 실행 위치 | 대상 | 실행 계정 [| 가장]` 형식임. `gcp-prod-dlk-l2comn` 밖의 프로젝트를 건드리는 블록은 그 위에 `# ※` 줄을 하나 더 둠.
+
+| 표기 | 뜻 | 작업 그룹 |
+|---|---|---|
+| (표기 없음) | `gcp-prod-dlk-l2comn` 안의 작업 | 실행 |
+| `# ※ 다른 프로젝트 작업 · 작업 그룹 실행 불가 → OO 담당에게 요청` | 다른 프로젝트를 바꾸는 작업. 실행 위치 · 실행 계정 · 필요 권한을 담당 기준으로 적음 | **실행하지 않음.** 블록을 담당에게 전달 |
+| `# ※ 다른 프로젝트 조회 · 작업 그룹이 실행` | 다른 프로젝트를 읽기만 함 | 실행. 권한이 없으면 오류가 정상이며 적힌 선행 조건을 확인 |
+| `# ※ 다른 프로젝트 사용 · 작업 그룹이 실행 · 선행: …` | `sa-l2comn-terraform` 이 받은 다른 프로젝트 권한으로 실행 | 선행 조건이 끝난 뒤 실행 |
+| 머리말 끝에 붙은 `다른 프로젝트 자원: …` | `gcp-prod-dlk-l2comn` 작업이지만 호스트 서브넷 · edge 이미지 등을 씀 | 선행 조건이 끝난 뒤 실행 |
+
 ## 진행 현황
 
 운영 환경에서 실제로 실행 · 확인한 결과임. 다음 작업은 "남은 일" 에서 고름.
@@ -662,6 +674,7 @@ gcloud iam service-accounts add-iam-policy-binding \
 `gcp-prod-edp-portal` 권한이 없으면 오류가 나며, 그 경우 2번 승인 주체에게 결과를 받음.
 
 ```bash
+# ※ 다른 프로젝트 조회 · 작업 그룹이 실행 · 대상 프로젝트: gcp-prod-edp-portal · 작업 그룹은 조회 권한 없음 → PERMISSION_DENIED 가 정상 (2026-12-10 확인)
 # 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: sa-prod-portal-user 의 서명 권한 보유자 · portal 프로젝트 관리자 (조회) | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원)
 export PORTAL_PROJECT="gcp-prod-edp-portal"
 export DWD_SERVICE_ACCOUNT="sa-prod-portal-user@gcp-prod-edp-portal.iam.gserviceaccount.com"
@@ -682,6 +695,7 @@ gcloud projects get-iam-policy "${PORTAL_PROJECT}" --account="${ADMIN_ACCOUNT}" 
 `DWD_SCOPE` 는 3번에서 확인한 등록 범위와 **정확히 같은 문자열**이어야 함. 등록되지 않은 범위를 요청하면 `unauthorized_client` 가 남.
 
 ```bash
+# ※ 다른 프로젝트 사용 · 작업 그룹이 실행 · 대상: gcp-prod-edp-portal 의 sa-prod-portal-user (서명) · lguplus.co.kr Workspace (그룹 조회) · 선행: 1-13-1 의 2번 (상위 권한자) · 3번 (Workspace 최고 관리자)
 # 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: 위임 토큰 발급 · 그룹 조회 (조회만) | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-terraform
 export ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
 export TF_MANAGER="sa-l2comn-terraform@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
@@ -914,6 +928,7 @@ gcloud iam service-accounts describe "$TF_MANAGER" \
 운영팀 회신 후 아래 명령을 배포 주체인 `sa-l2comn-terraform`로 실행해 서비스 프로젝트에 사용 가능한 서브넷을 확인합니다. 실행 계정에는 1절에 따라 `sa-l2comn-terraform` 가장 권한이 필요합니다.
 
 ```bash
+# ※ 다른 프로젝트 조회 · 작업 그룹이 실행 · 필요 권한: sa-l2comn-terraform 의 호스트 조회 권한 (2-2, VPC 담당 부여). 부여 전에는 권한 오류 · 빈 결과가 정상
 # 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: lguplus-edp-hub-prod-vpchost | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원)
 export SBX_GKE_PROJECT="gcp-prod-dlk-l2comn"
 export ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
@@ -1207,7 +1222,8 @@ edge 는 운영 프로젝트이므로 Sandbox 작업 계정(작업자 계정)이
 | 권한 부여 (3-11 · 3-12) | `roles/artifactregistry.admin` 또는 `roles/resourcemanager.projectIamAdmin` |
 
 ```bash
-# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-edp-edge | 실행 계정: 해당 담당 관리자의 로그인 계정 (edge 프로젝트 관리자)
+# ※ 다른 프로젝트 작업 · 작업 그룹 실행 불가 → edge 담당에게 요청 (작업 그룹은 gcp-prod-edp-edge 권한 없음)
+# 실행 위치: edge 담당의 터미널 또는 콘솔 | 대상: gcp-prod-edp-edge | 실행 계정: edge 담당 관리자 계정 (gcp-prod-edp-edge 의 roles/artifactregistry.admin 이상)
 export REGION="asia-northeast3"
 export AR_ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
 export AR_PROJECT="gcp-prod-edp-edge"
@@ -1221,7 +1237,8 @@ gcloud artifacts repositories describe "${AR_REPOSITORY}" --project="${AR_PROJEC
 실행 전 해당 계정이 필요한 권한을 보유하고 있는지 확인합니다. `gcloud` 에는 권한 시험 명령이 없어 Resource Manager API 를 직접 호출합니다.
 
 ```bash
-# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-edp-edge (조회) | 실행 계정: 해당 담당 관리자의 로그인 계정 (edge 프로젝트 관리자)
+# ※ 다른 프로젝트 작업 · 작업 그룹 실행 불가 → edge 담당에게 요청 (작업 그룹은 gcp-prod-edp-edge 권한 없음)
+# 실행 위치: edge 담당의 터미널 또는 콘솔 | 대상: gcp-prod-edp-edge (조회) | 실행 계정: edge 담당 관리자 계정 (gcp-prod-edp-edge 의 roles/artifactregistry.admin 이상)
 export AR_ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
 export AR_PROJECT="gcp-prod-edp-edge"
 curl -sS -X POST \
@@ -1249,7 +1266,8 @@ curl -sS -X POST \
 | 쓸 저장소가 없음 | 아래 명령으로 만듭니다 |
 
 ```bash
-# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-edp-edge | 실행 계정: 해당 담당 관리자의 로그인 계정 (edge 프로젝트 관리자)
+# ※ 다른 프로젝트 작업 · 작업 그룹 실행 불가 → edge 담당에게 요청 (작업 그룹은 gcp-prod-edp-edge 권한 없음)
+# 실행 위치: edge 담당의 터미널 또는 콘솔 | 대상: gcp-prod-edp-edge | 실행 계정: edge 담당 관리자 계정 (gcp-prod-edp-edge 의 roles/artifactregistry.admin 이상)
 export REGION="asia-northeast3"
 export AR_ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
 export AR_PROJECT="gcp-prod-edp-edge"
@@ -1269,7 +1287,8 @@ gcloud artifacts repositories describe "${AR_REPOSITORY}" --project="${AR_PROJEC
 Cloud Build(`sa-l2comn-terraform` 로 실행)가 Runner · Provisioner 이미지를 올립니다.
 
 ```bash
-# 실행 위치: 해당 담당의 터미널 | 대상: gcp-prod-edp-edge | 실행 계정: 해당 담당 관리자의 로그인 계정 (edge 프로젝트 AR 관리자)
+# ※ 다른 프로젝트 작업 · 작업 그룹 실행 불가 → edge 담당에게 요청 (작업 그룹은 gcp-prod-edp-edge 권한 없음)
+# 실행 위치: edge 담당의 터미널 또는 콘솔 | 대상: gcp-prod-edp-edge | 실행 계정: edge 담당 관리자 계정 (gcp-prod-edp-edge 의 roles/artifactregistry.admin 이상)
 export REGION="asia-northeast3"
 export AR_ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
 export TF_MANAGER="sa-l2comn-terraform@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
@@ -1292,7 +1311,8 @@ gcloud artifacts repositories add-iam-policy-binding "${AR_REPOSITORY}" \
 | `sa-l2comn-terraform` (Cloud Build 실행 계정) | Runner 이미지 (3-11 writer 에 포함) |
 
 ```bash
-# 실행 위치: 해당 담당의 터미널 | 대상: gcp-prod-edp-edge | 실행 계정: 해당 담당 관리자의 로그인 계정 (edge 프로젝트 AR 관리자)
+# ※ 다른 프로젝트 작업 · 작업 그룹 실행 불가 → edge 담당에게 요청 (작업 그룹은 gcp-prod-edp-edge 권한 없음)
+# 실행 위치: edge 담당의 터미널 또는 콘솔 | 대상: gcp-prod-edp-edge | 실행 계정: edge 담당 관리자 계정 (gcp-prod-edp-edge 의 roles/artifactregistry.admin 이상)
 export REGION="asia-northeast3"
 export AR_ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
 export AR_PROJECT="gcp-prod-edp-edge"
@@ -1441,7 +1461,7 @@ gcloud builds worker-pools describe pool-prod-dlk-l2comn-2 \
 서브넷이 아직 없거나 클러스터가 이미 있으면 만들지 않고 멈춤.
 
 ```bash
-# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-terraform | Shared VPC lguplus-edp-hub-prod-vpchost
+# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-terraform | 다른 프로젝트 자원: 호스트 서브넷 2개 사용 (선행: 2-2 · VPC 담당이 sa-l2comn-terraform · GKE 자동 계정에 compute.networkUser 부여)
 export SBX_GKE_PROJECT="gcp-prod-dlk-l2comn"
 export REGION="asia-northeast3"
 export VPC_HOST_PROJECT="lguplus-edp-hub-prod-vpchost"
@@ -1522,6 +1542,7 @@ echo "노드 태그 (방화벽 대상): gke-${MAIN_CLUSTER}-$(gcloud container c
 **2. AR 로그인 및 이미지 빌드** · `vm-dev-dlk-bizmodel-1`의 Test04 저장소 루트에서 실행합니다. Docker 가 설치되어 있어야 합니다. edge 저장소 쓰기 권한은 `sa-l2comn-terraform` 에만 있으므로(3-11) 작업자 이 `sa-l2comn-terraform` 를 가장해 로그인합니다. 로그인 토큰은 1시간 유효하므로, 빌드가 길어 업로드가 `unauthorized` 로 실패하면 로그인 블록을 다시 실행합니다.
 
 ```bash
+# ※ 다른 프로젝트 사용 · 작업 그룹이 실행 · 선행: 3-11 (edge 담당이 sa-l2comn-terraform 에 ar-dlk-sbx-images 쓰기 권한 부여). 없으면 권한 오류
 # 실행 위치: vm-dev-dlk-bizmodel-1, Test04 저장소 루트 | 대상: gcp-prod-edp-edge (AR) | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-terraform
 cd ~/GCP_SBX_Test04   # 저장소 루트에서 실행 (상대 경로 사용)
 export AR_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
@@ -1536,6 +1557,7 @@ gcloud auth print-access-token --account="$AR_ACCOUNT" --impersonate-service-acc
 로그인이 성공하면 두 이미지를 빌드합니다.
 
 ```bash
+# ※ 다른 프로젝트 사용 · 작업 그룹이 실행 · 선행: 3-11 (edge 담당이 sa-l2comn-terraform 에 ar-dlk-sbx-images 쓰기 권한 부여). 없으면 권한 오류
 # 실행 위치: vm-dev-dlk-bizmodel-1, Test04 저장소 루트 | 대상: gcp-prod-edp-edge (AR) | 실행 계정: VM 로그인 사용자
 cd ~/GCP_SBX_Test04   # 저장소 루트에서 실행 (상대 경로 사용)
 export AR_REPO="asia-northeast3-docker.pkg.dev/gcp-prod-edp-edge/ar-dlk-sbx-images"
@@ -1551,6 +1573,7 @@ docker build -t "${AR_REPO}/run-sbxtest01-provisioner:bootstrap" \
 VM 에 `gcloud auth configure-docker` 가 설정돼 있으면(`~/.docker/config.json` 의 `credHelpers`) Docker 는 위 `docker login` 대신 **gcloud 의 현재 계정(작업자)** 으로 인증합니다. 그래서 `CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT` 를 붙여 그 경우에도 `sa-l2comn-terraform` 로 올라가게 합니다.
 
 ```bash
+# ※ 다른 프로젝트 사용 · 작업 그룹이 실행 · 선행: 3-11 (edge 담당이 sa-l2comn-terraform 에 ar-dlk-sbx-images 쓰기 권한 부여). 없으면 권한 오류
 # 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-edp-edge (AR) | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-terraform
 export AR_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
 export TF_MANAGER="sa-l2comn-terraform@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
@@ -1568,7 +1591,8 @@ gcloud artifacts docker images list "$AR_REPO" --include-tags \
 `uploadArtifacts denied` 가 나오면 아래 순서로 확인합니다.
 
 ```bash
-# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-edp-edge (조회) | 실행 계정: 해당 담당 관리자의 로그인 계정 (edge 프로젝트 관리자)
+# ※ 다른 프로젝트 작업 · 작업 그룹 실행 불가 → edge 담당에게 요청 (작업 그룹은 gcp-prod-edp-edge 권한 없음)
+# 실행 위치: edge 담당의 터미널 또는 콘솔 | 대상: gcp-prod-edp-edge (조회) | 실행 계정: edge 담당 관리자 계정 (gcp-prod-edp-edge 의 roles/artifactregistry.admin 이상)
 export AR_ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
 # ① 저장소가 있는지 → 경로와 DOCKER 가 나와야 함. NOT_FOUND 면 3-10 의 생성 블록
 gcloud artifacts repositories describe ar-dlk-sbx-images --project=gcp-prod-edp-edge \
@@ -1648,7 +1672,7 @@ flowchart LR
 | `--max-instances=2` | 요청 처리용이라 인스턴스는 적게 |
 
 ```bash
-# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-terraform | 워크로드 실행: sa-l2comn-notebook-node
+# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-terraform | 워크로드 실행: sa-l2comn-notebook-node | 다른 프로젝트 자원: 호스트 커넥터 vpccon-prod-hub-cf-edge-2 · edge 이미지 (선행: 3-12 · edge 담당)
 cd ~/GCP_SBX_Test04   # 저장소 루트에서 실행 (상대 경로 사용)
 export SBX_GKE_PROJECT="gcp-prod-dlk-l2comn"
 export REGION="asia-northeast3"
@@ -1794,6 +1818,7 @@ gcloud storage buckets add-iam-policy-binding "gs://${SBX_GKE_PROJECT}-sbxtest01
   --impersonate-service-account="${TF_MANAGER}"
 
 # ── ALB 사전 확인: sa-l2comn-terraform로 VIP Subnet 조회 ──
+# ※ 다른 프로젝트 조회 · 작업 그룹이 실행 · 필요 권한: sa-l2comn-terraform 의 호스트 조회 권한 (2-2, VPC 담당 부여). 부여 전에는 권한 오류 · 빈 결과가 정상
 # 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: lguplus-edp-hub-prod-vpchost | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-terraform
 gcloud compute networks subnets describe "${ILB_VIP_SUBNET}" --project="${VPC_HOST_PROJECT}" \
   --region="${REGION}" --format=json --account="${ADMIN_ACCOUNT}" \
@@ -1812,7 +1837,7 @@ gcloud compute networks subnets describe "${ILB_VIP_SUBNET}" --project="${VPC_HO
 ```bash
 # 서브넷·프록시 전용 Subnet·방화벽 준비가 완료된 뒤 실행합니다.
 # 기존 Global 외부 ALB를 제자리 변환하지 않습니다. Regional 자원을 별도로 생성합니다.
-# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-terraform
+# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-terraform | 다른 프로젝트 자원: 호스트 서브넷 subnet-prod-hub-int-lake 사용 (선행: 2-2 · VPC 담당이 sa-l2comn-terraform 에 compute.networkUser 부여)
 export SBX_GKE_PROJECT="gcp-prod-dlk-l2comn"
 export REGION="asia-northeast3"
 export VPC_HOST_PROJECT="lguplus-edp-hub-prod-vpchost"
@@ -1823,14 +1848,14 @@ gcloud compute addresses describe ip-alb-sbxtest01-shared --project="${SBX_GKE_P
   --region="${REGION}" --format=json --account="${ADMIN_ACCOUNT}" \
   --impersonate-service-account="${TF_MANAGER}"
 # 명시적 Not Found일 때만 생성합니다.
-# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-terraform | Shared VPC lguplus-edp-hub-prod-vpchost
+# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-terraform | Shared VPC lguplus-edp-hub-prod-vpchost | 다른 프로젝트 자원: 호스트 서브넷 subnet-prod-hub-int-lake 사용 (선행: 2-2 · VPC 담당이 sa-l2comn-terraform 에 compute.networkUser 부여)
 gcloud compute addresses create ip-alb-sbxtest01-shared --project="${SBX_GKE_PROJECT}" \
   --region="${REGION}" \
   --subnet="projects/${VPC_HOST_PROJECT}/regions/${REGION}/subnetworks/${ILB_VIP_SUBNET}" \
   --purpose=SHARED_LOADBALANCER_VIP --account="${ADMIN_ACCOUNT}" \
   --impersonate-service-account="${TF_MANAGER}"
 # 자동 예약된 실제 VIP를 이후 프런트엔드 구성에 사용합니다.
-# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-terraform
+# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-terraform | 다른 프로젝트 자원: 호스트 서브넷 subnet-prod-hub-int-lake 사용 (선행: 2-2 · VPC 담당이 sa-l2comn-terraform 에 compute.networkUser 부여)
 export ILB_VIP_ADDRESS="$(gcloud compute addresses describe ip-alb-sbxtest01-shared --project="${SBX_GKE_PROJECT}" --region="${REGION}" --account="${ADMIN_ACCOUNT}" --impersonate-service-account="${TF_MANAGER}" --format='value(address)')"
 
 ```
@@ -1918,7 +1943,7 @@ gcloud compute target-http-proxies create http-proxy-alb-sbxtest01-shared \
 ### 3-31. 내부 HTTP Forwarding Rule
 
 ```bash
-# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-terraform
+# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-terraform | 다른 프로젝트 자원: 호스트 서브넷 subnet-prod-hub-int-lake 사용 (선행: 2-2 · VPC 담당이 sa-l2comn-terraform 에 compute.networkUser 부여)
 export SBX_GKE_PROJECT="gcp-prod-dlk-l2comn"
 export REGION="asia-northeast3"
 export VPC_HOST_PROJECT="lguplus-edp-hub-prod-vpchost"
@@ -1930,7 +1955,7 @@ gcloud compute forwarding-rules describe fr-alb-sbxtest01-shared-http --project=
   --region="${REGION}" --format=json --account="${ADMIN_ACCOUNT}" \
   --impersonate-service-account="${TF_MANAGER}"
 # 명시적 Not Found일 때만 생성합니다. global-access는 사설 연결의 리전 제한만 해제합니다.
-# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-terraform | Shared VPC lguplus-edp-hub-prod-vpchost
+# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-terraform | Shared VPC lguplus-edp-hub-prod-vpchost | 다른 프로젝트 자원: 호스트 서브넷 subnet-prod-hub-int-lake 사용 (선행: 2-2 · VPC 담당이 sa-l2comn-terraform 에 compute.networkUser 부여)
 gcloud compute forwarding-rules create fr-alb-sbxtest01-shared-http --project="${SBX_GKE_PROJECT}" \
   --region="${REGION}" --load-balancing-scheme=INTERNAL_MANAGED \
   --network="projects/${VPC_HOST_PROJECT}/global/networks/${NETWORK}" \
@@ -2216,7 +2241,7 @@ gcloud compute target-https-proxies update https-proxy-alb-sbxtest01-shared \
 ### 3-34. 내부 HTTPS Forwarding Rule
 
 ```bash
-# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-terraform
+# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-terraform | 다른 프로젝트 자원: 호스트 서브넷 subnet-prod-hub-int-lake 사용 (선행: 2-2 · VPC 담당이 sa-l2comn-terraform 에 compute.networkUser 부여)
 export SBX_GKE_PROJECT="gcp-prod-dlk-l2comn"
 export REGION="asia-northeast3"
 export VPC_HOST_PROJECT="lguplus-edp-hub-prod-vpchost"
@@ -2228,7 +2253,7 @@ gcloud compute forwarding-rules describe fr-alb-sbxtest01-shared-https --project
   --region="${REGION}" --format=json --account="${ADMIN_ACCOUNT}" \
   --impersonate-service-account="${TF_MANAGER}"
 # 명시적 Not Found일 때만 생성합니다.
-# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-terraform | Shared VPC lguplus-edp-hub-prod-vpchost
+# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-terraform | Shared VPC lguplus-edp-hub-prod-vpchost | 다른 프로젝트 자원: 호스트 서브넷 subnet-prod-hub-int-lake 사용 (선행: 2-2 · VPC 담당이 sa-l2comn-terraform 에 compute.networkUser 부여)
 gcloud compute forwarding-rules create fr-alb-sbxtest01-shared-https --project="${SBX_GKE_PROJECT}" \
   --region="${REGION}" --load-balancing-scheme=INTERNAL_MANAGED \
   --network="projects/${VPC_HOST_PROJECT}/global/networks/${NETWORK}" \
@@ -2569,7 +2594,8 @@ gcloud storage buckets add-iam-policy-binding "gs://${SBX_GKE_PROJECT}-sbxtest01
 이미지 저장소가 있는 프로젝트(`gcp-prod-edp-edge`)에 부여합니다. 이 프로젝트의 IAM 을 바꿀 수 있는 계정으로 실행합니다.
 
 ```bash
-# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-edp-edge | 실행 계정: 해당 담당 관리자의 로그인 계정
+# ※ 다른 프로젝트 작업 · 작업 그룹 실행 불가 → edge 담당에게 요청 (작업 그룹은 gcp-prod-edp-edge 권한 없음)
+# 실행 위치: edge 담당의 터미널 또는 콘솔 | 대상: gcp-prod-edp-edge | 실행 계정: edge 담당 관리자 계정 (gcp-prod-edp-edge 의 roles/artifactregistry.admin 이상)
 export AR_PROJECT="gcp-prod-edp-edge"
 export REGION="asia-northeast3"
 export VPC_ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
@@ -2591,7 +2617,8 @@ gcloud artifacts repositories add-iam-policy-binding ar-dlk-sbx-images --project
 | `sa-l2comn-notebook-node@gcp-prod-dlk-l2comn.iam.gserviceaccount.com` (GKE Autopilot 노드) | 그 저장소의 이미지 받기 (Pod 실행) |
 
 ```bash
-# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-edp-edge | 실행 계정: 해당 담당 관리자의 로그인 계정
+# ※ 다른 프로젝트 작업 · 작업 그룹 실행 불가 → edge 담당에게 요청 (작업 그룹은 gcp-prod-edp-edge 권한 없음)
+# 실행 위치: edge 담당의 터미널 또는 콘솔 | 대상: gcp-prod-edp-edge | 실행 계정: edge 담당 관리자 계정 (gcp-prod-edp-edge 의 roles/artifactregistry.admin 이상)
 export AR_PROJECT="gcp-prod-edp-edge"
 export VPC_ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
 export SBX_MANAGER="sa-l2comn-notebook-node@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
@@ -2634,7 +2661,8 @@ gcloud projects add-iam-policy-binding "${SBX_GKE_PROJECT}" --member="serviceAcc
 ```
 
 ```bash
-# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: lguplus-edp-hub-prod-vpchost | 실행 계정: 해당 담당 관리자의 로그인 계정
+# ※ 다른 프로젝트 작업 · 작업 그룹 실행 불가 → VPC 담당에게 요청 (작업 그룹은 lguplus-edp-hub-prod-vpchost 권한 없음)
+# 실행 위치: VPC 담당의 터미널 또는 콘솔 | 대상: lguplus-edp-hub-prod-vpchost | 실행 계정: VPC 담당 관리자 계정 (호스트 프로젝트 compute.networkAdmin 이상)
 export VPC_HOST_PROJECT="lguplus-edp-hub-prod-vpchost"
 export REGION="asia-northeast3"
 export VPC_ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
@@ -2661,7 +2689,8 @@ GKE 의 과제 Pod 는 인터넷(pypi.org)에 나가지 못함. 대신 Google �
 | 설정 | `provisioner-env.yaml` 의 `PIP_REPOSITORY` (이미 들어 있음, 릴리스 게시로 반영) |
 
 ```bash
-# 실행 위치: 해당 담당의 터미널 | 대상: gcp-prod-edp-edge | 실행 계정: 해당 담당 관리자의 로그인 계정
+# ※ 다른 프로젝트 작업 · 작업 그룹 실행 불가 → edge 담당에게 요청 (작업 그룹은 gcp-prod-edp-edge 권한 없음)
+# 실행 위치: edge 담당의 터미널 또는 콘솔 | 대상: gcp-prod-edp-edge | 실행 계정: edge 담당 관리자 계정 (gcp-prod-edp-edge 의 roles/artifactregistry.admin 이상)
 export AR_PROJECT="gcp-prod-edp-edge"
 export REGION="asia-northeast3"
 export VPC_ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
@@ -2679,7 +2708,8 @@ gcloud artifacts repositories add-iam-policy-binding "${PIP_REPO}" --project="${
 확인함.
 
 ```bash
-# 실행 위치: 해당 담당의 터미널 | 대상: gcp-prod-edp-edge (읽기 전용) | 실행 계정: 해당 담당 관리자의 로그인 계정
+# ※ 다른 프로젝트 작업 · 작업 그룹 실행 불가 → edge 담당에게 요청 (작업 그룹은 gcp-prod-edp-edge 권한 없음)
+# 실행 위치: edge 담당의 터미널 또는 콘솔 | 대상: gcp-prod-edp-edge (읽기 전용) | 실행 계정: edge 담당 관리자 계정 (gcp-prod-edp-edge 의 roles/artifactregistry.admin 이상)
 export AR_PROJECT="gcp-prod-edp-edge"
 export REGION="asia-northeast3"
 export VPC_ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
@@ -2774,7 +2804,8 @@ gcloud compute snapshots list --project="${SBX_GKE_PROJECT}" --filter="labels.sa
 최근 10개를 남기는 이유: 예전 릴리스로 만든 요청을 RETRY 하면 그 릴리스의 실행기 이미지를 씀. 정책 파일: `02.infra-setup/policies/ar-dlk-sbx-images-cleanup.json`.
 
 ```bash
-# 실행 위치: vm-dev-dlk-bizmodel-1 · ~/GCP_SBX_Test04 | 대상: gcp-prod-edp-edge · ar-dlk-sbx-images | 실행 계정: 해당 담당 관리자의 로그인 계정
+# ※ 다른 프로젝트 작업 · 작업 그룹 실행 불가 → edge 담당에게 요청 (작업 그룹은 gcp-prod-edp-edge 권한 없음)
+# 실행 위치: edge 담당의 터미널 또는 콘솔 | 대상: gcp-prod-edp-edge · ar-dlk-sbx-images | 실행 계정: edge 담당 관리자 계정 (gcp-prod-edp-edge 의 roles/artifactregistry.admin 이상)
 cd ~/GCP_SBX_Test04
 export AR_PROJECT="gcp-prod-edp-edge"
 export AR_LOCATION="asia-northeast3"
