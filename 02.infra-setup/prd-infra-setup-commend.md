@@ -37,7 +37,7 @@
 | 절 | 변경 |
 |---|---|
 | 0-0 | 작업 그룹 역할 부여 → 확인만 (그룹이 이미 역할을 가짐) |
-| 1-1 · 1-2 | API · 서비스 에이전트가 이미 있음. 확인만 |
+| 1-1 · 1-2 | API · 서비스 에이전트가 이미 있음. 확인만 (켜는 명령 없음, `cloudbilling` 은 꺼진 채로 둠) |
 | 1-3 | 계정 2개 생성 (`sa-l2comn-terraform`, `sa-l2comn-notebook-node`) |
 | 1-11 | 프로젝트 기본 계정 대신 `sa-l2comn-notebook-node` 에 노드 권한 |
 | 1-4-2 · 1-9 · 1-12 · 1-13 | Workspace 그룹 관리자 · 결제 · 프로젝트 생성 권한을 받지 않고 기존 포탈의 위임(DWD) 을 같이 씀 |
@@ -252,9 +252,9 @@ export SBX_GKE_PROJECT_NUMBER="625002041939"   # gcp-prod-dlk-l2comn 프로젝�
 
 <a name="1-필요한-api-활성화--cicd--shared-vpc-host--gke-프로젝트"></a>
 
-### 1-1. 필요한 API 활성화 — CI/CD · Shared VPC Host · GKE 프로젝트
+### 1-1. 필요한 API — 확인만 (운영에서는 켜지 않음)
 
-두 활성화 명령의 대상은 플랫폼 프로젝트 `gcp-prod-dlk-l2comn`입니다. 도식의 짧은 이름은 명령에 나오는 `*.googleapis.com` 서비스 ID의 앞부분입니다.
+플랫폼 프로젝트 `gcp-prod-dlk-l2comn` 에서 Sandbox 가 쓰는 API 를 확인함. 운영 프로젝트라 **켜는 명령은 실행하지 않음.** 꺼진 API 가 있으면 Sandbox 에 필요한지 판단한 뒤 L2 담당과 협의해서 켬. Shared VPC 호스트 프로젝트는 VPC 담당 관리라 이 절의 대상이 아님.
 
 ```mermaid
 flowchart TD
@@ -263,31 +263,37 @@ flowchart TD
     P --> B["네트워크·GKE"]
     P --> C["빌드·자동 배포"]
     P --> D["저장·비밀·로그"]
-    P --> E["조직·결제·그룹"]
+    P --> E["조직·그룹"]
     A --> A1["serviceusage · iam · iamcredentials"]
     B --> B1["servicenetworking · compute · container"]
     C --> C1["cloudbuild · config · run"]
     D --> D1["artifactregistry · storage · secretmanager · logging"]
-    E --> E1["cloudresourcemanager · orgpolicy · cloudbilling · cloudidentity"]
+    E --> E1["cloudresourcemanager · orgpolicy · cloudidentity"]
 ```
 
-`config`는 Infrastructure Manager에 사용합니다. 과제의 모든 Terraform 단계(05 · 10 · 30 · 40 · 50)가 Infrastructure Manager 배포로 실행되고 State 도 그 배포 안에 있습니다. Shared VPC 호스트의 네트워크·DNS 준비는 [2절](#2-shared-vpc와-네트워크)에서 진행합니다. `certificatemanager.googleapis.com`은 [3-32절 인증서 준비](#3-32-regional-ssl-인증서-확인-및-등록)에서 별도로 활성화합니다.
+`config` 는 Infrastructure Manager 에 사용함. `certificatemanager.googleapis.com` 은 [3-32절](#3-32-regional-ssl-인증서-확인-및-등록)에서 확인함.
+
+**확인 결과 (2026-12-10)** · 켜진 API 92개. 아래 목록 중 `cloudbilling.googleapis.com` 만 꺼져 있음.
+
+| API | 상태 | 판단 |
+|---|---|---|
+| `cloudbilling.googleapis.com` | 꺼짐 | **켜지 않음.** 운영에서 결제 연결은 위임(DWD) 으로 관리자 사용자가 하며([1-13](#1-13-위임dwd-사용-권한)), 그 호출은 위임 계정의 프로젝트(`gcp-prod-edp-portal`) 기준으로 처리됨. 위임 구현 후 `Cloud Billing API has not been used in project 625002041939` 오류가 나면 그때 L2 담당과 협의해서 켬 |
+| 나머지 16개 | 켜짐 | 조치 없음 |
 
 ```bash
-# [vm-dev-dlk-bizmodel-1] 플랫폼 운영자 · 대상 ${SBX_GKE_PROJECT}
-# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원)
+# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn 의 API 사용 상태 (조회만) | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원)
 export SBX_GKE_PROJECT="gcp-prod-dlk-l2comn"
 export ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
-gcloud services enable servicenetworking.googleapis.com serviceusage.googleapis.com iam.googleapis.com \
-  iamcredentials.googleapis.com compute.googleapis.com container.googleapis.com \
-  cloudbuild.googleapis.com config.googleapis.com run.googleapis.com \
-  artifactregistry.googleapis.com secretmanager.googleapis.com storage.googleapis.com \
-  logging.googleapis.com cloudresourcemanager.googleapis.com cloudbilling.googleapis.com \
-  cloudidentity.googleapis.com --project="${SBX_GKE_PROJECT}" --account="${ADMIN_ACCOUNT}"
-gcloud services enable container.googleapis.com compute.googleapis.com iam.googleapis.com \
-  iamcredentials.googleapis.com cloudresourcemanager.googleapis.com orgpolicy.googleapis.com \
-  --project="${SBX_GKE_PROJECT}" --account="${ADMIN_ACCOUNT}"
-
+export ENABLED_API_FILE="$(mktemp)"
+gcloud services list --enabled --project="${SBX_GKE_PROJECT}" --account="${ADMIN_ACCOUNT}" \
+  --format="value(config.name)" | sort > "${ENABLED_API_FILE}"
+echo "켜진 API 수: $(wc -l < "${ENABLED_API_FILE}")"
+echo "== 꺼져 있는 API (아래가 비어 있으면 모두 켜짐)"
+for API_NAME in servicenetworking serviceusage iam iamcredentials compute container cloudbuild config run \
+  artifactregistry secretmanager storage logging cloudresourcemanager cloudbilling cloudidentity orgpolicy; do
+  grep -qx "${API_NAME}.googleapis.com" "${ENABLED_API_FILE}" || echo "  꺼짐: ${API_NAME}.googleapis.com"
+done
+rm -f "${ENABLED_API_FILE}"
 ```
 
 ### 1-2. Google 서비스 에이전트 — 확인만
@@ -1928,8 +1934,10 @@ export DOMAIN="sbx.dlk.lguplus.co.kr"
 export DNS_AUTH="dns-auth-sbx"
 export MANAGED_CERT="cert-sbx-managed"
 
-gcloud services enable certificatemanager.googleapis.com \
-  --project="${SBX_GKE_PROJECT}" --account="${ADMIN_ACCOUNT}"
+# 운영에서는 켜지 않고 확인만 함. 기존 인증서 cert-prod-l2comn-01 이 이 API 를 쓰고 있어 켜져 있어야 정상
+gcloud services list --enabled --project="${SBX_GKE_PROJECT}" --account="${ADMIN_ACCOUNT}" \
+  --filter="config.name=certificatemanager.googleapis.com" --format="value(config.name)" \
+  | grep -q . && echo "[OK] certificatemanager 켜짐" || echo "[확인 필요] certificatemanager 꺼짐 — 켜지 말고 L2 담당과 협의"
 ```
 
 #### 3-32-2. DNS 승인과 레코드 등록
