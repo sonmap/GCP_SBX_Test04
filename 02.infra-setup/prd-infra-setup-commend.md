@@ -71,6 +71,40 @@
 | 환경 이름 | `sbxtest01` (버킷 · Cloud Run · ALB 자원 이름에 들어감) | 운영 이름을 정하면 문서와 `provisioner-env.yaml` 을 함께 바꿈 |
 | Okta 주소 · 클라이언트 | 미정 | Okta 담당 |
 
+## 진행 현황
+
+운영 환경에서 실제로 실행 · 확인한 결과임. 다음 작업은 "남은 일" 에서 고름.
+
+| 절 | 상태 | 확인일 | 결과 |
+|---|---|---|---|
+| 1-1 | 확인 끝 | 2026-12-10 | 켜진 API 92개. 필요한 API 중 `cloudbilling` 만 꺼짐 (위임 방식이라 켜지 않음) |
+| 1-2 | 확인 끝 | 2026-12-10 | Google 자동 계정 8개 모두 있음 |
+| 1-3 | **완료** | 2026-12-10 | `sa-l2comn-terraform` (표시 이름 `L2 Sandbox notebook Terraform`), `sa-l2comn-notebook-node` (`L2 Sandbox notebook node`) 생성됨 |
+| 1-4 · 1-7 · 5-11 | **완료** | 2026-12-10 | `sa-l2comn-terraform` 프로젝트 역할 18개 |
+| 1-5 · 1-11 · 5-1 · 5-8 | **완료** | 2026-12-10 | `sa-l2comn-notebook-node` 프로젝트 역할 8개 |
+| 1-8 | **완료 (1줄 남음)** | 2026-12-10 | 계정 단위 권한 9줄 중 8줄. ② 작업 그룹 → `sa-l2comn-notebook-node` Token Creator 는 3-22 확인 전에 넣음 (운영 동작에는 불필요) |
+| 1-4-2 · 1-6 · 1-12 | 운영 해당 없음 | — | — |
+| 1-9 | 요청 전 | — | 폴더 관리자: `roles/resourcemanager.projectIamAdmin` |
+| 1-10 · 2장 | 요청 중 | — | 노드 · 컨트롤 플레인 서브넷 확정. Pod 보조 대역 회신 대기, 컨트롤 플레인 대역 겹침 재확인, 서브넷 사용 권한 · 방화벽 요청 전 |
+| 1-13 | 요청 전 | — | 보안 승인 → portal 담당 (서명 권한) · Workspace 관리자 (위임 범위) |
+| 3-1 ~ 3-9 | 대기 | — | 환경 이름(현재 `sbxtest01`) 확정 후 버킷 생성 |
+| 3-10 ~ 3-12 | 요청 전 | — | edge 담당: `ar-dlk-sbx-images` 생성과 권한 |
+| 3-13 이후 | 대기 | — | 위 항목 완료 후 |
+
+두 계정의 권한 상태는 아래 조회로 다시 확인할 수 있음 (운영 변경 없음).
+
+```bash
+# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: 두 계정의 프로젝트 역할 수 · 계정 단위 권한 (조회만) | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원)
+export SBX_GKE_PROJECT="gcp-prod-dlk-l2comn"
+export ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
+for SA_EMAIL in sa-l2comn-terraform@gcp-prod-dlk-l2comn.iam.gserviceaccount.com sa-l2comn-notebook-node@gcp-prod-dlk-l2comn.iam.gserviceaccount.com; do
+  echo "== ${SA_EMAIL%%@*}: 프로젝트 역할 $(gcloud projects get-iam-policy "${SBX_GKE_PROJECT}" --account="${ADMIN_ACCOUNT}" \
+    --flatten='bindings[].members' --filter="bindings.members:serviceAccount:${SA_EMAIL}" --format='value(bindings.role)' | wc -l)개 (기대: terraform 18, notebook-node 8)"
+  gcloud iam service-accounts get-iam-policy "${SA_EMAIL}" --project="${SBX_GKE_PROJECT}" --account="${ADMIN_ACCOUNT}" \
+    --flatten="bindings[].members" --format="value(bindings.role,bindings.members)" | sed 's/^/  /'
+done
+```
+
 ## 실행 순서
 
 | 순서 | 절 | 내용 | 실행 | 비고 |
@@ -328,6 +362,8 @@ gcloud projects get-iam-policy "${SBX_GKE_PROJECT}" --account="${ADMIN_ACCOUNT}"
 
 ### 1-3. 사용자 관리 서비스 계정 — sa-l2comn-notebook-node · sa-l2comn-terraform
 
+**운영에서는 2026-12-10 완료됨 (문서 앞 "진행 현황").** 다시 실행해도 `exists` 만 나옴.
+
 자동화가 쓰는 계정 두 개를 만듭니다. 권한은 1-4 절부터 줍니다. 운영에서는 Provisioner 실행 계정과 클러스터 노드 계정을 `sa-l2comn-notebook-node` 하나로 합쳤습니다 (문서 앞의 "서비스 계정 구성" 참고).
 
 | 계정 | 쓰는 곳 | 하는 일 |
@@ -350,7 +386,7 @@ for sa in sa-l2comn-notebook-node sa-l2comn-terraform; do
     echo "exists: $email"
   else
     gcloud iam service-accounts create "$sa" --project="${SBX_GKE_PROJECT}" \
-      --display-name="${sa//-/_}" --account="${ADMIN_ACCOUNT}"
+      --display-name="L2 Sandbox notebook ${sa##*-}" --account="${ADMIN_ACCOUNT}"
   fi
 done
 
