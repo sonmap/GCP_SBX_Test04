@@ -40,7 +40,8 @@
 | 1-1 · 1-2 | API · 서비스 에이전트가 이미 있음. 확인만 (켜는 명령 없음, `cloudbilling` 은 꺼진 채로 둠) |
 | 1-3 | 계정 2개 생성 (`sa-l2comn-terraform`, `sa-l2comn-notebook-node`) |
 | 1-11 | 프로젝트 기본 계정 대신 `sa-l2comn-notebook-node` 에 노드 권한 |
-| 1-4-2 · 1-9 · 1-12 · 1-13 | Workspace 그룹 관리자 · 결제 · 프로젝트 생성 권한을 받지 않고 기존 포탈의 위임(DWD) 을 같이 씀 |
+| 1-4-2 · 1-9 · 1-12 | **(삭제)** Workspace 그룹 관리자 · 폴더 · 결제 권한을 받지 않음. 위임으로 대체 |
+| 1-13 | 기존 포탈의 위임(DWD) 을 같이 씀 (신규) |
 | 2장 | 서브넷 · 방화벽 · IAM 은 VPC 담당 요청. 프록시 · VIP 서브넷 · Pool 대역은 재사용. 나가는 방화벽 규칙 추가 |
 | 3-10 ~ 3-12 | `ar-dlk-sbx-images` 신규. edge 담당이 실행 |
 | 3-13 ~ 3-16 | Okta Secret 을 실행함 (운영은 Okta 로그인) |
@@ -83,9 +84,9 @@
 | 1-4 · 1-7 · 5-11 | **완료** | 2026-12-10 | `sa-l2comn-terraform` 프로젝트 역할 18개 |
 | 1-5 · 1-11 · 5-1 · 5-8 | **완료** | 2026-12-10 | `sa-l2comn-notebook-node` 프로젝트 역할 8개 |
 | 1-8 | **완료 (1줄 남음)** | 2026-12-10 | 계정 단위 권한 9줄 중 8줄. ② 작업 그룹 → `sa-l2comn-notebook-node` Token Creator 는 3-22 확인 전에 넣음 (운영 동작에는 불필요) |
-| 1-4-2 · 1-6 · 1-12 | 운영 해당 없음 | — | — |
+| 1-4-2 · 1-9 · 1-12 | **(삭제)** | 2026-12-10 | 위임으로 대체 (1-13) |
+| 1-6 | 운영 해당 없음 | — | 기존 Pool 재사용 |
 | 1-5 · 1-7 · 1-8 | 건너뜀 | 2026-12-10 | 1-4 행 확인으로 완료 판정 |
-| 1-9 | **요청 중** | 2026-12-10 | 작업 그룹은 폴더 89012917025 조회 권한도 없음 → 폴더 관리자에게 `roles/resourcemanager.projectIamAdmin` (→ `sa-l2comn-terraform`) 요청. 다른 Sandbox 폴더 과제도 이관하면 같은 권한 함께 요청 |
 | 1-10 · 2장 | 요청 중 | — | 노드 · 컨트롤 플레인 서브넷 확정. Pod 보조 대역 회신 대기, 컨트롤 플레인 대역 겹침 재확인, 서브넷 사용 권한 · 방화벽 요청 전 |
 | 1-13 | 요청 전 | — | 보안 승인 → portal 담당 (서명 권한) · Workspace 관리자 (위임 범위) |
 | 3-1 ~ 3-9 | 대기 | — | 환경 이름(현재 `sbxtest01`) 확정 후 버킷 생성 |
@@ -113,8 +114,8 @@ done
 | 1 | 0-0 ~ 0-2 | 작업 그룹 권한 확인, 변수 | 작업자 | |
 | 2 | 1-1 · 1-2 | API · 서비스 에이전트 확인 | 작업자 | 생성 없음 |
 | 3 | 1-3 | 서비스 계정 2개 생성 | 작업자 | 이후 VPC · edge 요청에 계정 주소 사용 |
-| 4 | 1-4 ~ 1-8 · 1-11 | 서비스 계정 권한, 가장 권한 | 작업자 | 1-4-2 는 운영 해당 없음 (1-13) |
-| 5 | 1-9 · 1-13 | 폴더 IAM 권한, 위임(DWD) 사용 승인 | 폴더 관리자 · 보안 · portal 담당 · Workspace 관리자 | 요청 |
+| 4 | 1-4 ~ 1-8 · 1-11 | 서비스 계정 권한, 가장 권한 | 작업자 | 1-4-2 (삭제) |
+| 5 | 1-13 | 위임(DWD) 사용 승인 (1-9 · 1-12 삭제) | 보안 · portal 담당 · Workspace 관리자 | 요청 |
 | 6 | 2장 | 서브넷 · 서브넷 IAM | VPC 담당 | 요청. 방화벽은 9번 뒤 |
 | 7 | 3-1 ~ 3-9 | 버킷 3개 | 작업자 → `sa-l2comn-terraform` 가장 | |
 | 8 | 3-10 ~ 3-16 | 저장소 · Okta Secret | edge 담당 · 작업자 · Okta 담당 | |
@@ -165,7 +166,7 @@ gcloud projects get-iam-policy "${SBX_GKE_PROJECT}" --account="${ADMIN_ACCOUNT}"
 |---|---|---|
 | 호스트 `lguplus-edp-hub-prod-vpchost` | 없음 | VPC 담당 요청 (2장) |
 | `gcp-prod-edp-edge` | 없음 | edge 담당 요청 (3-10 ~ 3-12) |
-| 폴더 89012917025 | 없음 | 폴더 관리자 요청 (1-9, IAM 권한만) |
+| 폴더 89012917025 | 없음 | **(삭제)** 요청하지 않음. 위임으로 대체 (1-9) |
 | 결제 계정 · Workspace 그룹 | 없음 | 부여 불가 회신 (2026-12-10). 기존 포탈의 위임(DWD) 을 같이 씀 (1-13) |
 | `sa-prod-portal-user` 서명 권한 | 없음 | portal 담당 요청 (1-13) |
 
@@ -448,7 +449,7 @@ gcloud projects add-iam-policy-binding "${SBX_GKE_PROJECT}" --member="serviceAcc
 
 <a name="5-1-tf-manager에-그룹스-관리자-역할-부여"></a>
 
-#### 1-4-2. Google Workspace 그룹스 관리자 역할 부여 (운영 해당 없음)
+#### 1-4-2. Google Workspace 그룹스 관리자 역할 부여 (삭제 — 위임으로 대체)
 
 운영에서는 `sa-l2comn-terraform` 에 Workspace 관리자 역할을 주지 않음 (부여 불가 회신, 2026-12-10). 과제 그룹은 기존 포탈의 위임(DWD) 으로 관리자 사용자 `gcpdlk@lguplus.co.kr` 가 만듦. [1-13](#1-13-위임dwd-사용-권한) 참고.
 
@@ -585,20 +586,17 @@ gcloud auth print-access-token --impersonate-service-account="${TF_MANAGER}" \
 
 <a name="9-tf-manager-권한--지정-folder의-프로젝트-생성--iam"></a>
 
-### 1-9. sa-l2comn-terraform 권한 — 지정 Folder의 과제 프로젝트 IAM
+### 1-9. sa-l2comn-terraform 권한 — 지정 Folder의 과제 프로젝트 IAM (삭제 — 위임으로 대체)
 
-과제 프로젝트 생성은 위임(DWD) 으로 관리자 사용자가 하므로 `roles/resourcemanager.projectCreator` 는 주지 않음 (1-13). `30-project-iam` 단계가 과제 프로젝트에 권한을 주므로 `roles/resourcemanager.projectIamAdmin` 만 요청함. 폴더 관리자가 실행.
+운영에서는 폴더 `89012917025` 권한을 `sa-l2comn-terraform` 에 요청하지 않음. 과제 프로젝트(`gcp-sbx-edp-XXXX`)에서 하는 일은 모두 위임(DWD) 으로 관리자 사용자 `gcpdlk@lguplus.co.kr` 가 함 ([1-13](#1-13-위임dwd-사용-권한)).
 
-```bash
-# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: 폴더 89012917025 | 실행 계정: 해당 담당 관리자의 로그인 계정
-export VPC_ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
-export TF_MANAGER="sa-l2comn-terraform@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
-export FOLDER_ID="89012917025"
-gcloud resource-manager folders add-iam-policy-binding "${FOLDER_ID}" \
-  --member="serviceAccount:${TF_MANAGER}" --role=roles/resourcemanager.projectIamAdmin \
-  --condition=None --account="${VPC_ADMIN_ACCOUNT}"
+| 과제 프로젝트에서 하는 일 | 원래 필요했던 폴더 권한 | 운영 |
+|---|---|---|
+| 신규 과제 프로젝트 생성 | `roles/resourcemanager.projectCreator` | (삭제) 위임으로 생성 |
+| 과제 그룹에 `roles/bigquery.jobUser` · `roles/browser` 부여 (`30-project-iam`) | `roles/resourcemanager.projectIamAdmin` | (삭제) 위임으로 부여 |
+| 과제 Jupyter 서비스 계정에 Pod 연결 `roles/iam.workloadIdentityUser` 추가 (`50-workload`, 이관 과제 포함 모든 과제) | `roles/iam.serviceAccountAdmin` | (삭제) 위임으로 추가 |
 
-```
+위임 구현(1-13-4) 전에 과제를 배포해야 하면, 그때만 임시로 폴더 관리자에게 `roles/iam.serviceAccountAdmin` 을 요청함.
 
 <a name="-10-gke-서비스-에이전트의-shared-vpc-사용-권한"></a>
 
@@ -630,7 +628,7 @@ gcloud iam service-accounts add-iam-policy-binding \
 
 ```
 
-### 1-12. 신규 과제 프로젝트의 Billing 연결 권한 (운영 해당 없음)
+### 1-12. 신규 과제 프로젝트의 Billing 연결 권한 (삭제 — 위임으로 대체)
 
 운영에서는 `sa-l2comn-terraform` 에 `roles/billing.user` 를 주지 않음 (부여 불가 회신, 2026-12-10). 결제 연결은 위임(DWD) 으로 관리자 사용자 `gcpdlk@lguplus.co.kr` 가 함. [1-13](#1-13-위임dwd-사용-권한) 참고.
 
@@ -653,7 +651,7 @@ gcloud iam service-accounts add-iam-policy-binding \
 
 | 순서 | 내용 | 승인 · 실행 주체 |
 |---|---|---|
-| 1 | 위임 사용 승인: 열쇠를 쓰는 계정이 1개 → 2개로 늘어남 | 보안 담당 · `gcpdlk@lguplus.co.kr` 관리 책임자 |
+| 1 | 위임 사용 승인: 열쇠를 쓰는 계정이 1개 → 2개로 늘어남. 위임으로 하는 일: 과제 그룹 생성 · 구성원 관리, 과제 프로젝트 생성 · 결제 연결, 과제 그룹 프로젝트 권한 2개, 과제 Jupyter 서비스 계정에 Pod 연결 | 보안 담당 · `gcpdlk@lguplus.co.kr` 관리 책임자 |
 | 2 | `sa-l2comn-terraform` 에 `sa-prod-portal-user` 의 `roles/iam.serviceAccountTokenCreator` 부여 | `gcp-prod-edp-portal` 프로젝트에서 서비스 계정 IAM 을 바꿀 수 있는 사람 (Owner · `roles/iam.serviceAccountAdmin` · `roles/resourcemanager.projectIamAdmin` 보유자) |
 | 3 | `sa-prod-portal-user` 의 위임 범위(scope) 확인 · 필요 시 추가: 그룹 관리, `cloud-platform` | `lguplus.co.kr` Workspace 최고 관리자 (admin.google.com → 보안 → API 제어 → 도메인 전체 위임) |
 
@@ -729,7 +727,9 @@ rm -rf "${DWD_WORK_DIR}"
 | 항목 | 상태 |
 |---|---|
 | 위임 토큰으로 과제 그룹 · 과제 프로젝트 · 결제 처리 | 미구현 (가능). 배포 빌드에서 `05-group` · `10-project` 대신 위임 토큰을 쓰는 단계를 추가해야 함 |
-| 구현 전 운영 방법 | 이관 과제는 기존 프로젝트 · 그룹을 쓰므로 요청 JSON 에 `project.create_project: false`, `identity.manage_group: false` 로 처리 (위임 불필요) |
+| 위임 토큰으로 과제 그룹 프로젝트 권한 2개 (`30-project-iam` 대체) | 미구현 (가능) |
+| 위임 토큰으로 Pod → 과제 Jupyter 서비스 계정 연결 (`50-workload` 의 `workloadIdentityUser`) | 미구현 (가능). **이관 과제도 필요.** Terraform 은 위임 토큰을 쓸 수 없어 배포 전 단계로 옮김 |
+| 구현 전 운영 방법 | 이관 과제는 기존 프로젝트 · 그룹을 쓰므로 `project.create_project: false`, `identity.manage_group: false` 로 처리. 단 Pod 연결에는 권한이 필요하므로 구현 전에 배포하려면 폴더 `roles/iam.serviceAccountAdmin` 을 임시 요청 |
 
 
 </details>
@@ -859,7 +859,7 @@ Pod 보조 대역은 노드 서브넷의 권한을 따름. 프록시 전용 서�
 | 보안 (사내 방화벽) | 사용자 대역 → Sandbox VIP, tcp:443 | VIP 예약(3-27) 후. 서브넷 단위로 이미 열려 있으면 생략 |
 | DNS | 접속 이름 → VIP (A 레코드), 인증서 확인용 CNAME | 3-32 |
 | edge | 저장소 `ar-dlk-sbx-images` 생성과 권한 | 3-10 ~ 3-12 |
-| 폴더 관리자 | 폴더 89012917025 의 `roles/resourcemanager.projectIamAdmin` (프로젝트 생성 권한은 요청하지 않음) | 1-9 |
+| 폴더 관리자 | **(삭제)** 위임으로 대체 | 1-9 |
 | portal 담당 | `sa-l2comn-terraform` 에 `sa-prod-portal-user` 의 `roles/iam.serviceAccountTokenCreator` | 1-13 |
 | Workspace 관리자 | `sa-prod-portal-user` 위임 범위 확인 (그룹 관리 · cloud-platform) | 1-13 |
 | 보안 | 위임(DWD) 사용 계정 추가 승인 | 1-13 |
