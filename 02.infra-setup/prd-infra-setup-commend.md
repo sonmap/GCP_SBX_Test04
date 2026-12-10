@@ -109,7 +109,7 @@
 | 3-27 | **완료** | 2026-12-10 | `ip-alb-sbxtest01-shared` 예약 (`subnet-prod-hub-int-lake`, 자동 할당). 같은 서브넷 기존 l2comn 전달 규칙: 172.31.94.144:443 · 172.31.94.151:22 |
 | 3-32-2 | **DNS 승인 생성 · CNAME 등록 요청 전** | 2026-12-10 | `dns-auth-sbx` (`sbx.dlk.lguplus.co.kr`, PER_PROJECT_RECORD). 공개 DNS CNAME `_acme-challenge_5pmnubpt2yfuzslr.sbx.dlk.lguplus.co.kr.` → `bcfc566a-1d32-420e-8a8e-dab70de96fb6.4.asia-northeast3.authorize.certificatemanager.goog.` 기존 `gitssm.dlk.lguplus.co.kr` 인증서(`cert-prod-l2comn-01`)와 같은 방식 |
 | 3-32-3 | **인증서 생성 · 발급 대기** | 2026-12-10 | `cert-sbx-managed` (`sbx.dlk.lguplus.co.kr`) `PROVISIONING` · `AUTHORIZING`. 외부 DNS CNAME 등록 후 자동 `ACTIVE` |
-| 3-18 이후 | 대기 | — | 2장 VPC 회신 후 |
+| 3-18 | 준비 끝 | 2026-12-10 | Pod 보조 대역 `subnet-prod-l2comn-notebook-pod-1` 100.64.160.0/19 UNUSED. 기존 `gkea-prod-l2comn-batch` 1.36.4 · REGULAR · 사설 엔드포인트와 같은 기준 |
 
 두 계정의 권한 상태는 아래 조회로 다시 확인할 수 있음 (운영 변경 없음).
 
@@ -890,7 +890,7 @@ Pod 보조 대역은 노드 서브넷의 권한을 따름. 프록시 전용 서�
 | 번호 | 용도 | 이름 (제안) | 대역 | 구분 | 상태 |
 |---|---|---|---|---|---|
 | 1 | GKE 노드 | `subnet-prod-l2comn-int-sbx-gke-1` | 10.133.119.0/24 | 신규 | 확정 |
-| 2 | GKE Pod (1번의 보조 대역) | `subnet-prod-l2comn-notebook-pod-1` | 100.64.160.0/19 (실제 값은 2-4 조회로 확인) | 신규 | 추가 완료 (2026-12-10) |
+| 2 | GKE Pod (1번의 보조 대역) | `subnet-prod-l2comn-notebook-pod-1` | 100.64.160.0/19 | 신규 | 추가 완료 · UNUSED 확인 (2026-12-10) |
 | 3 | 컨트롤 플레인 엔드포인트 | `subnet-prod-l2comn-int-sbx-gke-controlplane-1` | 10.133.141.0/28 | 신규 | 생성 완료 (2026-12-10) |
 | 4 | GKE 서비스 대역 | Google 관리 대역 | 34.118.224.0/20 | 자동 | 요청 불필요 |
 | 5 | ALB 프록시 전용 | `subnet-prod-hub-int-http-proxy` | 10.131.9.0/24 | 재사용 | 확정 |
