@@ -14,6 +14,7 @@
 | Shared VPC 호스트 | `VPC_HOST_PROJECT=lguplus-edp-hub-prod-vpchost` · VPC `edp-hub-shared-prod-01` (VPC 담당 관리) |
 | 클러스터 | `gkea-prod-l2comn-notebook-1` (Autopilot, 신규) |
 | 과제 프로젝트 폴더 | `FOLDER_ID=89012917025` (Sandbox/Lake-Prod) |
+| 위임(DWD) | 위임 계정 `sa-prod-portal-user@gcp-prod-edp-portal.iam.gserviceaccount.com` · 관리자 사용자 `gcpdlk@lguplus.co.kr` (기존 포탈과 같이 씀, 1-13) |
 | 작업 그룹 | `OPERATOR_MEMBER=group:pgrp-gcp-prod-l2comn-manager@lgupluspartners.co.kr` |
 | 실행 계정 | `ADMIN_ACCOUNT` = 작업 그룹에 속한 작업자의 현재 로그인 계정 (블록마다 자동으로 읽음) |
 | 서비스 계정 | `TF_MANAGER=sa-l2comn-terraform@gcp-prod-dlk-l2comn.iam.gserviceaccount.com`, `SBX_MANAGER=sa-l2comn-notebook-node@gcp-prod-dlk-l2comn.iam.gserviceaccount.com` |
@@ -39,7 +40,7 @@
 | 1-1 · 1-2 | API · 서비스 에이전트가 이미 있음. 확인만 |
 | 1-3 | 계정 2개 생성 (`sa-l2comn-terraform`, `sa-l2comn-notebook-node`) |
 | 1-11 | 프로젝트 기본 계정 대신 `sa-l2comn-notebook-node` 에 노드 권한 |
-| 1-12 | 결제 담당 요청으로 대체 |
+| 1-4-2 · 1-9 · 1-12 · 1-13 | Workspace 그룹 관리자 · 결제 · 프로젝트 생성 권한을 받지 않고 기존 포탈의 위임(DWD) 을 같이 씀 |
 | 2장 | 서브넷 · 방화벽 · IAM 은 VPC 담당 요청. 프록시 · VIP 서브넷 · Pool 대역은 재사용. 나가는 방화벽 규칙 추가 |
 | 3-10 ~ 3-12 | `ar-dlk-sbx-images` 신규. edge 담당이 실행 |
 | 3-13 ~ 3-16 | Okta Secret 을 실행함 (운영은 Okta 로그인) |
@@ -51,6 +52,7 @@
 | 4-2-0 | kubectl 은 QueryPie |
 | 5-10 | Pool 을 다시 만들지 않음 (L2 공용) |
 | 5-14 | GitHub → Secure Source Manager. 플랫폼 연동은 미구현 (가능) |
+| 5-15 | 위임 동작 첫 확인 (신규) |
 
 ## 아직 정해지지 않은 값
 
@@ -58,13 +60,14 @@
 
 | 항목 | 문서에 적은 값 | 확정 주체 |
 |---|---|---|
-| 노드 서브넷 · 대역 | `subnet-prod-l2comn-notebook` · /25 | VPC 담당 회신 |
-| Pod 보조 대역 | `subnet-prod-l2comn-notebook-pod-1` · 100.64.160.0/19 | VPC 담당 회신 |
-| 엔드포인트 서브넷 | `subnet-prod-l2comn-notebook-svc-1` · /28 | VPC 담당 회신 |
+| 노드 서브넷 · 대역 | `subnet-prod-l2comn-int-sbx-gke-1` · 10.133.119.0/24 | **확정** (2026-12-10) |
+| Pod 보조 대역 | `subnet-prod-l2comn-notebook-pod-1` · 100.64.160.0/19 (제안) | VPC 담당 회신 대기. 노드 서브넷에 붙는 이름 · 대역을 받아야 3-18 실행 가능 |
+| 엔드포인트 서브넷 | `subnet-prod-l2comn-int-sbx-controlplane-1` · 10.133.140.192/28 | **확정** (2026-12-10). 기존 `subnet-prod-l2comn-gke` 10.133.140.128/25 와 겹치는지 VPC 담당 재확인 |
 | VIP 주소 | `subnet-prod-hub-int-lake` 에서 1개 | VPC 담당 지정 |
 | 접속 이름 | `sbx.dlk.lguplus.co.kr` | 도메인 결정 (`lguplus.co.kr` 아래 전체 이름) |
 | 컨트롤 플레인 접속 | DNS 엔드포인트 꺼짐으로 생성 | 보안 승인. 미승인 시 Provisioner 코드 수정 필요 |
-| 과제 그룹 도메인 | 미정 (`lguplus.co.kr` · `lgupluspartners.co.kr`) | Workspace 결정 |
+| 과제 그룹 도메인 | `lguplus.co.kr` (위임 관리자 사용자 소속) | 1-13 위임 승인 후 확정 |
+| 위임(DWD) 사용 | `sa-l2comn-terraform` → `sa-prod-portal-user` → `gcpdlk@lguplus.co.kr` | 보안 담당 · portal 담당 · Workspace 관리자 (1-13) |
 | 환경 이름 | `sbxtest01` (버킷 · Cloud Run · ALB 자원 이름에 들어감) | 운영 이름을 정하면 문서와 `provisioner-env.yaml` 을 함께 바꿈 |
 | Okta 주소 · 클라이언트 | 미정 | Okta 담당 |
 
@@ -75,8 +78,8 @@
 | 1 | 0-0 ~ 0-2 | 작업 그룹 권한 확인, 변수 | 작업자 | |
 | 2 | 1-1 · 1-2 | API · 서비스 에이전트 확인 | 작업자 | 생성 없음 |
 | 3 | 1-3 | 서비스 계정 2개 생성 | 작업자 | 이후 VPC · edge 요청에 계정 주소 사용 |
-| 4 | 1-4 ~ 1-8 · 1-11 | 서비스 계정 권한, 가장 권한 | 작업자 | 1-4-2 는 Workspace 관리자 |
-| 5 | 1-9 · 1-12 | 폴더 권한, 결제 | 폴더 관리자 · 결제 담당 | 요청 |
+| 4 | 1-4 ~ 1-8 · 1-11 | 서비스 계정 권한, 가장 권한 | 작업자 | 1-4-2 는 운영 해당 없음 (1-13) |
+| 5 | 1-9 · 1-13 | 폴더 IAM 권한, 위임(DWD) 사용 승인 | 폴더 관리자 · 보안 · portal 담당 · Workspace 관리자 | 요청 |
 | 6 | 2장 | 서브넷 · 서브넷 IAM | VPC 담당 | 요청. 방화벽은 9번 뒤 |
 | 7 | 3-1 ~ 3-9 | 버킷 3개 | 작업자 → `sa-l2comn-terraform` 가장 | |
 | 8 | 3-10 ~ 3-16 | 저장소 · Okta Secret | edge 담당 · 작업자 · Okta 담당 | |
@@ -127,9 +130,9 @@ gcloud projects get-iam-policy "${SBX_GKE_PROJECT}" --account="${ADMIN_ACCOUNT}"
 |---|---|---|
 | 호스트 `lguplus-edp-hub-prod-vpchost` | 없음 | VPC 담당 요청 (2장) |
 | `gcp-prod-edp-edge` | 없음 | edge 담당 요청 (3-10 ~ 3-12) |
-| 폴더 89012917025 | 없음 | 폴더 관리자 요청 (1-9) |
-| 결제 계정 | 없음 | 결제 담당 요청 (1-12) |
-| Workspace 그룹 관리 | 없음 | Workspace 관리자 요청 (1-4-2) |
+| 폴더 89012917025 | 없음 | 폴더 관리자 요청 (1-9, IAM 권한만) |
+| 결제 계정 · Workspace 그룹 | 없음 | 부여 불가 회신 (2026-12-10). 기존 포탈의 위임(DWD) 을 같이 씀 (1-13) |
+| `sa-prod-portal-user` 서명 권한 | 없음 | portal 담당 요청 (1-13) |
 
 각 블록이 필요한 변수를 스스로 선언하므로 새 터미널에서 0-1 을 다시 실행하지 않아도 됨. 0-1 은 전체 값을 한눈에 보는 목록임.
 
@@ -168,9 +171,9 @@ export ILB_VIP_SUBNET=subnet-prod-hub-int-lake
 export ILB_PROXY_SUBNET=subnet-prod-hub-int-http-proxy
 export ILB_PROXY_CIDR=10.131.9.0/24
 export MAIN_CLUSTER=gkea-prod-l2comn-notebook-1
-export MAIN_SUBNET=subnet-prod-l2comn-notebook
+export MAIN_SUBNET=subnet-prod-l2comn-int-sbx-gke-1
 export MAIN_POD_RANGE=subnet-prod-l2comn-notebook-pod-1
-export ENDPOINT_SUBNET=subnet-prod-l2comn-notebook-svc-1
+export ENDPOINT_SUBNET=subnet-prod-l2comn-int-sbx-controlplane-1
 export BILLING_ACCOUNT=""
 export TF_MANAGER="sa-l2comn-terraform@${SBX_GKE_PROJECT}.iam.gserviceaccount.com"
 export SBX_MANAGER="sa-l2comn-notebook-node@${SBX_GKE_PROJECT}.iam.gserviceaccount.com"
@@ -402,23 +405,10 @@ gcloud projects add-iam-policy-binding "${SBX_GKE_PROJECT}" --member="serviceAcc
 
 <a name="5-1-tf-manager에-그룹스-관리자-역할-부여"></a>
 
-#### 1-4-2. Google Workspace 그룹스 관리자 역할 부여
+#### 1-4-2. Google Workspace 그룹스 관리자 역할 부여 (운영 해당 없음)
 
-기존 과제별 자동 배포에서 `sa-l2comn-terraform`가 Workspace 그룹을 생성해야 할 때 1회 수행합니다. 1-4-1절은 **GCP 프로젝트 IAM**, 이 절은 **Google Workspace 디렉터리 관리자 역할**을 설정합니다.
+운영에서는 `sa-l2comn-terraform` 에 Workspace 관리자 역할을 주지 않음 (부여 불가 회신, 2026-12-10). 과제 그룹은 기존 포탈의 위임(DWD) 으로 관리자 사용자 `gcpdlk@lguplus.co.kr` 가 만듦. [1-13](#1-13-위임dwd-사용-권한) 참고.
 
-Workspace 최고 관리자로 [admin.google.com/ac/roles](https://admin.google.com/ac/roles)에 접속합니다.
-
-| 순서 | 화면 |
-|---|---|
-| 1 | **계정 → 관리자 역할** |
-| 2 | **그룹스 관리자**(Groups Administrator) 선택 — `그룹스 리더`·`그룹스 편집자`는 생성 권한이 없습니다 |
-| 3 | **Admins** 카드 → **서비스 계정** 탭 → **서비스 계정 할당** → **서비스 계정 추가** 화면 |
-| 4 | `sa-l2comn-terraform@gcp-prod-dlk-l2comn.iam.gserviceaccount.com` 입력 후 **추가** |
-| 5 | 조직 단위 `모든 조직 단위`, 만료 `사용 안함` 확인 후 **역할 지정** |
-
-입력란은 **이메일 주소**를 받습니다. 서비스 계정의 uniqueId(숫자)를 넣으면 `올바른 이메일 주소를 입력하세요`로 거부됩니다. 목록에 계정이 표시되면 우측 하단 **역할 지정**을 눌러 저장합니다.
-
-**부여 확인은 1-8 끝에서 합니다.** 확인 명령은 작업자 이 `sa-l2comn-terraform` 를 가장해서 실행하는데, 그 가장 권한이 1-8 에서 생기기 때문입니다. 지금 실행하면 `iam.serviceAccounts.getAccessToken denied` 가 납니다.
 
 <a name="-5-sa-l2comn-notebook-node-권한--요청-처리--build-제출--결과-조회"></a>
 
@@ -544,46 +534,23 @@ gcloud auth print-access-token --impersonate-service-account="${TF_MANAGER}" \
 
 `Permission 'iam.serviceAccounts.getAccessToken' denied` 가 나오면 권한 반영 대기입니다. 1 ~ 2분 뒤 다시 실행합니다.
 
-**Workspace 그룹 권한 확인 (1-4-2 를 했을 때)** · `sa-l2comn-terraform` 가 Workspace 그룹을 조회할 수 있는지 봄. 과제 그룹을 만들 Workspace(`lguplus.co.kr` · `lgupluspartners.co.kr`)가 정해진 뒤 실행함. 조직 정책이 허용하는 고객 ID 는 `C0147pk0i`, `C03v0xti6` 두 개임.
+**Workspace 그룹 조회 확인** · 운영에서는 위임 토큰으로 확인함. [1-13-3](#1-13-위임dwd-사용-권한) 에서 실행.
 
-```bash
-# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: 조직 lguplus.co.kr · Workspace 그룹 (조회) | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-terraform
-export ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
-export TF_MANAGER="sa-l2comn-terraform@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
-export CUSTOMER_ID="$(gcloud organizations list --account="${ADMIN_ACCOUNT}" \
-  --filter='displayName=lguplus.co.kr' --format='value(owner.directoryCustomerId)')"
-echo "customer id: ${CUSTOMER_ID}"
-if [ -n "${CUSTOMER_ID}" ]; then
-  gcloud identity groups search --customer="${CUSTOMER_ID}" \
-    --labels=cloudidentity.googleapis.com/groups.discussion_forum \
-    --account="${ADMIN_ACCOUNT}" --impersonate-service-account="${TF_MANAGER}" \
-    --flatten='groups[]' --format='table(groups.groupKey.id,groups.name)' | head -20
-else
-  echo "중단: 고객 ID 조회 실패. admin.google.com → 계정 → 계정 설정 → 프로필의 고객 ID 를 Workspace 관리자에게 확인"
-fi
-```
-
-| 결과 | 뜻 · 조치 |
-|---|---|
-| 그룹 표가 나옴 | 성공. 이 고객 ID 를 `provisioner-env.yaml` 의 `CLOUD_IDENTITY_CUSTOMER_ID` 에 넣음 |
-| `PERMISSION_DENIED` | 1-4-2 의 그룹 관리자 역할이 아직 없음. Workspace 관리자에게 요청 |
-| `not available on Google's Restricted VIPs` | VM 의 API 경로가 Cloud Identity API 를 막음. 다른 경로의 터미널에서 실행 |
 
 
 <a name="-9-tf-manager-권한--지정-folder의-프로젝트-생성--iam"></a>
 
 <a name="9-tf-manager-권한--지정-folder의-프로젝트-생성--iam"></a>
 
-### 1-9. sa-l2comn-terraform 권한 — 지정 Folder의 프로젝트 생성 · IAM
+### 1-9. sa-l2comn-terraform 권한 — 지정 Folder의 과제 프로젝트 IAM
+
+과제 프로젝트 생성은 위임(DWD) 으로 관리자 사용자가 하므로 `roles/resourcemanager.projectCreator` 는 주지 않음 (1-13). `30-project-iam` 단계가 과제 프로젝트에 권한을 주므로 `roles/resourcemanager.projectIamAdmin` 만 요청함. 폴더 관리자가 실행.
 
 ```bash
 # 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: 폴더 89012917025 | 실행 계정: 해당 담당 관리자의 로그인 계정
 export VPC_ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
 export TF_MANAGER="sa-l2comn-terraform@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
 export FOLDER_ID="89012917025"
-gcloud resource-manager folders add-iam-policy-binding "${FOLDER_ID}" \
-  --member="serviceAccount:${TF_MANAGER}" --role=roles/resourcemanager.projectCreator --condition=None \
-  --account="${VPC_ADMIN_ACCOUNT}"
 gcloud resource-manager folders add-iam-policy-binding "${FOLDER_ID}" \
   --member="serviceAccount:${TF_MANAGER}" --role=roles/resourcemanager.projectIamAdmin \
   --condition=None --account="${VPC_ADMIN_ACCOUNT}"
@@ -620,16 +587,107 @@ gcloud iam service-accounts add-iam-policy-binding \
 
 ```
 
-### 1-12. 선택 · 신규 과제 프로젝트의 Billing 연결 권한
+### 1-12. 신규 과제 프로젝트의 Billing 연결 권한 (운영 해당 없음)
 
-작업 그룹에는 결제 계정 권한이 없음. 신규 과제 프로젝트를 플랫폼이 만들고 결제를 연결하려면 결제 담당에게 아래를 요청함. 기존 과제 프로젝트(`gcp-sbx-edp-*`)를 그대로 쓰는 이관에서는 필요 없음.
+운영에서는 `sa-l2comn-terraform` 에 `roles/billing.user` 를 주지 않음 (부여 불가 회신, 2026-12-10). 결제 연결은 위임(DWD) 으로 관리자 사용자 `gcpdlk@lguplus.co.kr` 가 함. [1-13](#1-13-위임dwd-사용-권한) 참고.
 
-| 요청 항목 | 내용 |
+<a name="1-13-위임dwd-사용-권한"></a>
+
+### 1-13. 위임(DWD) 사용 권한 — 과제 그룹 · 과제 프로젝트 · 결제 연결
+
+운영에서는 `sa-l2comn-terraform` 에 Workspace 그룹 관리자 역할 · `roles/billing.user` · `roles/resourcemanager.projectCreator` 를 주지 않음 (2026-12-10 부여 불가 회신). 대신 기존 포탈이 쓰는 **도메인 전체 위임(DWD)** 을 같이 씀.
+
+| 구성 | 값 | 비고 |
+|---|---|---|
+| 위임 계정 (열쇠) | `sa-prod-portal-user@gcp-prod-edp-portal.iam.gserviceaccount.com` | Workspace 에 도메인 전체 위임이 등록된 계정. 새로 만들지 않음 |
+| 관리자 사용자 | `gcpdlk@lguplus.co.kr` | 결제 · 그룹 · 프로젝트 생성 권한 보유. 위임 토큰은 이 사용자로 동작 |
+| 지금 열쇠를 쓰는 계정 | `sa-prod-edge-api-user@gcp-prod-edp-edge.iam.gserviceaccount.com` | 기존 포탈 API. 감사 로그 `SignJwt` · `granted: true` 로 확인됨 |
+| 추가로 열쇠를 쓸 계정 | `sa-l2comn-terraform@gcp-prod-dlk-l2comn.iam.gserviceaccount.com` | 이 절에서 요청 |
+
+동작 순서: `sa-l2comn-terraform` 이 `sa-prod-portal-user` 에 서명(SignJwt) 요청 → 서명된 내용을 Google OAuth 에 내고 `gcpdlk@lguplus.co.kr` 로 동작하는 1시간 토큰을 받음 → 그 토큰으로 과제 그룹 생성 · 구성원 추가, 과제 프로젝트 생성, 결제 연결 → 나머지(권한 · GKE · ALB)는 `sa-l2comn-terraform` 자기 권한으로 진행.
+
+#### 1-13-1. 승인 · 요청
+
+| 순서 | 내용 | 승인 · 실행 주체 |
+|---|---|---|
+| 1 | 위임 사용 승인: 열쇠를 쓰는 계정이 1개 → 2개로 늘어남 | 보안 담당 · `gcpdlk@lguplus.co.kr` 관리 책임자 |
+| 2 | `sa-l2comn-terraform` 에 `sa-prod-portal-user` 의 `roles/iam.serviceAccountTokenCreator` 부여 | `gcp-prod-edp-portal` 프로젝트에서 서비스 계정 IAM 을 바꿀 수 있는 사람 (Owner · `roles/iam.serviceAccountAdmin` · `roles/resourcemanager.projectIamAdmin` 보유자) |
+| 3 | `sa-prod-portal-user` 의 위임 범위(scope) 확인 · 필요 시 추가: 그룹 관리, `cloud-platform` | `lguplus.co.kr` Workspace 최고 관리자 (admin.google.com → 보안 → API 제어 → 도메인 전체 위임) |
+
+위임 계정 자체와 관리자 사용자는 바꾸지 않으므로 기존 포탈 동작에는 영향이 없음.
+
+#### 1-13-2. 현재 상태 조회
+
+`gcp-prod-edp-portal` 권한이 없으면 오류가 나며, 그 경우 2번 승인 주체에게 결과를 받음.
+
+```bash
+# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: sa-prod-portal-user 의 서명 권한 보유자 · portal 프로젝트 관리자 (조회) | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원)
+export PORTAL_PROJECT="gcp-prod-edp-portal"
+export DWD_SERVICE_ACCOUNT="sa-prod-portal-user@gcp-prod-edp-portal.iam.gserviceaccount.com"
+export ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
+echo "== 열쇠(서명)를 쓸 수 있는 주체"
+gcloud iam service-accounts get-iam-policy "${DWD_SERVICE_ACCOUNT}" --project="${PORTAL_PROJECT}" --account="${ADMIN_ACCOUNT}" \
+  --flatten="bindings[].members" --format="table(bindings.role,bindings.members)"
+echo "== 2번 승인 주체 후보 (portal 프로젝트의 Owner · 서비스 계정 관리자 · IAM 관리자)"
+gcloud projects get-iam-policy "${PORTAL_PROJECT}" --account="${ADMIN_ACCOUNT}" --flatten="bindings[].members" \
+  --filter="bindings.role:(roles/owner OR roles/iam.serviceAccountAdmin OR roles/resourcemanager.projectIamAdmin)" \
+  --format="table(bindings.role,bindings.members)"
+```
+
+#### 1-13-3. 동작 확인 (2 · 3번 완료 후)
+
+`sa-l2comn-terraform` 으로 가장해 위임 토큰을 받고, `lguplus.co.kr` 그룹을 5개만 조회함. 만들거나 바꾸는 것은 없음. 토큰 값은 변수에만 두고 화면 · 파일에 남기지 않으며 끝에서 지움.
+
+`DWD_SCOPE` 는 3번에서 확인한 등록 범위와 **정확히 같은 문자열**이어야 함. 등록되지 않은 범위를 요청하면 `unauthorized_client` 가 남.
+
+```bash
+# 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: 위임 토큰 발급 · 그룹 조회 (조회만) | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-terraform
+export ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
+export TF_MANAGER="sa-l2comn-terraform@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
+export DWD_SERVICE_ACCOUNT="sa-prod-portal-user@gcp-prod-edp-portal.iam.gserviceaccount.com"
+export DWD_SUBJECT="gcpdlk@lguplus.co.kr"
+export DWD_SCOPE="https://www.googleapis.com/auth/admin.directory.group"
+export DWD_WORK_DIR="$(mktemp -d)"
+export ISSUED_AT="$(date +%s)"
+printf '{"iss":"%s","sub":"%s","scope":"%s","aud":"https://oauth2.googleapis.com/token","iat":%s,"exp":%s}\n' \
+  "${DWD_SERVICE_ACCOUNT}" "${DWD_SUBJECT}" "${DWD_SCOPE}" "${ISSUED_AT}" "$((ISSUED_AT + 600))" > "${DWD_WORK_DIR}/claims.json"
+if ! gcloud iam service-accounts sign-jwt "${DWD_WORK_DIR}/claims.json" "${DWD_WORK_DIR}/signed.jwt" \
+     --iam-account="${DWD_SERVICE_ACCOUNT}" --account="${ADMIN_ACCOUNT}" --impersonate-service-account="${TF_MANAGER}" 2>"${DWD_WORK_DIR}/err.txt"; then
+  echo "[실패] 서명: $(tail -1 "${DWD_WORK_DIR}/err.txt")  → 1-13-1 의 2번 권한 확인"
+else
+  echo "[OK] 서명"
+  DWD_ACCESS_TOKEN="$(curl -s -X POST https://oauth2.googleapis.com/token \
+    --data-urlencode "grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer" \
+    --data-urlencode "assertion=$(cat "${DWD_WORK_DIR}/signed.jwt")" \
+    | python3 -c 'import sys,json; d=json.load(sys.stdin); print(d.get("access_token","")) if d.get("access_token") else print("ERR "+d.get("error","")+" "+d.get("error_description",""), file=sys.stderr)')"
+  if [ -z "${DWD_ACCESS_TOKEN}" ]; then
+    echo "[실패] 토큰 교환 (위 ERR 참고)  → unauthorized_client 면 1-13-1 의 3번 위임 범위 확인"
+  else
+    echo "[OK] 위임 토큰 (값은 출력하지 않음)"
+    curl -s -H "Authorization: Bearer ${DWD_ACCESS_TOKEN}" \
+      "https://admin.googleapis.com/admin/directory/v1/groups?customer=my_customer&maxResults=5" \
+      | python3 -c 'import sys,json; d=json.load(sys.stdin); print("[OK] 그룹 조회:", [g["email"] for g in d.get("groups",[])]) if "groups" in d else print("[실패] 그룹 조회:", d.get("error",{}).get("message",d))'
+  fi
+  unset DWD_ACCESS_TOKEN
+fi
+rm -rf "${DWD_WORK_DIR}"
+```
+
+| 결과 | 뜻 · 조치 |
 |---|---|
-| 대상 | 운영 결제 계정 |
-| 권한을 받을 계정 | `sa-l2comn-terraform@gcp-prod-dlk-l2comn.iam.gserviceaccount.com` |
-| 역할 | `roles/billing.user` |
-| 용도 | 플랫폼이 만든 신규 과제 프로젝트에 결제 계정 연결 |
+| `[OK]` 세 줄 | 위임 사용 준비 완료 |
+| 서명 실패 `iam.serviceAccounts.signJwt` denied | 1-13-1 의 2번 권한 없음 · 반영 대기 (1 ~ 2분) |
+| 토큰 교환 `unauthorized_client` | 위임 범위에 `DWD_SCOPE` 가 없음. 3번 확인 |
+| 그룹 조회 `Not Authorized` | 관리자 사용자에게 그룹 조회 권한이 없거나 범위가 다름 |
+| `not available on Google's Restricted VIPs` · 연결 실패 | VM 의 API 경로가 `admin.googleapis.com` 을 막음. Cloud Build Pool 등 다른 경로에서 확인 |
+
+#### 1-13-4. 플랫폼 반영 상태
+
+| 항목 | 상태 |
+|---|---|
+| 위임 토큰으로 과제 그룹 · 과제 프로젝트 · 결제 처리 | 미구현 (가능). 배포 빌드에서 `05-group` · `10-project` 대신 위임 토큰을 쓰는 단계를 추가해야 함 |
+| 구현 전 운영 방법 | 이관 과제는 기존 프로젝트 · 그룹을 쓰므로 요청 JSON 에 `project.create_project: false`, `identity.manage_group: false` 로 처리 (위임 불필요) |
+
 
 </details>
 
@@ -662,6 +720,8 @@ sequenceDiagram
 
 프로젝트팀은 [2-4절의 확인 명령](#2-4-sandbox-프로젝트-관리자-실행-명령)으로 서비스 프로젝트 번호와 현재 연결을 조회한 뒤 아래 요청 양식을 전달합니다.
 
+<a name="2-1-vpc-담당-요청-양식"></a>
+
 ### 2-1. VPC 담당 요청 양식
 
 **제목** · [GCP Sandbox] Shared VPC 서브넷 신규 및 사용 권한 요청 (`gcp-prod-dlk-l2comn` · 노트북 클러스터)
@@ -671,9 +731,9 @@ sequenceDiagram
 | 요청 항목 | 요청 내용 |
 |---|---|
 | 대상 | 호스트 `lguplus-edp-hub-prod-vpchost` · VPC `edp-hub-shared-prod-01` · 리전 `asia-northeast3` |
-| GKE 노드 서브넷 (신규) | `subnet-prod-l2comn-notebook` · /25 · Private Google Access 켬 |
+| GKE 노드 서브넷 (신규) | `subnet-prod-l2comn-int-sbx-gke-1` · 10.133.119.0/24 · Private Google Access 켬 (확정) |
 | Pod 보조 대역 (신규) | 위 서브넷의 보조 대역 `subnet-prod-l2comn-notebook-pod-1` · `100.64.160.0/19` |
-| 엔드포인트 서브넷 (신규) | `subnet-prod-l2comn-notebook-svc-1` · /28 · 기존 `subnet-prod-l2comn-gke-svc-1` 과 같은 방식 |
+| 엔드포인트 서브넷 (신규) | `subnet-prod-l2comn-int-sbx-controlplane-1` · 10.133.140.192/28 (확정 · 겹침 재확인) · 기존 `subnet-prod-l2comn-gke-svc-1` 과 같은 방식 |
 | ALB VIP (재사용) | `subnet-prod-hub-int-lake` 에서 내부 주소 1개 · 사용할 주소 지정 요청 |
 | 프록시 전용 서브넷 (재사용) | `subnet-prod-hub-int-http-proxy` · `10.131.9.0/24` · 요청 없음 |
 | Cloud Build Pool (재사용) | `pool-prod-dlk-l2comn-2` · `10.133.117.0/24` · 요청 없음 |
@@ -685,14 +745,16 @@ sequenceDiagram
 
 <a name="2-1-서브넷별-iam"></a>
 
+<a name="2-2-서브넷별-iam"></a>
+
 ### 2-2. 서브넷별 IAM
 
 | 권한 적용 위치 | 주 구성원 | 역할 | 비고 |
 |---|---|---|---|
-| 노드 서브넷 `subnet-prod-l2comn-notebook` | `service-625002041939@container-engine-robot.iam.gserviceaccount.com` | `roles/compute.networkUser` | 기존 계정. 별도 서브넷이라 다시 등록 |
-| 노드 서브넷 `subnet-prod-l2comn-notebook` | `625002041939@cloudservices.gserviceaccount.com` | `roles/compute.networkUser` | 기존 계정. 다시 등록 |
-| 노드 서브넷 `subnet-prod-l2comn-notebook` | `sa-l2comn-terraform@gcp-prod-dlk-l2comn.iam.gserviceaccount.com` | `roles/compute.networkUser` | 신규 계정 |
-| 엔드포인트 서브넷 `subnet-prod-l2comn-notebook-svc-1` | 위 세 계정 | `roles/compute.networkUser` | |
+| 노드 서브넷 `subnet-prod-l2comn-int-sbx-gke-1` | `service-625002041939@container-engine-robot.iam.gserviceaccount.com` | `roles/compute.networkUser` | 기존 계정. 별도 서브넷이라 다시 등록 |
+| 노드 서브넷 `subnet-prod-l2comn-int-sbx-gke-1` | `625002041939@cloudservices.gserviceaccount.com` | `roles/compute.networkUser` | 기존 계정. 다시 등록 |
+| 노드 서브넷 `subnet-prod-l2comn-int-sbx-gke-1` | `sa-l2comn-terraform@gcp-prod-dlk-l2comn.iam.gserviceaccount.com` | `roles/compute.networkUser` | 신규 계정 |
+| 엔드포인트 서브넷 `subnet-prod-l2comn-int-sbx-controlplane-1` | 위 세 계정 | `roles/compute.networkUser` | |
 | VIP 서브넷 `subnet-prod-hub-int-lake` | `sa-l2comn-terraform@gcp-prod-dlk-l2comn.iam.gserviceaccount.com` | `roles/compute.networkUser` | 신규 계정 |
 | 호스트 프로젝트 | `service-625002041939@container-engine-robot.iam.gserviceaccount.com` | `roles/container.hostServiceAgentUser` | 배치 클러스터 구성 때 이미 받음. 추가 없음 |
 | 호스트 프로젝트 | `sa-l2comn-terraform@gcp-prod-dlk-l2comn.iam.gserviceaccount.com` | `roles/compute.networkViewer`, `roles/serviceusage.serviceUsageConsumer` | 신규 계정 |
@@ -710,9 +772,9 @@ Pod 보조 대역은 노드 서브넷의 권한을 따름. 프록시 전용 서�
 
 | 번호 | 용도 | 이름 (제안) | 대역 | 구분 | 상태 |
 |---|---|---|---|---|---|
-| 1 | GKE 노드 | `subnet-prod-l2comn-notebook` | /25 | 신규 | VPC 회신 대기 |
+| 1 | GKE 노드 | `subnet-prod-l2comn-int-sbx-gke-1` | 10.133.119.0/24 | 신규 | 확정 |
 | 2 | GKE Pod (1번의 보조 대역) | `subnet-prod-l2comn-notebook-pod-1` | 100.64.160.0/19 | 신규 | VPC 회신 대기 |
-| 3 | 컨트롤 플레인 엔드포인트 | `subnet-prod-l2comn-notebook-svc-1` | /28 (후보 10.133.208.16/28) | 신규 | VPC 회신 대기 |
+| 3 | 컨트롤 플레인 엔드포인트 | `subnet-prod-l2comn-int-sbx-controlplane-1` | 10.133.140.192/28 | 신규 | 확정 (겹침 재확인) |
 | 4 | GKE 서비스 대역 | Google 관리 대역 | 34.118.224.0/20 | 자동 | 요청 불필요 |
 | 5 | ALB 프록시 전용 | `subnet-prod-hub-int-http-proxy` | 10.131.9.0/24 | 재사용 | 확정 |
 | 6 | ALB VIP | `subnet-prod-hub-int-lake` | 주소 1개 | 재사용 | 주소 지정 · 여유 확인 |
@@ -722,7 +784,8 @@ Pod 보조 대역은 노드 서브넷의 권한을 따름. 프록시 전용 서�
 - 1 · 3번은 Private Google Access 를 켬. 기존 `subnet-prod-l2comn-gke` · `subnet-prod-l2comn-gke-svc-1` 과 같은 설정
 - 2번은 별도 서브넷이 아니라 1번의 보조 대역
 - 5번은 신규로 만들 수 없음. 활성 프록시 전용 서브넷은 한 VPC · 한 리전에 1개
-- 노드 /25 는 노드 최대 99대, Pod /19 는 전체 Pod 276개와 노드별 예약분 기준
+- 노드 /24 는 노드 최대 252대, Pod /19 는 전체 Pod 276개와 노드별 예약분 기준
+- 3번 10.133.140.192/28 은 기존 `subnet-prod-l2comn-gke` (10.133.140.128/25, .128 ~ .255) 범위 안에 있음. 같은 VPC 에서 겹치는 서브넷은 만들 수 없으므로 VPC 담당에게 실제 대역을 재확인
 
 #### 2-3-2. 방화벽
 
@@ -753,9 +816,10 @@ Pod 보조 대역은 노드 서브넷의 권한을 따름. 프록시 전용 서�
 | 보안 (사내 방화벽) | 사용자 대역 → Sandbox VIP, tcp:443 | VIP 예약(3-27) 후. 서브넷 단위로 이미 열려 있으면 생략 |
 | DNS | 접속 이름 → VIP (A 레코드), 인증서 확인용 CNAME | 3-32 |
 | edge | 저장소 `ar-dlk-sbx-images` 생성과 권한 | 3-10 ~ 3-12 |
-| 폴더 관리자 | 폴더 89012917025 의 프로젝트 생성 · IAM 권한 | 1-9 |
-| Workspace 관리자 | `sa-l2comn-terraform` 의 그룹 관리자 역할 | 1-4-2 |
-| 결제 | 결제 계정 연결 권한 | 1-12 |
+| 폴더 관리자 | 폴더 89012917025 의 `roles/resourcemanager.projectIamAdmin` (프로젝트 생성 권한은 요청하지 않음) | 1-9 |
+| portal 담당 | `sa-l2comn-terraform` 에 `sa-prod-portal-user` 의 `roles/iam.serviceAccountTokenCreator` | 1-13 |
+| Workspace 관리자 | `sa-prod-portal-user` 위임 범위 확인 (그룹 관리 · cloud-platform) | 1-13 |
+| 보안 | 위임(DWD) 사용 계정 추가 승인 | 1-13 |
 
 사용자 대역은 `172.28.107.0/24`, `172.28.108.0/22`, `172.28.112.0/20`, `172.28.160.0/20`, `172.28.176.0/22`, `172.28.180.0/23`, `172.28.184.0/22`, `172.28.188.0/24` (기존 방화벽 규칙의 출발지 기준).
 
@@ -892,9 +956,9 @@ export ILB_VIP_SUBNET=subnet-prod-hub-int-lake
 export ILB_PROXY_SUBNET=subnet-prod-hub-int-http-proxy
 export ILB_PROXY_CIDR=10.131.9.0/24
 export MAIN_CLUSTER=gkea-prod-l2comn-notebook-1
-export MAIN_SUBNET=subnet-prod-l2comn-notebook
+export MAIN_SUBNET=subnet-prod-l2comn-int-sbx-gke-1
 export MAIN_POD_RANGE=subnet-prod-l2comn-notebook-pod-1
-export ENDPOINT_SUBNET=subnet-prod-l2comn-notebook-svc-1
+export ENDPOINT_SUBNET=subnet-prod-l2comn-int-sbx-controlplane-1
 export TF_MANAGER="sa-l2comn-terraform@${SBX_GKE_PROJECT}.iam.gserviceaccount.com"
 export SBX_MANAGER="sa-l2comn-notebook-node@${SBX_GKE_PROJECT}.iam.gserviceaccount.com"
 # 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원)
@@ -1341,9 +1405,9 @@ export ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
 export TF_MANAGER="sa-l2comn-terraform@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
 export NODE_SERVICE_ACCOUNT="sa-l2comn-notebook-node@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
 export MAIN_CLUSTER="gkea-prod-l2comn-notebook-1"
-export MAIN_SUBNET="subnet-prod-l2comn-notebook"
+export MAIN_SUBNET="subnet-prod-l2comn-int-sbx-gke-1"
 export MAIN_POD_RANGE="subnet-prod-l2comn-notebook-pod-1"
-export ENDPOINT_SUBNET="subnet-prod-l2comn-notebook-svc-1"
+export ENDPOINT_SUBNET="subnet-prod-l2comn-int-sbx-controlplane-1"
 if ! gcloud compute networks subnets describe "${MAIN_SUBNET}" --project="${VPC_HOST_PROJECT}" --region="${REGION}" \
      --account="${ADMIN_ACCOUNT}" --impersonate-service-account="${TF_MANAGER}" \
      --format="value(secondaryIpRanges[].rangeName)" | grep -q "${MAIN_POD_RANGE}"; then
@@ -1577,7 +1641,8 @@ gcloud run deploy run-sbxtest01-provisioner --project="${SBX_GKE_PROJECT}" --reg
 | `PIP_REPOSITORY` | edge 의 PyPI 저장소 경로 | edge 담당 회신 (5-6) |
 | `TF_MANAGER_SA` | `sa-l2comn-terraform` (배포 계정 이름. 비우면 `tf-manager` 로 읽으므로 반드시 지정) | 확정 |
 | `GKE_NODE_SERVICE_ACCOUNT` | `sa-l2comn-notebook-node@gcp-prod-dlk-l2comn.iam.gserviceaccount.com` | 확정 |
-| `CLOUD_IDENTITY_CUSTOMER_ID` | 과제 그룹을 만들 Workspace 의 고객 ID | 1-8 확인 |
+| `CLOUD_IDENTITY_CUSTOMER_ID` | `lguplus.co.kr` Workspace 의 고객 ID | 1-13-3 확인 |
+| 위임 설정 (이름은 구현 때 확정) | 위임 계정 `sa-prod-portal-user@gcp-prod-edp-portal.iam.gserviceaccount.com`, 관리자 사용자 `gcpdlk@lguplus.co.kr`, 결제 계정, 과제 프로젝트 폴더 `89012917025` | 플랫폼 구현 후 (1-13-4) |
 | `GROUP_EMAIL_TEMPLATE` · `MEMBER_EMAIL_DOMAINS` | 운영 그룹 이름 규칙 · 도메인 | 결정 필요 |
 | `JUPYTER_HOST_SUFFIXES` | `.lguplus.co.kr` | 접속 이름 결정 후 |
 | `DATALAKE_PROJECTS` | `gcp-prod-edp-lake` | 확정 |
@@ -2418,6 +2483,7 @@ Test04 에서 추가된 기능에 필요한 권한입니다. 3장·4장까지 �
 | 5-12 | — (설정) | 저장소 `ar-dlk-sbx-images` 정리 정책 | 릴리스마다 쌓이는 플랫폼 이미지 정리 (Pod 이미지는 건드리지 않음) |
 | 5-13 | — (할당량) | GPU 모델별 리전 할당량 · `GKE_GPU_TYPES` | GKE Pod GPU (`workload.gpu`) 선택 · 장착 · 교체 · 제거 |
 | 5-14 | — | Secure Source Manager | 과제 Git 저장소. 플랫폼 연동은 미구현 (가능) |
+| 5-15 | — | 위임(DWD) | 위임 동작 첫 확인 (시험 과제 1개) |
 
 ### 5-1. Provisioner 의 GKE 권한 — 시작·종료 직접 적용
 
@@ -2597,7 +2663,7 @@ gcloud projects add-iam-policy-binding "${SBX_GKE_PROJECT}" --member="serviceAcc
 | 점검 | 필요한 권한 | 없을 때 |
 |---|---|---|
 | 프로젝트 ID 중복 | 과제 프로젝트 폴더의 `roles/browser` | 경고 `existence not confirmed` |
-| 그룹 이미 있음 | Workspace 관리 콘솔 → 관리자 역할 → `Groups Reader` 를 `sa-l2comn-notebook-node` 에 할당 | 확인 안 함 |
+| 그룹 이미 있음 | 운영에서는 Workspace 역할을 받지 않음. 위임 구현 후 위임 토큰으로 확인 (1-13-4) | 확인 안 함 |
 | 이미지 pull 권한 (노드) | 이미지 프로젝트 `roles/iam.securityReviewer` (IAM 정책 읽기) | 확인 안 함 |
 
 ### 5-9. 완료 알림 토픽 (운영 1차에서는 쓰지 않음)
@@ -2754,6 +2820,22 @@ gcloud beta quotas preferences list --project="${SBX_GKE_PROJECT}" --billing-pro
 | 상태 | 구현 (가능) | 미구현 (가능) |
 
 작업 그룹은 SSM 역할(`securesourcemanager.admin` · `instanceOwner` · `instanceRepositoryCreator`)을 이미 가지고 있음. SSM 연동이 구현되기 전까지 요청 JSON 의 `repository.create` 는 쓰지 않고, 과제 저장소는 SSM 에서 직접 만듦. 권한 구성은 기존 `sa-prod-l2comn-ssm-user` 를 본보기로 함.
+
+<a name="5-15-위임-동작-첫-확인"></a>
+
+### 5-15. 위임(DWD) 동작 첫 확인 — 시험 과제 1개
+
+1-13 의 위임과 플랫폼 구현이 끝난 뒤 한 번 함. 운영 변경임 (시험 과제 그룹 · 프로젝트가 실제로 생기고 결제가 연결됨).
+
+| 순서 | 확인 | 기대 결과 |
+|---|---|---|
+| 1 | 신규 시험 과제 요청 1건 (`create_project: true`, `manage_group: true`) | 요청 접수 |
+| 2 | 배포 빌드 로그 | 위임 단계 `[OK]`, 토큰 값은 로그에 없음 |
+| 3 | 결과 | 과제 그룹 생성, 과제 프로젝트가 폴더 89012917025 아래 생성, 결제 연결 |
+| 4 | 감사 로그 (`gcp-prod-edp-portal`, `iamcredentials.googleapis.com` · `SignJwt`) | 요청 계정 `sa-l2comn-terraform`, `granted: true` |
+| 5 | 정리 | 시험 과제 종료 · 그룹 · 프로젝트 삭제 여부는 운영 담당과 협의 |
+
+
 
 ### 5-5. 포탈 (운영 포탈과 연동)
 
