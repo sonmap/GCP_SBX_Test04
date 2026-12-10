@@ -101,7 +101,7 @@
 | 1-6 | 운영 해당 없음 | — | 기존 Pool 재사용 |
 | 1-5 · 1-7 · 1-8 | 건너뜀 | 2026-12-10 | 1-4 행 확인으로 완료 판정 |
 | 1-10 · 2장 | **요청 중** | 2026-12-10 | VPC 담당에 서브넷 · Pod 보조 대역 · 컨트롤 플레인 대역 겹침 재확인 · 서브넷 IAM(2-2) 요청 완료. 회신 후 2-4 조회로 확인만 함. 방화벽은 3-18 뒤 |
-| 1-13 | **요청 중** | 2026-12-10 | portal 담당에 `sa-l2comn-terraform` → `sa-prod-portal-user` `roles/iam.serviceAccountTokenCreator` 1건 요청 (Workspace 설정 · `gcpdlk@lguplus.co.kr` 변경 없음). 기존 포탈 위임 범위 문자열 회신 요청. 보안 승인 진행 |
+| 1-13 | **권한 반영** | 2026-12-10 | `sa-l2comn-terraform` → `sa-prod-portal-user` 서명 권한 확인 (`testIamPermissions`: `signJwt` · `getAccessToken`). 남은 것: 기존 포탈 위임 범위 문자열 회신, 플랫폼 위임 단계 구현 |
 | 3-1 ~ 3-9 | **완료** | 2026-12-10 | 버킷 3개 (`requests` · `bundles` · `build-source`) 생성 · 권한. 환경 이름 `sbxtest01` 그대로 사용 |
 | 3-10 ~ 3-12 | 요청 전 | — | edge 담당: `ar-dlk-sbx-images` 생성과 권한 |
 | 3-13 ~ 3-16 | 진행 | 2026-12-10 | 기존 Secret 6개와 이름 충돌 없음 확인. `jupyter-oauth-client-id` · `-secret` 생성 · 권한. 값은 Okta 담당 입력 대기 |
@@ -694,6 +694,24 @@ gcloud projects get-iam-policy "${PORTAL_PROJECT}" --account="${PORTAL_ADMIN_ACC
   --filter="bindings.role:(roles/owner OR roles/iam.serviceAccountAdmin OR roles/resourcemanager.projectIamAdmin)" \
   --format="table(bindings.role,bindings.members)"
 ```
+
+#### 1-13-2-1. 서명 권한 반영 확인 (빌드 없이)
+
+`sa-l2comn-terraform` 입장에서 `sa-prod-portal-user` 서명 권한이 있는지만 묻는 호출임. 서명 · 위임 토큰 발급은 하지 않음. portal 자원을 묻는 호출이라 VM 사용 규칙의 예외로 둠 (변경 없음).
+
+```bash
+# 실행 위치: vm-dev-dlk-bizmodel-1 (예외 · portal 자원 권한 질의만) | 대상: sa-prod-portal-user 권한 시험 (변경 없음) | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-terraform
+export ADMIN_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
+export TF_MANAGER="sa-l2comn-terraform@gcp-prod-dlk-l2comn.iam.gserviceaccount.com"
+export DWD_SERVICE_ACCOUNT="sa-prod-portal-user@gcp-prod-edp-portal.iam.gserviceaccount.com"
+curl -s -X POST \
+  -H "Authorization: Bearer $(gcloud auth print-access-token --account="${ADMIN_ACCOUNT}" --impersonate-service-account="${TF_MANAGER}" 2>/dev/null)" \
+  -H "Content-Type: application/json" \
+  -d '{"permissions":["iam.serviceAccounts.signJwt","iam.serviceAccounts.getAccessToken"]}' \
+  "https://iam.googleapis.com/v1/projects/-/serviceAccounts/${DWD_SERVICE_ACCOUNT}:testIamPermissions"
+```
+
+두 권한이 모두 나오면 반영됨 (2026-12-10 확인). `{}` 이면 권한 없음 · 반영 전.
 
 #### 1-13-3. 동작 확인 (2 · 3번 완료 후)
 
