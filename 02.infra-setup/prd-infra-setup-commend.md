@@ -63,7 +63,7 @@
 |---|---|---|
 | 노드 서브넷 · 대역 | `subnet-prod-l2comn-int-sbx-gke-1` · 10.133.119.0/24 | **확정** (2026-12-10) |
 | Pod 보조 대역 | `subnet-prod-l2comn-notebook-pod-1` · 100.64.160.0/19 (제안) | VPC 담당 회신 대기. 노드 서브넷에 붙는 이름 · 대역을 받아야 3-18 실행 가능 |
-| 엔드포인트 서브넷 | `subnet-prod-l2comn-int-sbx-controlplane-1` · 10.133.140.192/28 | **확정** (2026-12-10). 기존 `subnet-prod-l2comn-gke` 10.133.140.128/25 와 겹치는지 VPC 담당 재확인 |
+| 엔드포인트 서브넷 | `subnet-prod-l2comn-int-sbx-gke-controlplane-1` · 10.133.141.0/28 | **생성 완료** (2026-12-10). 이름 · 대역이 처음 안에서 바뀜 (겹침 해소) |
 | VIP 주소 | `subnet-prod-hub-int-lake` 에서 1개 | VPC 담당 지정 |
 | 접속 이름 | `sbx.dlk.lguplus.co.kr` | 도메인 결정 (`lguplus.co.kr` 아래 전체 이름) |
 | 컨트롤 플레인 접속 | DNS 엔드포인트 꺼짐으로 생성 | 보안 승인. 미승인 시 Provisioner 코드 수정 필요 |
@@ -100,13 +100,13 @@
 | 1-4-2 · 1-9 · 1-12 | **(삭제)** | 2026-12-10 | 위임으로 대체 (1-13) |
 | 1-6 | 운영 해당 없음 | — | 기존 Pool 재사용 |
 | 1-5 · 1-7 · 1-8 | 건너뜀 | 2026-12-10 | 1-4 행 확인으로 완료 판정 |
-| 1-10 · 2장 | **요청 중** | 2026-12-10 | VPC 담당에 서브넷 · Pod 보조 대역 · 컨트롤 플레인 대역 겹침 재확인 · 서브넷 IAM(2-2) 요청 완료. 회신 후 2-4 조회로 확인만 함. 방화벽은 3-18 뒤 |
+| 1-10 · 2장 | **확인 끝 (일부 회신 대기)** | 2026-12-10 | 노드 `subnet-prod-l2comn-int-sbx-gke-1` + Pod 보조 대역, 엔드포인트 `subnet-prod-l2comn-int-sbx-gke-controlplane-1` 10.133.141.0/28 사용 가능 (2-4 조회). VIP 서브넷 권한 콘솔 확인. GKE 자동 계정 서브넷 권한은 3-18 에서 확인. 방화벽은 3-18 뒤 |
 | 1-13 | **확인 끝** | 2026-12-10 | 서명 권한 반영 (`testIamPermissions`). 1-13-3 위임 시험 빌드 `fdf04605` : 서명 · 위임 토큰 · 그룹 조회 모두 `[OK]`. 범위 `admin.directory.group` 등록 확인, Pool → Google OAuth · Admin API 경로 정상. 조회된 그룹에 `lguplus.co.kr` · `lgupluspartners.co.kr` 둘 다 있음 (같은 Workspace 고객). 남은 것: 플랫폼 위임 단계 구현 |
 | 3-1 ~ 3-9 | **완료** | 2026-12-10 | 버킷 3개 (`requests` · `bundles` · `build-source`) 생성 · 권한. 환경 이름 `sbxtest01` 그대로 사용 |
 | 3-10 ~ 3-12 | 요청 전 | — | edge 담당: `ar-dlk-sbx-images` 생성과 권한 |
 | 3-13 ~ 3-16 | 진행 | 2026-12-10 | 기존 Secret 6개와 이름 충돌 없음 확인. `jupyter-oauth-client-id` · `-secret` 생성 · 권한. 값은 Okta 담당 입력 대기 |
 | 3-17-1 | **확인 끝** | 2026-12-10 | `pool-prod-dlk-l2comn-2` RUNNING. 3-17-2 운영 해당 없음, 3-17-3 은 3-18 뒤 |
-| 3-27 | 대기 | 2026-12-10 | 실행 → `중단` (VIP 서브넷 권한 반영 전). VPC 회신 후 다시 실행 |
+| 3-27 | 진행 가능 | 2026-12-10 | VIP 서브넷 `subnet-prod-hub-int-lake` 의 `sa-l2comn-terraform` Network User 를 콘솔에서 확인 (GKE list-usable 에는 안 나옴) |
 | 3-18 이후 | 대기 | — | 2장 VPC 회신 후 |
 
 두 계정의 권한 상태는 아래 조회로 다시 확인할 수 있음 (운영 변경 없음).
@@ -225,7 +225,7 @@ export ILB_PROXY_CIDR=10.131.9.0/24
 export MAIN_CLUSTER=gkea-prod-l2comn-notebook-1
 export MAIN_SUBNET=subnet-prod-l2comn-int-sbx-gke-1
 export MAIN_POD_RANGE=subnet-prod-l2comn-notebook-pod-1
-export ENDPOINT_SUBNET=subnet-prod-l2comn-int-sbx-controlplane-1
+export ENDPOINT_SUBNET=subnet-prod-l2comn-int-sbx-gke-controlplane-1
 export BILLING_ACCOUNT=""
 export TF_MANAGER="sa-l2comn-terraform@${SBX_GKE_PROJECT}.iam.gserviceaccount.com"
 export SBX_MANAGER="sa-l2comn-notebook-node@${SBX_GKE_PROJECT}.iam.gserviceaccount.com"
@@ -848,7 +848,7 @@ sequenceDiagram
 | 대상 | 호스트 `lguplus-edp-hub-prod-vpchost` · VPC `edp-hub-shared-prod-01` · 리전 `asia-northeast3` |
 | GKE 노드 서브넷 (신규) | `subnet-prod-l2comn-int-sbx-gke-1` · 10.133.119.0/24 · Private Google Access 켬 (확정) |
 | Pod 보조 대역 (신규) | 위 서브넷의 보조 대역 `subnet-prod-l2comn-notebook-pod-1` · `100.64.160.0/19` |
-| 엔드포인트 서브넷 (신규) | `subnet-prod-l2comn-int-sbx-controlplane-1` · 10.133.140.192/28 (확정 · 겹침 재확인) · 기존 `subnet-prod-l2comn-gke-svc-1` 과 같은 방식 |
+| 엔드포인트 서브넷 (신규) | `subnet-prod-l2comn-int-sbx-gke-controlplane-1` · 10.133.141.0/28 (생성 완료 2026-12-10) · 기존 `subnet-prod-l2comn-gke-svc-1` 과 같은 방식 |
 | ALB VIP (재사용) | `subnet-prod-hub-int-lake` 에서 내부 주소 1개 · 사용할 주소 지정 요청 |
 | 프록시 전용 서브넷 (재사용) | `subnet-prod-hub-int-http-proxy` · `10.131.9.0/24` · 요청 없음 |
 | Cloud Build Pool (재사용) | `pool-prod-dlk-l2comn-2` · `10.133.117.0/24` · 요청 없음 |
@@ -869,7 +869,7 @@ sequenceDiagram
 | 노드 서브넷 `subnet-prod-l2comn-int-sbx-gke-1` | `service-625002041939@container-engine-robot.iam.gserviceaccount.com` | `roles/compute.networkUser` | 기존 계정. 별도 서브넷이라 다시 등록 |
 | 노드 서브넷 `subnet-prod-l2comn-int-sbx-gke-1` | `625002041939@cloudservices.gserviceaccount.com` | `roles/compute.networkUser` | 기존 계정. 다시 등록 |
 | 노드 서브넷 `subnet-prod-l2comn-int-sbx-gke-1` | `sa-l2comn-terraform@gcp-prod-dlk-l2comn.iam.gserviceaccount.com` | `roles/compute.networkUser` | 신규 계정 |
-| 엔드포인트 서브넷 `subnet-prod-l2comn-int-sbx-controlplane-1` | 위 세 계정 | `roles/compute.networkUser` | |
+| 엔드포인트 서브넷 `subnet-prod-l2comn-int-sbx-gke-controlplane-1` | 위 세 계정 | `roles/compute.networkUser` | |
 | VIP 서브넷 `subnet-prod-hub-int-lake` | `sa-l2comn-terraform@gcp-prod-dlk-l2comn.iam.gserviceaccount.com` | `roles/compute.networkUser` | 신규 계정 |
 | 호스트 프로젝트 | `service-625002041939@container-engine-robot.iam.gserviceaccount.com` | `roles/container.hostServiceAgentUser` | 배치 클러스터 구성 때 이미 받음. 추가 없음 |
 | 호스트 프로젝트 | `sa-l2comn-terraform@gcp-prod-dlk-l2comn.iam.gserviceaccount.com` | `roles/compute.networkViewer`, `roles/serviceusage.serviceUsageConsumer` | 신규 계정 |
@@ -888,8 +888,8 @@ Pod 보조 대역은 노드 서브넷의 권한을 따름. 프록시 전용 서�
 | 번호 | 용도 | 이름 (제안) | 대역 | 구분 | 상태 |
 |---|---|---|---|---|---|
 | 1 | GKE 노드 | `subnet-prod-l2comn-int-sbx-gke-1` | 10.133.119.0/24 | 신규 | 확정 |
-| 2 | GKE Pod (1번의 보조 대역) | `subnet-prod-l2comn-notebook-pod-1` | 100.64.160.0/19 | 신규 | VPC 회신 대기 |
-| 3 | 컨트롤 플레인 엔드포인트 | `subnet-prod-l2comn-int-sbx-controlplane-1` | 10.133.140.192/28 | 신규 | 확정 (겹침 재확인) |
+| 2 | GKE Pod (1번의 보조 대역) | `subnet-prod-l2comn-notebook-pod-1` | 100.64.160.0/19 (실제 값은 2-4 조회로 확인) | 신규 | 추가 완료 (2026-12-10) |
+| 3 | 컨트롤 플레인 엔드포인트 | `subnet-prod-l2comn-int-sbx-gke-controlplane-1` | 10.133.141.0/28 | 신규 | 생성 완료 (2026-12-10) |
 | 4 | GKE 서비스 대역 | Google 관리 대역 | 34.118.224.0/20 | 자동 | 요청 불필요 |
 | 5 | ALB 프록시 전용 | `subnet-prod-hub-int-http-proxy` | 10.131.9.0/24 | 재사용 | 확정 |
 | 6 | ALB VIP | `subnet-prod-hub-int-lake` | 주소 1개 | 재사용 | 주소 지정 · 여유 확인 |
@@ -900,7 +900,7 @@ Pod 보조 대역은 노드 서브넷의 권한을 따름. 프록시 전용 서�
 - 2번은 별도 서브넷이 아니라 1번의 보조 대역
 - 5번은 신규로 만들 수 없음. 활성 프록시 전용 서브넷은 한 VPC · 한 리전에 1개
 - 노드 /24 는 노드 최대 252대, Pod /19 는 전체 Pod 276개와 노드별 예약분 기준
-- 3번 10.133.140.192/28 은 기존 `subnet-prod-l2comn-gke` (10.133.140.128/25, .128 ~ .255) 범위 안에 있음. 같은 VPC 에서 겹치는 서브넷은 만들 수 없으므로 VPC 담당에게 실제 대역을 재확인
+- 3번은 처음 요청한 10.133.140.192/28 이 기존 `subnet-prod-l2comn-gke` (10.133.140.128/25) 와 겹쳐, VPC 담당이 10.133.141.0/28 · 이름 `subnet-prod-l2comn-int-sbx-gke-controlplane-1` 로 생성함 (2026-12-10)
 
 #### 2-3-2. 방화벽
 
@@ -995,7 +995,7 @@ export TF_MANAGER="sa-l2comn-terraform@gcp-prod-dlk-l2comn.iam.gserviceaccount.c
 gcloud container subnets list-usable --project="$SBX_GKE_PROJECT" --network-project="$VPC_HOST_PROJECT" \
   --account="$ADMIN_ACCOUNT" --impersonate-service-account="$TF_MANAGER" \
   --format="value(subnetwork.basename(),ipCidrRange,secondaryIpRanges[].rangeName.list(),secondaryIpRanges[].ipCidrRange.list(),secondaryIpRanges[].status.list())" \
-  | grep -E "subnet-prod-l2comn-int-sbx-gke-1|subnet-prod-l2comn-int-sbx-controlplane-1|subnet-prod-hub-int-lake" \
+  | grep -E "subnet-prod-l2comn-int-sbx-gke-1|subnet-prod-l2comn-int-sbx-gke-controlplane-1|subnet-prod-hub-int-lake" \
   || echo "대상 서브넷 없음 (VPC 담당 작업 · 권한 반영 전)"
 # --filter 는 쓰지 않음: list-usable 은 서버 필터로 networkProjectId 만 받아 400 invalid_argument 가 남
 ```
@@ -1078,7 +1078,7 @@ export ILB_PROXY_CIDR=10.131.9.0/24
 export MAIN_CLUSTER=gkea-prod-l2comn-notebook-1
 export MAIN_SUBNET=subnet-prod-l2comn-int-sbx-gke-1
 export MAIN_POD_RANGE=subnet-prod-l2comn-notebook-pod-1
-export ENDPOINT_SUBNET=subnet-prod-l2comn-int-sbx-controlplane-1
+export ENDPOINT_SUBNET=subnet-prod-l2comn-int-sbx-gke-controlplane-1
 export TF_MANAGER="sa-l2comn-terraform@${SBX_GKE_PROJECT}.iam.gserviceaccount.com"
 export SBX_MANAGER="sa-l2comn-notebook-node@${SBX_GKE_PROJECT}.iam.gserviceaccount.com"
 # 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원)
@@ -1532,7 +1532,7 @@ export NODE_SERVICE_ACCOUNT="sa-l2comn-notebook-node@gcp-prod-dlk-l2comn.iam.gse
 export MAIN_CLUSTER="gkea-prod-l2comn-notebook-1"
 export MAIN_SUBNET="subnet-prod-l2comn-int-sbx-gke-1"
 export MAIN_POD_RANGE="subnet-prod-l2comn-notebook-pod-1"
-export ENDPOINT_SUBNET="subnet-prod-l2comn-int-sbx-controlplane-1"
+export ENDPOINT_SUBNET="subnet-prod-l2comn-int-sbx-gke-controlplane-1"
 # 사전 확인은 호스트 프로젝트를 직접 부르지 않고 l2comn 의 GKE API 로 함 (2-4 와 같은 방식)
 if ! gcloud container subnets list-usable --project="${SBX_GKE_PROJECT}" --network-project="${VPC_HOST_PROJECT}" \
      --format="value(subnetwork.basename(),secondaryIpRanges[].rangeName.list())" \
@@ -1884,7 +1884,7 @@ export VPC_HOST_PROJECT="lguplus-edp-hub-prod-vpchost"
 gcloud container subnets list-usable --project="${SBX_GKE_PROJECT}" --network-project="${VPC_HOST_PROJECT}" \
   --format="value(subnetwork.basename(),ipCidrRange)" \
   --account="${ADMIN_ACCOUNT}" --impersonate-service-account="${TF_MANAGER}" | grep -E "^${ILB_VIP_SUBNET}[[:space:]]"
-# 한 줄이 나오면 사용 가능. 빈 결과면 VPC 담당에게 2-2 의 VIP 서브넷 권한 적용을 요청하고 ALB 생성을 중단함
+# 참고: subnet-prod-hub-int-lake 는 권한이 있어도 이 목록에 나오지 않음 (2026-12-10 확인). 권한은 VPC 콘솔 Subnet permissions 에서 확인하고, 3-27 예약 결과로 최종 판단함
 ```
 
 <a name="-27-regional-internal-alb-사설-vip-예약"></a>
@@ -1895,7 +1895,7 @@ gcloud container subnets list-usable --project="${SBX_GKE_PROJECT}" --network-pr
 
 ```bash
 # 실행 위치: vm-dev-dlk-bizmodel-1 | 대상: gcp-prod-dlk-l2comn · 내부 주소 ip-alb-sbxtest01-shared (운영 변경) | 실행 계정: 현재 로그인 계정 (작업 그룹 구성원) | 가장: sa-l2comn-terraform | 다른 프로젝트 자원: 호스트 서브넷 subnet-prod-hub-int-lake 사용 (선행: 2-2)
-# 권한이 없으면 아무것도 만들지 않고 멈춤. 방화벽 · 프록시 전용 서브넷은 VIP 예약에는 필요 없음
+# 방화벽 · 프록시 전용 서브넷은 VIP 예약에는 필요 없음
 export SBX_GKE_PROJECT="gcp-prod-dlk-l2comn"
 export REGION="asia-northeast3"
 export VPC_HOST_PROJECT="lguplus-edp-hub-prod-vpchost"
@@ -1905,11 +1905,8 @@ export ILB_VIP_SUBNET="subnet-prod-hub-int-lake"
 export ILB_VIP_NAME="ip-alb-sbxtest01-shared"
 export ILB_VIP_FIXED=""   # VPC 담당이 지정한 IP 가 있으면 넣음 (예: 172.31.94.x). 비워 두면 자동 할당
 
-if ! gcloud container subnets list-usable --project="${SBX_GKE_PROJECT}" --network-project="${VPC_HOST_PROJECT}" \
-     --format="value(subnetwork.basename())" \
-     --account="${ADMIN_ACCOUNT}" --impersonate-service-account="${TF_MANAGER}" | grep -qx "${ILB_VIP_SUBNET}"; then
-  echo "중단: sa-l2comn-terraform 이 ${ILB_VIP_SUBNET} 를 쓸 권한 없음 (2-2 VPC 회신 대기). 아무것도 만들지 않음"
-elif gcloud compute addresses describe "${ILB_VIP_NAME}" --project="${SBX_GKE_PROJECT}" --region="${REGION}" \
+# VIP 서브넷은 GKE 의 list-usable 목록에 나오지 않음 (콘솔에서 Network User 확인됨, 2026-12-10). 사전 확인 없이 예약을 시도하며, 권한이 없으면 권한 오류로 끝나고 아무것도 만들어지지 않음
+if gcloud compute addresses describe "${ILB_VIP_NAME}" --project="${SBX_GKE_PROJECT}" --region="${REGION}" \
      --account="${ADMIN_ACCOUNT}" --impersonate-service-account="${TF_MANAGER}" --format="value(name)" >/dev/null 2>&1; then
   echo "[있음] ${ILB_VIP_NAME} — 생성 건너뜀"
 else
