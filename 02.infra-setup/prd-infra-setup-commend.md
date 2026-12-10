@@ -834,6 +834,8 @@ Pod 보조 대역은 노드 서브넷의 권한을 따름. 프록시 전용 서�
 
 <a name="2-3-sandbox-프로젝트-관리자-실행-명령"></a>
 
+<a name="2-4-sandbox-프로젝트-관리자-실행-명령"></a>
+
 ### 2-4. Sandbox 프로젝트 관리자 실행 명령
 
 앞부분에서 운영팀에 전달할 서비스 프로젝트 정보를 수집합니다. 뒷부분에서는 실제 배포 계정인 `sa-l2comn-terraform`로 조회해 운영팀의 회신과 대조합니다.
@@ -888,7 +890,7 @@ gcloud compute networks subnets list-usable --project=lguplus-edp-hub-prod-vpcho
 
 | 결과 | 원인 | 조치 |
 |---|---|---|
-| `HTTPError 400: Project gcp-prod-dlk-l2comn does not exist or ... is not associated with lguplus-edp-hub-prod-vpchost in Shared VPC` | 서비스 프로젝트가 호스트에 연결되지 않음 (또는 프로젝트 ID 오타) | [2-3-0](#2-3-0-서비스-프로젝트-shared-vpc-연결) |
+| `HTTPError 400: Project gcp-prod-dlk-l2comn does not exist or ... is not associated with lguplus-edp-hub-prod-vpchost in Shared VPC` | 서비스 프로젝트가 호스트에 연결되지 않음 (또는 프로젝트 ID 오타) | [2-3-0](#2-3-shared-vpc-운영팀-실행-명령) |
 | `[]` (빈 목록) | 연결은 됐지만 서브넷 IAM 이 없거나 반영 전 | 2-2 의 권한을 VPC 담당이 적용한 뒤 1 ~ 2분 뒤 재조회 |
 | `getAccessToken denied` | 작업자 의 `sa-l2comn-terraform` 가장 권한 없음 | 1-8 |
 
@@ -1900,6 +1902,8 @@ gcloud compute forwarding-rules create fr-alb-sbxtest01-shared-http --project="$
 
 <a name="32-regional-ssl-인증서-확인-및-등록"></a>
 
+<a name="3-32-regional-ssl-인증서-확인-및-등록"></a>
+
 ### 3-32. Regional SSL 인증서 확인 및 등록
 
 공유 내부 ALB에는 **Certificate Manager의 리전 Google 관리형 인증서만 적용**합니다. 그룹을 추가할 때는 그룹 JSON의 `domain`과 일치하는 호스트에 대해 DNS 승인과 인증서를 준비합니다. 아래 명령은 `sbx.dlk.lguplus.co.kr` 기준입니다.
@@ -2161,6 +2165,8 @@ gcloud compute target-https-proxies update https-proxy-alb-sbxtest01-shared \
 <a name="-34-내부-https-forwarding-rule"></a>
 
 <a name="34-내부-https-forwarding-rule"></a>
+
+<a name="3-34-내부-https-forwarding-rule"></a>
 
 ### 3-34. 내부 HTTPS Forwarding Rule
 
