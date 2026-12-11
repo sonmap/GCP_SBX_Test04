@@ -16,6 +16,7 @@ GCP 접속 없이 코드와 설정이 서로 맞는지 확인합니다. 실제 �
 | `test_portal_contract.py` | 포탈 연동 규격: `source` · `gke` 생략 요청, 참조 코드(`06.portal/portal-guide/portal_client.py`), 가이드의 JSON 예시 |
 | `test_pip_repository.py` | PyPI 저장소(Artifact Registry) 기본값, 설치 스크립트의 토큰 처리 · 결과 기록, 결과 보고(`packages` · `warnings`) |
 | `test_portal_app.py` | 포탈(06.portal): 요청 JSON 생성, 예약 규칙, 화면과 권한 (가짜 Provisioner · SQLite) |
+| `test_portal_run.py` | Cloud Run 포탈(07.portal-run): 06 의 화면 시험 전체를 다시 실행 + 버킷 저장(세대 조건 · 재시도) · Okta 로그인 · `/internal/schedule` · `/portal` 접두어 · URL Map 경로 병합 |
 
 ```bash
 python3 -m venv .local/test-venv

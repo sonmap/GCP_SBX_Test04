@@ -1,0 +1,64 @@
+{# GPU of a GKE Pod task. Needs: gpu_catalog (GET /gpus), current_gpu (dict or none), disk_zone ("" on the new-task form). #}
+{% set enabled = gpu_catalog.gpus|selectattr('enabled')|list %}
+<h2>GPU <span class="muted">(GKE Pod · 없음 = 일반 Balanced 그룹)</span></h2>
+{% if not gpu_catalog.gpus %}
+<p class="muted">GPU 목록을 읽지 못했습니다. GPU 없이 진행됩니다.</p>
+{% else %}
+<div class="grid">
+  <div><label>GPU 모델</label>
+    <select name="pod_gpu" id="pod-gpu">
+      <option value="" data-price="0">없음 (일반 · Balanced)</option>
+      {% for item in enabled %}
+      <option value="{{ item.type }}" data-price="{{ item.hourly_usd_per_gpu }}" data-counts="{{ item.counts|join(',') }}" data-zones="{{ item.zones|join(',') }}"
+              {{ 'selected' if current_gpu and current_gpu.type == item.type }}
+              {{ 'disabled' if disk_zone and disk_zone not in item.zones }}>
+        {{ item.name }} · {{ item.memory_gb }}GB · 약 ${{ '%.2f'|format(item.hourly_usd_per_gpu) }}/시간{{ ' · 이 과제 디스크 존(' ~ disk_zone ~ ')에서 불가' if disk_zone and disk_zone not in item.zones }}
+      </option>
+      {% endfor %}
+    </select></div>
+  <div><label>GPU 개수</label>
+    <select name="pod_gpu_count" id="pod-gpu-count">
+      {% for count in [1, 2, 4, 8, 16] %}<option {{ 'selected' if current_gpu and current_gpu.count == count }}>{{ count }}</option>{% endfor %}
+    </select></div>
+  <div><label>예상 비용</label><div id="pod-gpu-cost" class="muted" style="padding-top:8px">GPU 없음</div></div>
+</div>
+<div class="scroll"><table>
+  <tr><th>GPU</th><th>메모리</th><th>머신</th><th>서울 존</th><th>선택 가능 개수</th><th>시간당 (1장 · USD)</th><th>월 (하루 8시간 × 20일)</th><th>용도</th><th>상태</th></tr>
+  {% for item in gpu_catalog.gpus %}
+  <tr><td>{{ item.name }}<br><code>{{ item.type }}</code></td><td>{{ item.memory_gb }}GB</td><td>{{ item.machine }}</td>
+      <td>{{ item.zones|map('replace', gpu_catalog.region ~ '-', '')|join(' · ') }}</td><td>{{ item.counts|join(' · ') }}</td>
+      <td>${{ '%.2f'|format(item.hourly_usd_per_gpu) }}</td><td>${{ '%.0f'|format(item.hourly_usd_per_gpu * 160) }}</td>
+      <td>{{ item.use }}</td><td>{{ '선택 가능' if item.enabled else '미사용 (플랫폼 설정)' }}</td></tr>
+  {% endfor %}
+</table></div>
+<p class="muted">{{ gpu_catalog.price_basis }} · 기준일 {{ gpu_catalog.updated }}<br>
+GPU Pod 는 노드 단위로 과금됩니다. 쓰지 않을 때는 종료(실행 해제)해야 비용이 멈춥니다. GPU 를 바꾸거나 빼면 Pod 가 다시 시작되고 데이터 디스크는 그대로 유지됩니다. 데이터 디스크는 한 존에 있으므로 그 존에서 제공되는 GPU 만 고를 수 있습니다.</p>
+<script>
+(function () {
+  var model = document.getElementById('pod-gpu'), count = document.getElementById('pod-gpu-count'), cost = document.getElementById('pod-gpu-cost');
+  var zone = document.getElementById('disk-zone');   // new-task form only: the disk zone is still being chosen
+  function byZone() {
+    if (!zone) return;
+    Array.prototype.forEach.call(model.options, function (item) {
+      if (!item.value) return;
+      var ok = (item.dataset.zones || '').split(',').indexOf(zone.value) >= 0;
+      item.disabled = !ok;
+      item.textContent = item.textContent.replace(/ · 선택한 영역에서 불가$/, '') + (ok ? '' : ' · 선택한 영역에서 불가');
+    });
+    if (model.options[model.selectedIndex].disabled) { model.value = ''; }
+    refresh();
+  }
+  function refresh() {
+    var option = model.options[model.selectedIndex], price = parseFloat(option.dataset.price || '0');
+    var allowed = (option.dataset.counts || '').split(',');
+    Array.prototype.forEach.call(count.options, function (item) { item.disabled = !!model.value && allowed.indexOf(item.value) < 0; });
+    if (model.value && count.options[count.selectedIndex].disabled) { count.value = allowed[0]; }
+    count.disabled = !model.value;
+    var hourly = price * parseInt(count.value || '1', 10);
+    cost.textContent = model.value ? '시간당 약 $' + hourly.toFixed(2) + ' · 월 약 $' + (hourly * 160).toFixed(0) + ' (하루 8시간 × 20일)' : 'GPU 없음';
+  }
+  model.addEventListener('change', refresh); count.addEventListener('change', refresh);
+  if (zone) { zone.addEventListener('change', byZone); byZone(); } else { refresh(); }
+})();
+</script>
+{% endif %}

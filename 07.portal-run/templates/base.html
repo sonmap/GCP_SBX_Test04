@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sandbox 포탈</title>
+<style>
+  /* 사내 분석 포탈(Sandbox 화면)과 같은 배치: 흰 상단 바 · 보라→분홍 제목 띠 ·
+     굵은 선의 구역 제목 · 오른쪽 "바로가기" · 회색 머리줄 표 · 둥근 버튼 */
+  :root { --line:#dfe1e6; --ink:#222; --muted:#6b7280; --bg:#fff; --soft:#f4f5f7;
+          --brand1:#6c3fc4; --brand2:#e2557a; --navy:#1f1d3b; --pink:#e2345e; --link:#c2185b;
+          --ok:#1c7c3c; --bad:#c62828; --accent:var(--navy); }
+  * { box-sizing:border-box; }
+  body { margin:0; font:14px/1.55 "Malgun Gothic","Apple SD Gothic Neo","Noto Sans KR",sans-serif; color:var(--ink); background:var(--bg); }
+  a { color:var(--link); }
+  /* top bar */
+  .topbar { display:flex; align-items:center; gap:22px; padding:10px 28px; border-bottom:1px solid var(--line); background:#fff; flex-wrap:wrap; }
+  .logo { display:flex; align-items:center; gap:8px; color:var(--ink); text-decoration:none; font-weight:700; font-size:20px; letter-spacing:-.3px; }
+  .search { flex:1 1 200px; max-width:340px; min-width:160px; display:flex; align-items:center; border:1px solid var(--line); border-radius:22px; padding:2px 6px 2px 16px; }
+  .search input { border:0 !important; outline:0; padding:7px 0 !important; background:transparent; }
+  .search button { background:none; border:0; padding:4px 8px; color:var(--muted); }
+  .topbar nav { display:flex; gap:24px; margin-left:auto; flex-wrap:wrap; }
+  .topbar nav a { color:var(--ink); text-decoration:none; font-size:17px; font-weight:700; padding:6px 0; border-bottom:3px solid transparent; }
+  .topbar nav a:hover { color:var(--link); }
+  .topbar nav a.on { color:var(--link); border-bottom-color:var(--link); }
+  .me { display:flex; gap:8px; align-items:center; color:var(--muted); font-size:12.5px; white-space:nowrap; }
+  @media (min-width:1280px) { .topbar { flex-wrap:nowrap; } }
+  /* page title band */
+  main { max-width:1440px; margin:0 auto 40px; padding:0 0 0; }
+  .pagebar { display:flex; align-items:center; gap:14px; padding:16px 28px; color:#fff; flex-wrap:wrap;
+             background:linear-gradient(90deg,var(--brand1) 0%,#9a4aa8 55%,var(--brand2) 100%); }
+  .pagebar h1 { margin:0; font-size:22px; font-weight:700; color:#fff; }
+  .pagebar .code { background:rgba(255,255,255,.18); border-radius:4px; padding:2px 10px; font-size:13px; }
+  .pagebar .actions { margin-left:auto; display:flex; gap:8px; flex-wrap:wrap; }
+  .content { padding:18px 28px; }
+  h1 { font-size:20px; margin:18px 28px 12px; }
+  .content h1 { margin:0 0 14px; }
+  h2 { font-size:15px; margin:20px 0 8px; }
+  /* sections + jump menu */
+  .with-nav { display:grid; grid-template-columns:minmax(0,1fr) 150px; gap:28px; }
+  .jump { position:sticky; top:16px; align-self:start; font-size:13px; }
+  .jump b { display:block; margin-bottom:8px; }
+  .jump a { display:block; color:var(--muted); text-decoration:none; padding:3px 0 3px 10px; border-left:2px solid #e3e5ea; }
+  .jump a.on, .jump a:hover { color:var(--link); border-left-color:var(--link); }
+  @media (max-width:900px) { .with-nav { grid-template-columns:1fr; } .jump { display:none; } }
+  .section { margin:6px 0 34px; }
+  .section > h2 { font-size:18px; margin:0 0 0; padding:0 0 10px; border-bottom:2px solid #333; }
+  .fields { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:4px 28px; padding:12px 0; }
+  .fields.two { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .fields .full { grid-column:1 / -1; }
+  .view { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:0 28px; }
+  .view > div { padding:12px 0; border-bottom:1px solid #eef0f3; }
+  .view b { display:block; font-size:13px; margin-bottom:2px; }
+  .view .full { grid-column:1 / -1; white-space:pre-wrap; }
+  @media (max-width:900px) { .fields, .fields.two, .view { grid-template-columns:1fr; } }
+  .req::before { content:"* "; color:var(--pink); }
+  /* cards (operator screens) */
+  .card { background:#fff; border:1px solid var(--line); border-radius:4px; padding:16px; margin:0 0 16px; }
+  .scroll { overflow-x:auto; }
+  /* tables */
+  table { border-collapse:collapse; width:100%; }
+  th, td { border-bottom:1px solid var(--line); padding:9px 10px; text-align:left; vertical-align:middle; white-space:nowrap; }
+  th { background:var(--soft); font-weight:600; border-top:1px solid #c9ccd3; }
+  td.wrap { white-space:normal; word-break:break-all; }
+  table.list th, table.list td { text-align:center; }
+  table.list td.name { text-align:left; }
+  table.list a { color:var(--link); }
+  .empty { text-align:center !important; color:#9aa0a8; padding:22px !important; }
+  /* forms */
+  label { display:block; margin:10px 0 4px; font-weight:600; font-size:13.5px; }
+  label.inline { display:inline-flex; gap:5px; align-items:center; font-weight:400; margin:0 16px 0 0; }
+  input[type=text], input[type=password], input[type=number], input[type=date], input[type=email], select, textarea {
+    width:100%; padding:8px 11px; border:1px solid #cfd3da; border-radius:4px; font:inherit; background:#fff; }
+  input[readonly] { background:var(--soft); color:var(--muted); }
+  textarea { min-height:96px; }
+  textarea.code, pre { font-family:Consolas,monospace; font-size:12.5px; }
+  input[type=radio] { accent-color:var(--pink); }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:0 16px; }
+  .inputrow { display:flex; gap:8px; }
+  /* buttons */
+  button, .button { display:inline-block; padding:7px 16px; border:1px solid var(--navy); border-radius:18px; background:var(--navy);
+    color:#fff; font:inherit; font-size:13.5px; cursor:pointer; text-decoration:none; white-space:nowrap; }
+  button.plain, .button.plain { background:#fff; color:var(--ink); border-color:#9aa0aa; border-radius:4px; }
+  button.pink, .button.pink { background:var(--pink); border-color:var(--pink); }
+  button.black, .button.black { background:#111; border-color:#111; }
+  button.danger { background:var(--bad); border-color:var(--bad); }
+  .pagebar button, .pagebar .button { padding:8px 20px; font-weight:600; }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:12px; }
+  /* messages and tags */
+  .flash { padding:10px 14px; border-radius:4px; margin:12px 28px; border:1px solid; }
+  .flash.ok { background:#e8f5ec; border-color:#9fd0ae; color:var(--ok); }
+  .flash.error { background:#fdecea; border-color:#f0b4ae; color:var(--bad); }
+  .content .flash { margin:12px 0; }
+  .notice { display:flex; gap:8px; align-items:center; background:#fbeff2; color:#6b2a3a; border-radius:4px; padding:12px 16px; margin:14px 0; font-size:13px; }
+  .notice::before { content:"!"; display:inline-grid; place-items:center; width:16px; height:16px; border-radius:50%; background:var(--pink); color:#fff; font-size:11px; font-weight:700; }
+  .tag { display:inline-block; padding:1px 9px; border-radius:10px; font-size:12px; border:1px solid var(--line); background:#fff; }
+  .tag.on { background:#e8f5ec; border-color:#9fd0ae; color:var(--ok); }
+  .tag.off { background:var(--soft); color:var(--muted); }
+  .tag.bad { background:#fdecea; border-color:#f0b4ae; color:var(--bad); }
+  .muted { color:var(--muted); font-size:13px; }
+  pre { background:var(--soft); border:1px solid var(--line); border-radius:4px; padding:10px; overflow:auto; max-height:460px; }
+  form.inline { display:inline; }
+  .pager { display:flex; justify-content:center; gap:6px; margin:16px 0; }
+  .pager a, .pager span { min-width:30px; height:30px; display:inline-grid; place-items:center; border-radius:15px; color:var(--ink); text-decoration:none; }
+  .pager span.now { background:var(--pink); color:#fff; }
+  .filters { display:flex; gap:10px; align-items:center; flex-wrap:wrap; background:var(--soft); padding:14px 16px; border-radius:4px; margin-bottom:14px; }
+  .filters label { margin:0; }
+  .filters input, .filters select { width:auto; }
+</style>
+</head>
+<body>
+<header class="topbar">
+  <a class="logo" href="{{ url_for('index') }}">
+    <svg width="30" height="30" viewBox="0 0 30 30" aria-hidden="true"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#6c3fc4"/><stop offset="1" stop-color="#e2557a"/></linearGradient></defs>
+      <rect x="4" y="4" width="22" height="22" rx="5" fill="url(#lg)"/><path d="M10 19l5-8 5 8z" fill="#fff" opacity=".9"/></svg>
+    <span>Sandbox 포탈</span></a>
+  {% if user %}
+  <form class="search" method="get" action="{{ url_for('index') }}">
+    <input type="text" name="q" placeholder="과제 코드 · 이름 · 담당자 검색" value="{{ request.args.get('q', '') if request.endpoint == 'index' else '' }}">
+    <button aria-label="검색"><svg width="16" height="16" viewBox="0 0 16 16"><circle cx="7" cy="7" r="5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M11 11l3.5 3.5" stroke="currentColor" stroke-width="1.6"/></svg></button>
+  </form>
+  <nav>
+    {% set here = request.endpoint or '' %}
+    <a href="{{ url_for('index') }}" class="{{ 'on' if here in ('index', 'task_detail', 'application_detail') }}">Sandbox</a>
+    <a href="{{ url_for('task_new') }}" class="{{ 'on' if here == 'task_new' }}">과제 신청</a>
+    <a href="{{ url_for('images') }}" class="{{ 'on' if here == 'images' }}">이미지</a>
+    <a href="{{ url_for('request_list') }}" class="{{ 'on' if here in ('request_list', 'request_detail') }}">요청 이력</a>
+    {% if user.role == 'admin' %}<a href="{{ url_for('ops') }}" class="{{ 'on' if here == 'ops' }}">운영 점검</a>{% endif %}
+    <a href="{{ url_for('api_docs') }}" class="{{ 'on' if here.startswith('api_docs') }}">API 명세</a>
+  </nav>
+  <div class="me">
+    <span>{{ user.email }} · {{ '운영자' if user.role == 'admin' else '과제원' }}</span>
+    <form class="inline" method="post" action="{{ url_for('logout') }}"><button class="plain">로그아웃</button></form>
+  </div>
+  {% endif %}
+</header>
+<main>
+  {% block pagebar %}{% endblock %}
+  {% with messages = get_flashed_messages(with_categories=true) %}
+    {% for category, message in messages %}<div class="flash {{ category }}">{{ message }}</div>{% endfor %}
+  {% endwith %}
+  {% block wide %}<div class="content">{% block content %}{% endblock %}</div>{% endblock %}
+</main>
+<script>
+  // 바로가기: highlight the section on screen.
+  (function () {
+    var links = document.querySelectorAll(".jump a[href^='#']");
+    if (!links.length) return;
+    function spy() {
+      var current = links[0];
+      links.forEach(function (link) {
+        var target = document.querySelector(link.getAttribute("href"));
+        if (target && target.getBoundingClientRect().top < 140) current = link;
+      });
+      links.forEach(function (link) { link.classList.toggle("on", link === current); });
+    }
+    document.addEventListener("scroll", spy, {passive: true});
+    spy();
+  })();
+</script>
+</body>
+</html>

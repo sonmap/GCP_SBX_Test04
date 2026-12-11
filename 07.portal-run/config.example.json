@@ -1,0 +1,45 @@
+{
+  "provisioner_url": "",
+  "provisioner_audience": "",
+  "provisioner_service": "run-sbxtest01-provisioner",
+  "gke_project": "gcp-sbx-gke01",
+  "region": "asia-northeast3",
+  "cluster_name": "gke-sbx-main-an3",
+  "request_bucket": "gcp-sbx-gke01-sbxtest01-requests",
+  "bundle_bucket": "gcp-sbx-gke01-sbxtest01-bundles",
+  "portal_bucket": "gcp-sbx-gke01-sbxtest01-portal",
+  "caller_service_account": "sa-sbxtest01-portal@gcp-sbx-gke01.iam.gserviceaccount.com",
+  "admin_emails": ["user01@sonmap.net"],
+  "login_domains": ["sonmap.net"],
+  "scheduler_audience": "",
+  "scheduler_callers": ["sa-sbxtest01-portal-cron@gcp-sbx-gke01.iam.gserviceaccount.com"],
+  "areas": ["general", "sa", "com"],
+  "member_domains": ["sonmap.net"],
+  "host": "sbx.sonmap.net",
+  "zones": ["asia-northeast3-a", "asia-northeast3-b", "asia-northeast3-c"],
+  "hub_port": 8081,
+  "default_stop": "20:00",
+  "timezone": "Asia/Seoul",
+  "names": {
+    "group_email": "pgrp-gcp-dev-{task}@sonmap.net",
+    "project_id": "gcp-sbx-edp-{task}",
+    "project_name": "Sandbox {task}",
+    "jupyter_gsa": "sa-sbx-{task}-notebook-1-user@gcp-sbx-edp-{task}.iam.gserviceaccount.com",
+    "bigquery_dataset": "{task}_main",
+    "gcs_bucket": "gcp-sbx-edp-{task}-data",
+    "namespace": "sbx-{area}-{task}",
+    "base_path": "/{area}/{task}/"
+  },
+  "billing_account": "",
+  "folder_id": "",
+  "sizes": [
+    {"label": "소 (2 CPU / 8 GiB)", "cpu": 2, "memory_gib": 8},
+    {"label": "중 (4 CPU / 16 GiB)", "cpu": 4, "memory_gib": 16},
+    {"label": "대 (8 CPU / 64 GiB)", "cpu": 8, "memory_gib": 64}
+  ],
+  "gpu": {
+    "types": ["nvidia-tesla-t4", "nvidia-l4"],
+    "machine_types": ["n1-standard-8", "g2-standard-8"],
+    "boot_image": ""
+  }
+}

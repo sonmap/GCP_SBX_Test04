@@ -10,6 +10,7 @@
 | 2 | [03.sandbox_deploy](03.sandbox_deploy/README.md) | 과제 생성 · 변경 · 시작 · 종료 · 이미지 빌드 · 보관 · 갱신 | **Terraform 자동화** + 직접 적용 |
 | 3 | [05.migration](05.migration/README.md) | 기존 VM 과제를 Pod 로 이전 (일괄) | 스크립트 + 같은 Terraform |
 | 4 | [06.portal](06.portal/README.md) | 과제원 · 운영자 화면, 예약 실행기 (infra-son01) · **포탈 개발 가이드** [portal-guide](06.portal/portal-guide/README.md) | Flask + PostgreSQL |
+| 5 | [07.portal-run](07.portal-run/README.md) | 06 포탈을 **Cloud Run** 으로 옮긴 판: Okta 로그인 · DB 대신 GCS 버킷 · Cloud Scheduler · 공유 ALB `/portal/` | Cloud Run + GCS |
 
 **보조 폴더**
 

@@ -12,6 +12,7 @@ flowchart LR
     A["02.infra-setup<br/>1차 인프라 (수작업 명령서)"]:::doc --> B["03.sandbox_deploy<br/>과제 자동화 (Provisioner · Terraform · 실행기)"]:::run
     B --> D["05.migration<br/>VM 과제 일괄 이전"]:::run
     B --> C["06.portal<br/>시험 포탈 · portal-guide (실제 포탈 개발 가이드)"]:::ui
+    C --> E["07.portal-run<br/>포탈 Cloud Run 판 (Okta · GCS · Scheduler)"]:::ui
   end
   subgraph SUB["보조 폴더"]
     H["01.docs<br/>시작 안내 · architecture (구성도 · 개선점)"]:::doc
@@ -137,6 +138,7 @@ flowchart LR
 | `test_pip_repository.py` | pip 저장소 · 설치 결과 |
 | `test_portal_api.py` · `test_portal_contract.py` | `POST /provision` · `GET /requests` · 참조 클라이언트 |
 | `test_portal_app.py` · `test_portal_formats.py` · `test_portal_migration.py` | 포탈 화면 · 신청 형식 · 승인 흐름 · 이전 화면 |
+| `test_portal_run.py` | 07.portal-run: 06 화면 시험 재실행 · 버킷 저장 · Okta · 예약 입구 · ALB 경로 |
 | `test_api_docs.py` | API 명세 ↔ 실제 경로 · DB 표 |
 | `test_task_update.py` · `test_build_image_cli.py` | 스크립트가 만드는 JSON |
 | `test_repo_provisioner.py` | 과제 Git 저장소 단계 (GitHub · Secret Manager 가짜로 대체 · 토큰 노출 없음) |
@@ -175,6 +177,21 @@ flowchart LR
 | `systemd/` (3개) | 설정 | 웹 서비스 · 예약 실행기 서비스 · 타이머 |
 | `templates/` (19개) | 실행 | 화면: `base` · `tasks` · `task_new` · `application_detail` · `task_detail` · `_sandbox_info` · `_gpu_choice` (GPU 선택 · 가격표) · `_zone_gpus` (디스크 존에서 쓸 수 있는 GPU) · `_auto_refresh` (진행 중 요청 자동 갱신) · `_vm_parity` (환경 변수 · 호스트 · hostname · 노트북 pip · Git 저장소) · `images` · `requests` · `request_detail` · `migrate` · `ops` · `api_docs` · `login` · `_schedule` · `_repository_picker` |
 | `README.md` | 문서 | 설치 · 화면 구성 · 진행단계 |
+
+## 07.portal-run — 시험 포탈 Cloud Run 판
+
+| 파일 | 구분 | 내용 |
+|---|---|---|
+| `app.py` | 실행 | 06 의 화면 + Okta 로그인 · `/internal/schedule` (Cloud Scheduler) · `/health` · `/portal` 접두어. 이전 화면 없음 |
+| `auth.py` | 실행 | 로그인 방식 `okta` · `fixed` · `dev`, 역할(`admin_emails`) |
+| `db.py` | 실행 | GCS 버킷 저장 (`cache/tasks.json` · `requests/` · `applications/` · `schedule/`), 세대 조건 쓰기 |
+| `gcp.py` | 실행 | 메타데이터 서버 토큰 · GCS JSON API · Scheduler 토큰 확인 (표준 라이브러리) |
+| `provisioner.py` | 실행 | 업로드 + Cloud Run 호출 (서비스 계정 직접, gcloud 없음) |
+| `scheduler.py` · `documents.py` · `api_spec.py` · `templates/` | 실행 | 06 과 같은 규칙 · 화면 (로그인 · 메뉴만 수정) |
+| `wsgi.py` · `Dockerfile` · `cloudbuild.yaml` · `requirements.txt` | 설정 | 이미지 (저장소 루트에서 빌드, 요청 규격 포함) |
+| `alb_route.py` | 운영 | 공유 URL Map 에 `/portal/` 경로 추가 · 삭제 |
+| `config.example.json` | 설정 | 설정 예시 (Secret Manager 로 올림) |
+| `README.md` | 문서 | 06 과의 차이 · 버킷 배치 · 배포 명령 (계정 · 버킷 · Secret · Cloud Run · Scheduler · ALB) |
 
 ## 01.docs · 04.tests/e2e-test · 06.portal/portal-guide · 10 · 11
 

@@ -1,0 +1,90 @@
+{% extends "base.html" %}
+{% block pagebar %}
+<div class="pagebar"><h1>Sandbox</h1>
+  <div class="actions"><a class="button pink" href="{{ url_for('task_new') }}">Sandbox 신청 →</a></div></div>
+{% endblock %}
+{% block content %}
+{% if expiring %}
+<div class="flash error">만료 임박 · 지남:
+  {% for item in expiring %}<a href="{{ url_for('task_detail', task=item.task) }}">{{ item.task }}</a>
+    ({{ item.expires_on }} · {{ 'D-' ~ item.days_left if item.days_left >= 0 else (-item.days_left) ~ '일 지남' }}){{ ',' if not loop.last }}
+  {% endfor %}
+  <span class="muted">· 과제 화면에서 연장(만료일 변경) 또는 종료·보관</span>
+</div>
+{% endif %}
+
+<form method="get" class="filters">
+  <label>진행단계</label>
+  <select name="stage"><option value="">전체</option>{% for stage in stages %}<option {{ 'selected' if filters.stage == stage }}>{{ stage }}</option>{% endfor %}</select>
+  <label>요청일</label>
+  <input type="date" name="date_from" value="{{ filters.date_from }}"> ~ <input type="date" name="date_to" value="{{ filters.date_to }}">
+  <input type="text" name="q" value="{{ filters.q }}" placeholder="과제코드 · Sandbox명 · 부서 · 관리자" style="min-width:260px">
+  <a class="button plain" href="{{ url_for('index') }}">↻ 초기화</a>
+  <button>검색</button>
+</form>
+
+<form method="post" action="{{ url_for('scale') }}">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<div class="row" style="margin:0 0 8px">
+  <span>전체 <b style="color:var(--link)">{{ total }}</b>건</span>
+  <span class="muted" style="margin-left:auto">과제 문서(GCS) · 요청 상태를 다시 읽기</span>
+  <button class="plain" form="sync-form">목록 새로 읽기</button>
+</div>
+<div class="scroll">
+<table class="list">
+  <tr>{% if user.role == 'admin' %}<th></th>{% endif %}<th>번호</th><th>과제코드</th><th>Sandbox명</th><th>수행부서</th><th>대표관리자</th>
+      <th>대행여부</th><th>대행담당자</th><th>분석데이터유형</th><th>요청일</th><th>과제진행단계</th><th>디스크 존 · GPU</th><th>Jupyter</th><th>접속</th></tr>
+  {% for item in items %}{% set row = item.task_row %}
+  <tr>
+    {% if user.role == 'admin' %}<td>{% if row %}<input type="checkbox" name="task" value="{{ item.task }}" aria-label="{{ item.task }} 선택">{% endif %}</td>{% endif %}
+    <td>{{ total - (page - 1) * size - loop.index0 }}</td>
+    <td>{{ item.task|upper }}</td>
+    <td class="name"><a href="{{ url_for('task_detail', task=item.task) if row else url_for('application_detail', task=item.task) }}">{{ item.name or item.task }}</a></td>
+    <td>{{ item.department }}</td><td>{{ item.manager }}</td><td>{{ item.delegate }}</td><td>{{ item.delegate_name }}</td>
+    <td>{{ item.data_type }}</td><td>{{ item.requested }}</td>
+    <td><span class="tag {{ 'on' if item.stage == '분석' else ('bad' if item.stage in ('반려', '실패', '삭제') else ('off' if item.stage in ('임시저장', '보관') else '')) }}">{{ item.stage }}</span></td>
+    <td>{% if row and row.summary.get('zones') %}{{ row.summary.zones|map('replace', 'asia-northeast3-', '')|join(' · ') }}{% if row.summary.get('gpu') %} · <span class="tag on">{{ row.summary.gpu.type.replace('nvidia-tesla-', '').replace('nvidia-', '')|upper }} × {{ row.summary.gpu.count }}</span>{% endif %}{% elif row %}<span class="muted">-</span>{% endif %}</td>
+    <td>{% if row %}<span class="tag {{ 'on' if row.running else 'off' }}">{{ '실행 중' if row.running else '종료' }}</span>
+        <button class="plain" form="run-{{ item.task }}">{{ '종료' if row.running else '시작' }}</button>{% endif %}</td>
+    <td>{% if row %}{% for url in row.summary.urls %}<a href="{{ url }}" target="_blank" rel="noopener">열기</a>{{ ' ' if not loop.last }}{% endfor %}{% endif %}</td>
+  </tr>
+  {% else %}<tr><td colspan="14" class="empty">조회된 데이터가 없습니다. '목록 새로 읽기' 를 눌러 보세요.</td></tr>
+  {% endfor %}
+</table>
+</div>
+{% if pages > 1 %}
+<div class="pager">
+  {% for number in range(1, pages + 1) %}
+    {% if number == page %}<span class="now">{{ number }}</span>
+    {% else %}<a href="{{ url_for('index', page=number, **filters) }}">{{ number }}</a>{% endif %}
+  {% endfor %}
+</div>
+{% endif %}
+
+{% if user.role == 'admin' %}
+<div class="card" style="margin-top:22px">
+  <h2 style="margin-top:0">일괄 시작 · 종료</h2>
+  <div class="grid">
+    <div><label>대상</label>
+      <select name="scope">
+        <option value="selected">위에서 선택한 과제</option>
+        <option value="all">전체 과제</option>
+        {% for area in portal.areas %}<option value="{{ area }}">종류: {{ area }}</option>{% endfor %}
+      </select></div>
+    <div><label>사유</label><input type="text" name="reason" maxlength="200"></div>
+  </div>
+  <label class="inline" style="margin-top:10px"><input type="checkbox" name="include_exempt"> 자동 종료 예외 과제도 포함 (전체·종류 선택 시)</label>
+  <div class="row">
+    <button class="danger" name="running" value="false">일괄 종료</button>
+    <button name="running" value="true">일괄 시작</button>
+  </div>
+</div>
+{% endif %}
+</form>
+<form id="sync-form" method="post" action="{{ url_for('sync') }}"><input type="hidden" name="csrf" value="{{ csrf }}"></form>
+{% for row in rows %}
+<form id="run-{{ row.task }}" method="post" action="{{ url_for('task_running', task=row.task) }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="running" value="{{ 'false' if row.running else 'true' }}">
+</form>
+{% endfor %}
+{% endblock %}

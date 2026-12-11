@@ -1,0 +1,5 @@
+{# GPUs a data disk zone can take. Needs: zone, gpu_catalog. #}
+{% set fits = gpu_catalog.gpus|selectattr('zones', 'contains', zone)|list %}
+{% if not gpu_catalog.gpus %}<span class="muted">GPU 목록 없음</span>
+{% elif fits %}{% for item in fits %}<span class="tag {{ 'on' if item.enabled else 'off' }}" title="{{ '선택 가능' if item.enabled else '플랫폼 설정에서 꺼짐' }}">{{ item.name.replace('NVIDIA ', '') }}{{ '' if item.enabled else ' (미사용)' }}</span> {% endfor %}
+{% else %}<span class="muted">이 존에는 GPU 없음 (CPU 만)</span>{% endif %}

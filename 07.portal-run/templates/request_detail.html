@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block content %}
+{% set r = row.result %}
+<h1>{{ row.request_id }}
+  <span class="tag {{ 'on' if row.status == 'SUCCEEDED' else ('bad' if row.status in ('FAILED', 'REJECTED', 'PARTIAL') else '') }}">{{ row.status }}</span></h1>
+<div class="card">
+  <div class="grid">
+    <div><b>종류</b><br>{{ row.action }}</div><div><b>대상</b><br>{{ row.task or '-' }}</div>
+    <div><b>요청자</b><br>{{ row.requested_by }}</div><div><b>요청 시각 (UTC)</b><br>{{ row.created_at }}</div>
+  </div>
+  <p class="wrap">{{ row.note }}</p>
+  {% if row.status == 'WAITING' %}<p>대기 중 · 순서 {{ r.get('queue_position', '-') }} · {{ r.get('reason', '') }}
+     <span class="muted">(한 과제는 한 번에 하나만, 전체 동시 배포는 상한까지만 실행)</span></p>
+  {% endif %}
+  {% if r.get('supersedes') %}<p>대기 중이던 변경 {% for item in r.supersedes %}<a href="{{ url_for('request_detail', request_id=item) }}">{{ item }}</a> {% endfor %}을(를) 이 요청 하나로 합쳤습니다.</p>{% endif %}
+  {% if row.status == 'SUPERSEDED' %}<p>이 변경은 배포 전에 더 새 변경
+     {% if r.get('superseded_by') %}<a href="{{ url_for('request_detail', request_id=r.superseded_by) }}">{{ r.superseded_by }}</a>{% endif %}
+     으로 합쳐졌습니다. <span class="muted">(과제 문서는 전체 상태라 최신 문서만 적용합니다 · 이 요청으로 바뀐 것은 없습니다)</span></p>{% endif %}
+  {% if row.status not in final_statuses %}{% set refresh_seconds = 15 %}{% set refresh_label = '진행 중 (' ~ row.status ~ ')' %}{% include "_auto_refresh.html" %}
+  {% elif just_finished %}<div class="flash {{ 'ok' if row.status == 'SUCCEEDED' else 'error' }}">요청이 끝났습니다: {{ row.status }}{% if row.status == 'SUCCEEDED' and r.get('urls') %} · 아래 접속 주소로 들어갈 수 있습니다{% endif %}</div>
+  <script>document.title = '{{ '✔' if row.status == 'SUCCEEDED' else '✖' }} {{ row.status }} · ' + document.title;</script>{% endif %}
+  {% if r.get('warnings') %}<div class="flash">{% for item in r.warnings %}{{ item }}<br>{% endfor %}</div>{% endif %}
+  {% if row.status == 'FAILED' %}
+  <form method="post" action="{{ url_for('request_retry', request_id=row.request_id) }}" class="row">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><button>다시 시도</button>
+    <span class="muted">같은 문서를 새 요청 ID 로 다시 실행 (원인을 고친 뒤)</span></form>
+  {% endif %}
+  {% if r.get('error') %}<div class="flash error">{{ r.error.message if r.error is mapping else r.error }}</div>{% endif %}
+  {% if r.get('urls') %}<p>{% for url in r.urls %}<a href="{{ url }}" target="_blank" rel="noopener">{{ url }}</a><br>{% endfor %}</p>{% endif %}
+  {% if r.get('image') is mapping and r.image.get('uri') %}<p><b>이미지</b><br><span class="wrap">{{ r.image.uri }}</span></p>{% endif %}
+  {% if r.get('build') %}<p><a href="{{ r.build.log_url }}" target="_blank" rel="noopener">빌드 로그</a> · {{ r.build.status }}</p>{% endif %}
+</div>
+{% if r.get('stages') %}
+<div class="card scroll"><h2 style="margin-top:0">단계</h2>
+  <table><tr><th>단계</th><th>상태</th><th>배포 이름</th></tr>
+  {% for stage in r.stages %}<tr><td>{{ stage.stage }}</td><td>{% if stage.skipped %}<span class="muted">건너뜀 (변경 없음 · {{ stage.state }})</span>{% else %}{{ stage.state }}{% endif %}</td><td>{{ stage.deployment }}</td></tr>{% endfor %}</table></div>
+{% endif %}
+{% if r.get('tasks') and row.action in ('SCALE', 'UPGRADE') %}
+<div class="card scroll"><h2 style="margin-top:0">과제별 결과</h2>
+  <table><tr><th>과제</th><th>결과</th><th>요청</th><th>오류</th></tr>
+  {% for item in r.tasks %}<tr><td>{{ item.task }}</td><td>{{ item.result }}</td>
+    <td>{% if item.get('request_id') %}<span class="wrap">{{ item.request_id }}</span>{% endif %}</td>
+    <td class="wrap">{{ item.get('error', '') }}</td></tr>{% endfor %}</table></div>
+{% endif %}
+{% if r.get('result') is mapping and r.result.get('snapshots') is defined %}
+<div class="card"><h2 style="margin-top:0">결과</h2><p>{{ r.result.lifecycle }} · 스냅샷: {{ r.result.snapshots|join(', ') or '없음' }}</p></div>
+{% endif %}
+<div class="card"><h2 style="margin-top:0">요청 JSON</h2><pre>{{ payload_json }}</pre></div>
+<div class="card"><h2 style="margin-top:0">응답</h2><pre>{{ result_json }}</pre></div>
+{% endblock %}

@@ -1,0 +1,26 @@
+{# Reloads the page while a request is still running. Needs: refresh_seconds (int), refresh_label (text).
+   The server reads the latest status from the Provisioner on each load, so a reload is the update. #}
+<div class="notice" id="auto-refresh">
+  <span>{{ refresh_label }} · <b id="auto-refresh-left">{{ refresh_seconds }}</b>초 뒤 자동 갱신</span>
+  <button type="button" class="plain" id="auto-refresh-toggle" style="margin-left:auto">멈춤</button>
+  <button type="button" class="plain" onclick="location.reload()">지금 갱신</button>
+</div>
+<script>
+(function () {
+  var left = {{ refresh_seconds }}, paused = false, key = 'sbx-auto-refresh-paused';
+  var out = document.getElementById('auto-refresh-left'), toggle = document.getElementById('auto-refresh-toggle');
+  try { paused = sessionStorage.getItem(key) === '1'; } catch (e) {}
+  function draw() { toggle.textContent = paused ? '다시 켜기' : '멈춤'; out.textContent = paused ? '-' : left; }
+  toggle.addEventListener('click', function () {
+    paused = !paused;
+    try { sessionStorage.setItem(key, paused ? '1' : '0'); } catch (e) {}
+    left = {{ refresh_seconds }}; draw();
+  });
+  draw();
+  setInterval(function () {
+    if (paused || document.hidden) return;   // a background tab waits until it is shown again
+    left -= 1; draw();
+    if (left <= 0) location.reload();
+  }, 1000);
+})();
+</script>

@@ -1,0 +1,13 @@
+# Builds the portal image and pushes it to the platform repository.
+# Run from the repository root (README 3장):
+#   gcloud builds submit . --config=07.portal-run/cloudbuild.yaml --substitutions=_TAG=<tag> ...
+steps:
+- name: gcr.io/cloud-builders/docker
+  args: [build, -f, 07.portal-run/Dockerfile, -t, '${_IMAGE_REPO}/run-sbxtest01-portal:${_TAG}', .]
+images:
+- '${_IMAGE_REPO}/run-sbxtest01-portal:${_TAG}'
+substitutions:
+  _IMAGE_REPO: asia-northeast3-docker.pkg.dev/gcp-prod-edp-edge-509423/ar-sbxtest01-platform
+  _TAG: manual
+options:
+  logging: CLOUD_LOGGING_ONLY

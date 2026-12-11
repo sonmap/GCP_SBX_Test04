@@ -1,0 +1,34 @@
+{# 기본정보 · 과제 인원 · Jupyter Hub 정보 of an application (info), shared by the application and task pages.
+   fallback_name / fallback_members / expires come from the task document when there is no application. #}
+<section class="section" id="basic">
+  <h2>기본정보</h2>
+  <div class="view">
+    <div><b>대표관리자</b>{{ info.get('representative') or '-' }}</div>
+    <div><b>사업부서</b>{{ info.get('department') or '-' }}</div>
+    <div><b>분석데이터유형</b>{{ info.get('data_type') or '-' }}</div>
+    <div><b>분석 기간</b>{% if info.get('period_start') %}{{ info.period_start }} ~ {{ info.period_end }}{% else %}~ {{ expires or info.get('period_end') or '-' }}{% endif %}</div>
+    <div><b>종류 (영역)</b>{{ info.get('area') or area or '-' }}</div>
+    <div><b>Sandbox명</b>{{ info.get('display_name') or fallback_name }}</div>
+    <div class="full"><b>과제 목적</b>{{ info.get('purpose') or 'N/A' }}</div>
+    <div class="full"><b>활용 계획</b>{{ info.get('plan') or 'N/A' }}</div>
+  </div>
+  <label>첨부파일</label>
+  <table><tr><th>첨부파일 요약</th><th>설명</th><th>첨부파일</th></tr><tr><td colspan="3" class="empty">조회된 데이터가 없습니다</td></tr></table>
+</section>
+<section class="section" id="people">
+  <h2>과제 인원</h2>
+  <table class="list">
+    <tr><th>번호</th><th>역할</th><th>이름 (이메일)</th><th>부서</th><th>대행관리자</th><th>만료일</th><th>비고</th></tr>
+    {% set people = info.get('people') or [] %}
+    {# The task document is the truth for members (fallback_members); the application adds department and 대행 여부. #}
+    {% set emails = fallback_members if fallback_members else people|map(attribute='email')|list %}
+    {% if info.get('representative') %}<tr><td>1</td><td>대표관리자</td><td>{{ info.representative }}</td><td>{{ info.get('department', '') }}</td><td></td><td>{{ expires or info.get('period_end', '') }}</td><td></td></tr>{% endif %}
+    {% set offset = 1 if info.get('representative') else 0 %}
+    {% for email in emails|reject('equalto', info.get('representative'))|list %}
+      {% set person = people|selectattr('email', 'equalto', email)|first %}
+      <tr><td>{{ loop.index + offset }}</td><td>과제원</td><td>{{ email }}</td><td>{{ person.department if person else '' }}</td>
+        <td>{{ 'Y' if person and person.delegate == 'Y' else '' }}</td><td>{{ expires or info.get('period_end', '') }}</td><td></td></tr>
+    {% else %}{% if not info.get('representative') %}<tr><td colspan="7" class="empty">조회된 데이터가 없습니다</td></tr>{% endif %}
+    {% endfor %}
+  </table>
+</section>
