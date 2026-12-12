@@ -339,12 +339,22 @@ gcloud scheduler jobs describe job-sbxtest01-portal-schedule --project="${SBX_GK
 # 지금 한 번 실행해 보고 결과 확인
 gcloud scheduler jobs run job-sbxtest01-portal-schedule --project="${SBX_GKE_PROJECT}" --location="${REGION}" \
   --account="${ADMIN_ACCOUNT}" --impersonate-service-account="${TF_MANAGER}"
-gcloud logging read "resource.type=cloud_run_revision AND resource.labels.service_name=${PORTAL_SERVICE} AND textPayload:schedule" \
-  --project="${SBX_GKE_PROJECT}" --limit=5 --freshness=10m --format='value(timestamp,textPayload)' \
+sleep 30
+# 결과는 작업 상태로 확인 (tf-manager 에는 로그 조회 권한이 없음)
+gcloud scheduler jobs describe job-sbxtest01-portal-schedule --project="${SBX_GKE_PROJECT}" --location="${REGION}" \
+  --format='yaml(state,schedule,lastAttemptTime,status,httpTarget.uri)' \
   --account="${ADMIN_ACCOUNT}" --impersonate-service-account="${TF_MANAGER}"
 ```
 
-`schedule: {'start': [...], 'stop': [...], ...}` 가 보이면 정상. `403` 이면 4-3 의 `scheduler_audience` 가 비었거나 Scheduler 의 `--oidc-token-audience` 와 다름. 06 포탈의 systemd 타이머가 돌고 있으면 **같은 과제를 두 번 끄지 않도록** VM 의 타이머를 먼저 끔 (`sudo systemctl disable --now sandbox-portal-scheduler.timer`).
+`tf-manager` 에 `roles/cloudscheduler.admin` 이 없으면 생성이 `PERMISSION_DENIED` 로 실패함. 프로젝트 IAM 에 한 번 추가함 (작업 3개까지는 결제 계정당 무료 · 실행 횟수는 과금 없음).
+
+```bash
+# 실행 위치: infra-son01 (거부되면 Cloud Shell) | 대상: gcp-sbx-gke01 (프로젝트 IAM 1건 추가) | 실행 계정: user01@sonmap.net (거부되면 admin@sonmap.net)
+gcloud projects add-iam-policy-binding "${SBX_GKE_PROJECT}" --member="serviceAccount:${TF_MANAGER}" \
+  --role=roles/cloudscheduler.admin --condition=None --account="${ADMIN_ACCOUNT}"
+```
+
+`status: {}` (또는 `status` 줄 없음) 이고 `lastAttemptTime` 이 있으면 정상. `status.code: 7` 이면 포탈이 403 으로 거부한 것. 로그(콘솔의 Cloud Run 로그 탭)에는 `schedule: {'start': [...], 'stop': [...], ...}` 가 찍힘. 거부(`403`)이면 4-3 의 `scheduler_audience` 가 비었거나 Scheduler 의 `--oidc-token-audience` 와 다름. 06 포탈의 systemd 타이머가 돌고 있으면 **같은 과제를 두 번 끄지 않도록** VM 의 타이머를 먼저 끔 (`sudo systemctl disable --now sandbox-portal-scheduler.timer`).
 
 ## 7. 공유 내부 ALB 에 `/portal/` 경로 추가
 
